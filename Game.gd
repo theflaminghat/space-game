@@ -6537,7 +6537,9 @@ func _get_catalog_for_display() -> Array:
 		# even after the player demolishes the last one — so the entry never vanishes.
 		# On other worlds they show only while owned.
 		var buildable: bool = b.get("buildable", true)
-		if not buildable and cnt == 0 and current_planet != "earth":
+		# A retired tier (buildings.gd "build_levels") is listed only where copies still stand,
+		# Earth included: there is nothing to do with its row but run or demolish what is there.
+		if not buildable and cnt == 0 and (bool(b.get("retired", false)) or current_planet != "earth"):
 			continue
 		# Buildings incompatible with this planet type are hidden entirely —
 		# not grayed out.  There is no point advertising a Mine on a gas giant.
@@ -6545,11 +6547,8 @@ func _get_catalog_for_display() -> Array:
 		if not allowed.is_empty() and planet_type not in allowed:
 			continue
 		var entry: Dictionary = b.duplicate()
-		# A generated tier carries its own gate; the base tier uses the authored table.
-		var req: String = str(b.get("level_research", ""))
-		if req == "":
-			req = BuildingUnlocks.BUILDING_UNLOCK_REQUIREMENTS.get(str(b.get("base_name", b["name"])), "")
-		var tech_ok: bool = req == "" or ResearchTree.is_unlocked(req)
+		var req: String = _unmet_requirement(b)
+		var tech_ok: bool = req == ""
 		entry["available"] = has_colony and tech_ok
 		if not has_colony:
 			entry["requires"] = "colony_mission"
@@ -6585,14 +6584,13 @@ func _get_catalog_for_display() -> Array:
 			var up_cost: Dictionary = _upgrade_cost(str(b["name"]), nxt)
 			entry["upgrade_cost"] = up_cost
 			entry["upgrade_label"] = str(_find_building_def(nxt).get("name", nxt))
-			var nreq: String = str(_find_building_def(nxt).get("level_research", ""))
+			var nreq: String = _unmet_requirement(_find_building_def(nxt))
 			var afford: bool = true
 			for res: String in up_cost:
 				have[res] = _get_stockpile(res, current_planet)   # so it dims like a build cost
 				if float(have[res]) < float(up_cost[res]):
 					afford = false
-			entry["can_upgrade"] = cnt > 0 and afford \
-				and (nreq == "" or ResearchTree.is_unlocked(nreq))
+			entry["can_upgrade"] = cnt > 0 and afford and nreq == ""
 		result.append(entry)
 	return result
 
@@ -6702,12 +6700,11 @@ func try_build(planet_name: String, building_name: String) -> bool:
 	if build_room(planet_name, building_name) <= 0:
 		return false
 
-	# A generated tier carries its own gate; the base tier uses the authored table.
-	var req: String = str(building.get("level_research", ""))
-	if req == "":
-		req = BuildingUnlocks.BUILDING_UNLOCK_REQUIREMENTS.get(
-			str(building.get("base_name", building_name)), "")
-	if req != "" and not ResearchTree.is_unlocked(req):
+	# A retired tier keeps its definition for the copies still standing, and no more are built.
+	# The panel greys it out; automation and the console come through here.
+	if not bool(building.get("buildable", true)):
+		return false
+	if _unmet_requirement(building) != "":
 		return false
 
 	# Pay with global resources (energy) and this planet's local compound inventory.
@@ -6745,7 +6742,24 @@ func _next_level_name(building_name: String) -> String:
 	var want: int = int(def.get("level", 1)) + 1
 	for b: Dictionary in BuildingData.all():
 		if str(b.get("base_name", "")) == base and int(b.get("level", 1)) == want:
-			return str(b["name"])
+			# Nothing is retrofitted INTO a retired tier, so the line ends below it.
+			return "" if not bool(b.get("buildable", true)) else str(b["name"])
+	return ""
+
+## The first research a building still needs, or "" when it can be built as far as research goes.
+##
+## A generated tier needs its level's research AND the base building's own unlock.  It used to be
+## the level's research alone, so a tier II came open with precision_manufacturing whatever its
+## base was gated on: an Orbital Power Grid II, an Orbital Compute Core II or a Radiator Swarm II
+## could be built before the research that opens the building at all.
+func _unmet_requirement(def: Dictionary) -> String:
+	var base_req: String = str(BuildingUnlocks.BUILDING_UNLOCK_REQUIREMENTS.get(
+		str(def.get("base_name", def.get("name", ""))), ""))
+	if base_req != "" and not ResearchTree.is_unlocked(base_req):
+		return base_req
+	var lreq: String = str(def.get("level_research", ""))
+	if lreq != "" and not ResearchTree.is_unlocked(lreq):
+		return lreq
 	return ""
 
 ## What a retrofit costs: the DIFFERENCE between the two tiers, so the materials already
@@ -6781,8 +6795,7 @@ func try_upgrade(planet_name: String, building_name: String) -> bool:
 	if _count_building(planet_name, building_name) - _queued_upgrades(planet_name, building_name) <= 0:
 		return false
 	var to_def: Dictionary = _find_building_def(to_name)
-	var req: String = str(to_def.get("level_research", ""))
-	if req != "" and not ResearchTree.is_unlocked(req):
+	if _unmet_requirement(to_def) != "":
 		return false
 	var cost: Dictionary = _upgrade_cost(building_name, to_name)
 	for res: String in cost:
@@ -6810,8 +6823,7 @@ func _can_afford_structure(building_name: String, origin: String) -> bool:
 	var def: Dictionary = _find_building_def(building_name)
 	if def.is_empty():
 		return false
-	var req: String = str(BuildingUnlocks.BUILDING_UNLOCK_REQUIREMENTS.get(building_name, ""))
-	if req != "" and not ResearchTree.is_unlocked(req):
+	if not bool(def.get("buildable", true)) or _unmet_requirement(def) != "":
 		return false
 	for resource: String in (def.get("cost", {}) as Dictionary):
 		if _get_stockpile(resource, origin) < float(def["cost"][resource]):

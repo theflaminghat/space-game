@@ -258,8 +258,11 @@ static func _building_page(base: String, game: Node) -> String:
 			head += " — %s" % _esc(str(tier["name"]))
 		t += _h2(head)
 		var lreq: String = str(tier.get("level_research", ""))
-		if lv > 1:
-			t += _li("Requires " + (_research_req(lreq) if lreq != "" else "nothing further"))
+		if bool(tier.get("retired", false)):
+			t += _li("[color=%s]No longer built: a better building does this job by the time this level opens. Copies already standing keep working.[/color]" % COL_DIM)
+		elif lv > 1:
+			t += _li("Requires " + (_research_req(lreq) if lreq != "" else "nothing further")
+				+ (" as well as level 1's research" if req != "" else ""))
 		t += _li("Cost: " + _cost_text(tier.get("cost", {}) as Dictionary))
 		if game:
 			t += _li("Construction work: %s work-units" % _n(float(game._building_work(tier))))

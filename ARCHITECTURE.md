@@ -209,6 +209,19 @@ Factory over Workshop, Orbital Construction Station over Automated Factory. The 
 may lose to the Colony Dome, which needs ground, but by no more than twenty to one, since over a
 gas giant or in solar orbit it is the only housing there is.
 
+`verify_no_dominated_buildings` is the general form. No buildable entry may lose to another that
+is open whenever it is (its research and every crafted material's recipe), may stand wherever it
+can, and gives more of everything it gives per gram. The comparison leaves out three cases: a
+building's own tiers, anything with a fuel or power draw (balanced on running cost instead, see
+Power below), and the Biomass Burner's floor. It found the five retired tiers, Pumped Hydro a
+tenth under the Flywheel Array (raised to a tenth over it, with no copper, in exchange for needing
+a rocky world), and the Orbital Rectenna and Power Relay Satellite on the Orbital Power Grid's
+node. The Grid now opens with `megastructure_materials`. It is the step between the 20–25 GW
+rectennas and relays and the swarm-scale links, and `megastructure_materials` requires Stellar
+Power (`stellar_energy_harvesting`), so the swarm-scale radiators and links can no longer be
+reached ahead of that rung. That moved nine nodes a column right. Each one's authored cost is
+divided by `TIER_COST_GROWTH`, so it costs exactly what it did.
+
 ### Time and speed
 
 `SolarSystem.seconds_per_day` is the one dial. `SolarSystem.TIMESCALE_BASE` (0.25 s per game-day)
@@ -248,7 +261,21 @@ plus the stellar-engineering keys (`star_lift_power`, `shade_fraction`, `husband
 cost more and do the same.
 
 **Research gates building availability** through `unlocks.gd`
-(`BUILDING_UNLOCK_REQUIREMENTS`), not through the building entry.
+(`BUILDING_UNLOCK_REQUIREMENTS`), not through the building entry. A generated tier needs its
+level's research (`LEVEL_RESEARCH`) **and** its building's own unlock, both answered by
+`Game._unmet_requirement`. It used to be the level's research alone, so tier II of anything
+opened with `precision_manufacturing`: an Orbital Power Grid II or an Orbital Compute Core II
+could be built before the research that opens the building at all.
+
+**Retired tiers.** `"build_levels": N` on an authored entry stops construction above level N. The
+higher tiers are still generated, so a copy standing in an old save keeps its definition and keeps
+producing, but they carry `"retired": true` and `"buildable": false`. `try_build` refuses them,
+`_next_level_name` stops the upgrade line below them, the build list shows them only where copies
+stand, and the automation picker leaves them out. Tier III of the Mine, Workshop, Research Lab,
+Observatory and Battery Bank is retired. Each opens with `autonomous_factories`, by which point
+the Automated Mine, the Factory, the Data Center, the Radio Telescope Array or the Orbital Battery
+does the same job for less per tonne. Tier II of each stays, because it is the chip-free option
+before Microprocessors. `verify_retired_tiers` covers both rules.
 
 ### Power: build cost against fuel
 

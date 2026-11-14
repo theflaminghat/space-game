@@ -971,8 +971,12 @@ static func build() -> Array:
 		"megastructure_materials",
 		"Megastructure Materials",
 		"Materials and structural systems suitable for immense orbital and stellar engineering projects.",
-		["molecular_manufacturing", "field_stabilized_materials"],
-		{"science": 2085},
+		# Stellar Power first: the swarm-scale radiators, rectennas and relays this opens outclass
+		# that whole rung, and without the prerequisite they could be reached ahead of it, leaving
+		# the rung nothing to do.  The node moves a column right, and it and the eight that
+		# moved with it are divided by TIER_COST_GROWTH so each still costs what it did.
+		["molecular_manufacturing", "field_stabilized_materials", "stellar_energy_harvesting"],
+		{"science": 2085 / TIER_COST_GROWTH},
 		32.0,
 		lane_pos(9, MATERIALS, X_SPACING, Y_SPACING)
 	))
@@ -985,7 +989,7 @@ static func build() -> Array:
 		"Megastructure Fabrication",
 		"Industrial methods for assembling structures on scales far beyond ordinary spacecraft or stations.",
 		["distributed_autonomous_economy", "megastructure_materials"],
-		{"science": 2245},
+		{"science": 2245 / TIER_COST_GROWTH},   # moved a column right with megastructure_materials
 		33.0,
 		lane_pos(9, INDUSTRY, X_SPACING, Y_SPACING)
 	))
@@ -1053,7 +1057,7 @@ static func build() -> Array:
 		"Self-Healing Megastructures",
 		"Large engineered systems able to monitor damage, repair themselves, and maintain structural integrity over long timescales.",
 		["megastructure_materials", "self_replicating_industry"],
-		{"science": 3798},
+		{"science": 3798 / TIER_COST_GROWTH},   # moved a column right with megastructure_materials
 		40.0,
 		lane_pos(10, MATERIALS, X_SPACING, Y_SPACING)
 	))
@@ -1069,7 +1073,7 @@ static func build() -> Array:
 		"Planetary Disassembly",
 		"Mass drivers, orbital catchers and autonomous excavation able to lift a world into orbit a layer at a time, and the logistics to do it for as long as it takes.",
 		["self_healing_megastructures", "self_replicating_industry"],
-		{"science": 4200},
+		{"science": 4200 / TIER_COST_GROWTH},   # moved a column right with megastructure_materials
 		42.0,
 		lane_pos(11, MATERIALS, X_SPACING, Y_SPACING)
 	))
@@ -1084,7 +1088,7 @@ static func build() -> Array:
 		"Star Lifting",
 		"Magnetic confinement and nozzle systems able to drive, shape, and collect a controlled stellar wind — removing mass from a star and banking it as hydrogen.",
 		["megastructure_materials", "stellar_energy_harvesting"],
-		{"science": 4600},
+		{"science": 4600 / TIER_COST_GROWTH},   # moved a column right with megastructure_materials
 		44.0,
 		lane_pos(11, ENERGY, X_SPACING, Y_SPACING)
 	))
@@ -1112,7 +1116,7 @@ static func build() -> Array:
 		"Stellar Husbandry",
 		"Driven circulation reaching from a star's envelope into its core, feeding it unburnt hydrogen and carrying spent material away — extending a main-sequence life rather than merely outlasting it.",
 		["star_lifting", "civilization_scale_coordination"],
-		{"science": 5400},
+		{"science": 5400 / TIER_COST_GROWTH},   # moved a column right with megastructure_materials
 		48.0,
 		lane_pos(12, ENERGY, X_SPACING, Y_SPACING)
 	))
@@ -1136,7 +1140,7 @@ static func build() -> Array:
 		"Macro Coordination",
 		"Management and optimisation of industry, logistics, habitats, energy, and computation across vast distributed systems.",
 		["megastructure_fabrication", "stellar_scale_computation", "distributed_autonomous_economy"],
-		{"science": 4198},
+		{"science": 4198 / TIER_COST_GROWTH},   # moved a column right with megastructure_materials
 		42.0,
 		lane_pos(10, INDUSTRY, X_SPACING, Y_SPACING)
 	))
@@ -1146,7 +1150,7 @@ static func build() -> Array:
 		"Multi-Habitat Support",
 		"Integrated life support, logistics, and industrial support for many large habitats and colonies.",
 		["synthetic_biosphere_engineering", "deep_space_logistics", "civilization_scale_coordination"],
-		{"science": 3698},
+		{"science": 3698 / TIER_COST_GROWTH},   # moved a column right with megastructure_materials
 		40.0,
 		lane_pos(10, SPACE, X_SPACING, Y_SPACING)
 	))
@@ -1181,7 +1185,7 @@ static func build() -> Array:
 		"Civilization Architecture",
 		"Governance, coordination, and social architecture for civilisations spread across habitats, worlds, and substrates.",
 		["post_biological_transition", "civilization_scale_coordination"],
-		{"science": 3995},
+		{"science": 3995 / TIER_COST_GROWTH},   # moved a column right with megastructure_materials
 		40.0,
 		lane_pos(10, CIV, X_SPACING, Y_SPACING)
 	))

@@ -55,6 +55,17 @@ class_name BuildingData
 ## single fixed size) and the Space Elevator (its value is launch multipliers, which don't
 ## scale).  Coal and oil DO tier: their fuel draw scales with output, so grams-per-watt — and
 ## therefore the whole fuel/climate balance — is identical at every level.
+##
+## A tier is 3.5× the output for 3× the bill, only 17 % more per tonne, and it opens on a node
+## every building shares.  Where a successor is unlocked by then that does the same job far
+## better per tonne, the tier is a row nobody should build.  "build_levels": N stops new
+## construction above level N: the higher tiers are still generated, marked "retired" and
+## "buildable": false, so a copy standing in an old save keeps its definition and keeps working,
+## but none can be built, upgraded into, or put on an automation rule.  It is set where
+## verify_no_dominated_buildings found the top tier beaten by something always available beside
+## it — the Mine, Workshop, Research Lab, Observatory and Battery Bank, all at tier III.
+##
+## A tier needs BOTH its level research and the base building's own unlock (Game._unmet_requirement).
 const LEVEL_COUNT:       int   = 3
 const LEVEL_COST_MULT:   float = 3.0
 const LEVEL_OUTPUT_MULT: float = 3.5
@@ -236,9 +247,15 @@ static func all() -> Array:
 			lv1["base_name"] = str(b["name"])
 			lv1["level_research"] = ""
 			lv1.erase("levels")
+			lv1.erase("build_levels")
 			_expanded.append(lv1)
+			var buildable_to: int = int(b.get("build_levels", LEVEL_COUNT))
 			for lv in range(2, _levels_for(b) + 1):
-				_expanded.append(_scaled(b, lv))
+				var tier: Dictionary = _scaled(b, lv)
+				if lv > buildable_to:
+					tier["retired"] = true
+					tier["buildable"] = false
+				_expanded.append(tier)
 	return _expanded
 
 ## How many tiers a building has: its explicit "levels", or LEVEL_COUNT when it has any scalar
@@ -272,6 +289,7 @@ static func _scaled(base: Dictionary, level: int) -> Dictionary:
 	d["level"] = level
 	d["level_research"] = str(LEVEL_RESEARCH[mini(level - 1, LEVEL_RESEARCH.size() - 1)])
 	d.erase("levels")
+	d.erase("build_levels")
 	d.erase("min_count")   # the "always keep one running" floor belongs to the base tier only
 	var costs: Dictionary = d.get("cost", {})
 	for k: String in costs:
@@ -487,6 +505,7 @@ const BUILDINGS := [
 	# what a flywheel does per tonne: the first dense store, half an Orbital Battery, and
 	# gated by the research that makes the cells.
 	{"name": "Battery Bank",
+		"build_levels": 2,   # III loses to the Orbital Battery, open by then
 		"category": "storage",
 		"allowed_types": ["rocky", "belt"],
 		"cost": {"Battery": 6_000, "Steel": 4_000, "Cu": 2_000, "energy": 15_000},
@@ -504,13 +523,14 @@ const BUILDINGS := [
 
 	# Pumped Hydro Storage — water pumped uphill behind a dam.  Bulk storage from
 	# abundant materials (concrete + steel), but needs a gravity well + terrain, so
-	# rocky worlds only.  The cheapest energy per unit stored early on.
+	# rocky worlds only.  The cheapest energy per unit stored early on: a tenth more per tonne
+	# than a Flywheel Array and no copper, which is what it trades for needing a rocky world.
 	{"name": "Pumped Hydro Storage",
 		"category": "storage",
 		"allowed_types": ["rocky"],
 		"cost": {"Concrete": 50_000, "Steel": 15_000, "energy": 40_000},
 		"production": {},
-		"storage": {"energy": 5_000_000.0}},
+		"storage": {"energy": 6_000_000.0}},
 
 	# Solar Farm — utility-scale photovoltaic plant, 50 GW.  The early, clean,
 	# fuel-free option: three times a coal station's bill per watt, and nothing to burn
@@ -536,6 +556,7 @@ const BUILDINGS := [
 	# 8 000 g/day the abundant ores (Fe₂O₃ for steel, CaO/SiO₂ for concrete) supply a
 	# 132 GW fossil station in roughly two months of game-time with the 6 starting mines.
 	{"name": "Mine",
+		"build_levels": 2,   # III loses to the Automated Mine, open by then
 		"category": "extraction",
 		"allowed_types": ["rocky", "belt"],
 		"cost": {"Concrete": 10_000, "energy": 1_500},
@@ -560,6 +581,7 @@ const BUILDINGS := [
 	# work-units/day, on top of the manual base every inhabited world has (Game.BASE_MC).
 	# Buildable from the start so a young economy can scale industry before research lands.
 	{"name": "Workshop",
+		"build_levels": 2,   # III loses to the Factory and the Automated Factory
 		"category": "industry",
 		"allowed_types": ["rocky", "gas_giant", "belt"],
 		"cost": {"Steel": 8_000, "Concrete": 6_000, "energy": 10_000},
@@ -584,6 +606,7 @@ const BUILDINGS := [
 	# Research Lab — precision instruments + clean-room optics.
 	# Steel frame, glass optics, copper wiring.
 	{"name": "Research Lab",
+		"build_levels": 2,   # III loses to the Data Center, open by then
 		"category": "science",
 		"allowed_types": ["rocky", "belt"],
 		"cost": {"Concrete": 3_000, "Glass": 3_000, "Cu": 1_500, "energy": 20_000},
@@ -594,6 +617,7 @@ const BUILDINGS := [
 	# once its light has reached Sol.  A ground Observatory is buildable from the start;
 	# the space telescope (above the atmosphere) and the deep-space array see far more.
 	{"name": "Observatory",
+		"build_levels": 2,   # III loses to the Radio Telescope Array, chips and all
 		"category": "observation",
 		"allowed_types": ["rocky", "belt"],
 		"cost": {"Concrete": 6_000, "Glass": 4_000, "Cu": 2_000, "energy": 15_000},

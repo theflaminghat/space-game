@@ -44,7 +44,9 @@ const BUILDING_UNLOCK_REQUIREMENTS := {
 	"Power Relay Satellite": "stellar_energy_harvesting",
 	# The orbital rung between planetary hardware and swarm-class megastructures.
 	"Orbital Radiator Array": "stellar_energy_harvesting",
-	"Orbital Power Grid":     "stellar_energy_harvesting",
+	# A step after the rectennas and relays, so they have a rung of their own before a 2 PW link
+	# outclasses them, and the step before the swarm-scale links outclass it in turn.
+	"Orbital Power Grid":     "megastructure_materials",
 	# Stellar-scale counterparts to the swarm itself — nothing smaller can service it.
 	"Radiator Swarm":        "megastructure_materials",
 	"Stellar Rectenna Grid": "megastructure_materials",

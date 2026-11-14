@@ -378,6 +378,9 @@ func _build_build_form(vbox: VBoxContainer) -> void:
 	_b_building = OptionButton.new()
 	_b_building.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for b in BuildingData.all():
+		# A retired tier can never be built, so a rule to keep some would never do anything.
+		if not bool((b as Dictionary).get("buildable", true)):
+			continue
 		_b_building.add_item(str((b as Dictionary)["name"]))
 	grid.add_child(_b_building)
 

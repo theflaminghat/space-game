@@ -39,7 +39,7 @@ const NON_MASS_KEYS: Array = ["energy", "science", "compute"]
 ## launch campaign costs 1e13–1e15 J, so the pool's ceiling made launches unaffordable no matter
 ## how long you saved.  This lifts stored energy onto real installation capacities:
 ##   Battery Bank  1 MJ → 10 TJ  (2.8 GWh — Moss-Landing class grid battery)
-##   Pumped Hydro  5 MJ → 50 TJ  (13.9 GWh — Bath-County class facility)
+##   Pumped Hydro  6 MJ → 60 TJ  (16.7 GWh — Bath-County class facility)
 ## Applied only to the "energy" entry of a storage block (and the per-world base cap); energy
 ## COSTS are untouched, since those were always in real Joules.
 const ENERGY_STORAGE_SCALE: float = 1.0e7

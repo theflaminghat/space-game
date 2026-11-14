@@ -183,6 +183,8 @@ static func _sun_loadout() -> Dictionary:
 	for b: Dictionary in BuildingData.all():
 		if not (b.get("allowed_types", []) as Array).has("star"):
 			continue
+		if not bool(b.get("buildable", true)):
+			continue                 # a retired tier: nobody can build it, so no lane shows it
 		var nm: String = str(b["name"])
 		# A structure there can only be one of gets exactly its one, on the BASE tier.  The cap
 		# counts every tier together (buildings.gd "max_count"), so giving each tier its one
