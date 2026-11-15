@@ -106,7 +106,7 @@ const ACHIEVEMENTS: Array[Dictionary] = [
 	 "desc": "Survive a relativistic bombardment.",
 	 "note": "after Pellegrino & Zebrowski"},
 	{"id": "deterrence", "group": "neighbours", "name": "Deterrence",
-	 "desc": "Hold an orbital array that somebody else has to take seriously.", "note": ""},
+	 "desc": "Hold an arsenal that somebody else has to take seriously.", "note": ""},
 	{"id": "rendezvous", "group": "neighbours", "name": "Rendezvous",
 	 "desc": "Complete a trade with another civilisation.",
 	 "note": "after Arthur C. Clarke"},

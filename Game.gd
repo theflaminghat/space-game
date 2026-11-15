@@ -4831,14 +4831,14 @@ func _check_population_splits() -> void:
 
 		var epithet: String = EvolutionTreeData.epithet_for(world)
 		print("[Game] Lineage divergence: H. sapiens %s after %d years on %s" % [
-			epithet, years_elapsed, world.capitalize()
+			epithet, years_elapsed, EvolutionTreeData.world_name(world)
 		])
 		var notif: Dictionary = {
 			"id":       "split_" + world,
 			"year":     year,
 			"title":    "Lineage Divergence",
 			"desc":     "The population of %s has been reproductively isolated for %s. It is now classified as a distinct lineage: H. sapiens %s." % [
-				world.capitalize(),
+				EvolutionTreeData.world_name(world),
 				Units.format_si_verbose(float(years_elapsed), "yr"),
 				epithet
 			],
@@ -5217,7 +5217,7 @@ func _destroy_engulfed_planets(sun_au: float) -> void:
 			_clear_world_holdings(pname)    # all life on it, and everything built there
 			changed = true
 			_announce("World destroyed",
-				"%s falls within Sol's photosphere and is consumed." % pname.capitalize(),
+				"%s falls within Sol's photosphere." % pname.capitalize(),
 				"engulf_%s_%d" % [pname, year])
 		# Its moons go with it: they orbit inside the same photosphere.  Walked for every engulfed
 		# planet rather than only the newly engulfed one, so a save written before moons were
@@ -12327,7 +12327,7 @@ func _update_hud() -> void:
 	var prod         := _get_total_production()
 	var compute_rate := _get_compute_rate()
 	# Each stored unit:  1 science = 1 FLOP  |  1 mineral = 1 Gram  |  1 energy = 1 Joule
-	# Each rate unit:    compute → FLOP/s  |  minerals → Grams/s  |  energy → Watts
+	# Each rate unit:    compute → FLOP/s  |  minerals → Grams/day  |  energy → Watts
 	var min_cap: float = _cached_storage_caps.get("minerals", 0.0)
 	var en_cap:  float = _cached_storage_caps.get("energy",   0.0)
 	var raw_load: float = _thermal_ratio * _cached_radiator_cap   # power drawn before curtailment
@@ -12337,7 +12337,7 @@ func _update_hud() -> void:
 	_set_res_box("minerals",
 		"%s / %s" % [Units.format_si(ResearchTree.resources.get("minerals", 0.0), "g"),
 			Units.format_si(min_cap, "g")],
-		"+%s" % Units.format_si(prod.get("minerals", 0.0), "g/s"))
+		"+%s" % Units.format_si(prod.get("minerals", 0.0), "g/day"))
 	# Net of what the star lifters are burning, and say so: an enormous drain with no line item
 	# would just look like the reserve leaking.
 	var stellar_draw: float = _star_lift_rate_w + _husbandry_rate_w
@@ -13218,7 +13218,10 @@ func _check_ai_runaway() -> void:
 		return
 	if Time.get_ticks_msec() < _ai_cooldown_ms:
 		return
-	_next_ai_year   = year + _roll_int("ai_schedule", AI_GAP_MIN, AI_GAP_MAX, year)
+	# Rolled on the scheduled year rather than the one the check happens to run in, as the other
+	# catastrophes are (_next_on_schedule): a late frame must not re-roll the outcome on reload.
+	var due: int = _next_ai_year
+	_next_ai_year   = _next_on_schedule(due, "ai_schedule", AI_GAP_MIN, AI_GAP_MAX)
 	_ai_cooldown_ms = Time.get_ticks_msec() + IMPACT_REAL_COOLDOWN_MS
 
 	# Capability closes on what the policy is asking for, and never falls back.  maxf is what
@@ -13233,7 +13236,7 @@ func _check_ai_runaway() -> void:
 	var p: float = ai_runaway_probability()
 	if p <= 0.0:
 		return                                   # understanding is level with capability
-	if _roll("ai_runaway", year) < p:
+	if _roll("ai_runaway", due) < p:
 		_trigger_ai_runaway()
 
 
