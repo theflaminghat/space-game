@@ -11571,6 +11571,10 @@ func load_game(path: String = "") -> bool:
 	_invalidate_pop_parts()   # world_pop has just been replaced wholesale
 
 	_refresh_launch_endpoints()       # the launch panels stop offering worlds that are gone
+	# The sky and the cluster patch go where the save's Sol is now, rather than waiting for the
+	# first year tick: set_galaxy_seed above ran before Sol's drift was decoded, so it built them
+	# about the origin, and a loaded run opens paused.
+	StarMapPanel.set_sol_frame(SolarSystem.sol_position(), float(year))
 
 	# A save written while Earth was one of its own colonies heals here.  The list is the
 	# civilisation's OTHER worlds — _home_worlds puts Earth at the front of it — so Earth

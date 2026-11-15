@@ -633,8 +633,11 @@ func _hold_satellites() -> void:
 	var inv: float = 1.0 / maxf(_shrink, 0.0001)
 	if _rings != null:
 		_rings.scale = Vector3.ONE * inv
+	# The belt lays its lanes out its own way (asteroid_belt.gd) and its entries carry no "mmi".
 	for lane: Dictionary in _infra:
-		(lane["mmi"] as Node3D).scale = Vector3.ONE * inv
+		var lane_node := lane.get("mmi") as Node3D
+		if lane_node != null:
+			lane_node.scale = Vector3.ONE * inv
 	for m in _moons:
 		var sz: float = float(m["size"]) * inv
 		(m["node"] as Node3D).scale = Vector3(sz, sz, sz)
