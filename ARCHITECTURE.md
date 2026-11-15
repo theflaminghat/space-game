@@ -998,7 +998,8 @@ panel answers the same question the simulation does.
 and capacity is already a *ceiling* in `_update_population` — so the population sheds down to
 whatever ground is left, and nothing special has to kill anybody. When the last layer goes,
 `_finish_disassembly()` takes the body out by the same route `_destroy_engulfed_planets()` does,
-because the consequences are identical. Whatever was still in its stores is in orbit rather than
+because the consequences are identical: `_clear_world_holdings()` takes its people, roster and
+build queue, and `_world_gone()` keeps it from being built on, flown to or resettled. Whatever was still in its stores is in orbit rather than
 on a planet that no longer exists, so it is carried home instead of evaporating.
 
 **A world being taken apart stops looking like a world.** Two things change, and they are
@@ -1230,7 +1231,10 @@ nothing in it says which category is empty rather than leaving one blank line in
 **A defence rule answers the interception warning instead of raising it.** Both
 `_raise_strike_threat` and `_raise_asteroid_threat` now open by asking `_auto_defend(body,
 kind)`: if a rule covers that body against that kind of thing and the shot can be paid for, the
-projectile is erased, the event is announced to the timeline, and the clock never stops.
+projectile is destroyed, the event is announced to the timeline, and the clock never stops.
+`_raise_strike_threat` reports that it was destroyed and `_check_incoming_attacks` leaves it out
+of the list it carries over; erasing it from inside the function, while the caller was walking
+that same list, skipped the next projectile and put the destroyed one back to be paid for again.
 `_defence_covers` matches the body and the two flags separately, so a world can be set to burn
 down rocks and still be asked about a missile. The world is one of the eight in Sol or
 `AutomationPanel.DEFEND_ANY` — projectiles are aimed at interstellar colonies as well, and by
@@ -2586,7 +2590,8 @@ been made.
 
 **A consignment is not a negotiation.** `is_own_colony()` branches the whole trade path: there
 is no alignment to reveal, no standing to earn and no accept ratio, because there is nobody over
-there to haggle with. `_resolve_own_colony_trade()` moves both halves for real — what was
+there to haggle with. A proposal records `own` when it is sent, so one to a colony destroyed or
+seceded while it was in transit still comes back as a consignment, to a colony that is gone. `_resolve_own_colony_trade()` moves both halves for real — what was
 escrowed at home is unloaded into the colony's store, and what was asked for comes out of that
 store. A request larger than the colony can fill is **filled as far as it goes** rather than
 refused: nobody over there decided anything, and a short delivery is the honest outcome.
@@ -2745,7 +2750,8 @@ one still crossing (`tx`/…), both in one record because a late run holds fifte
 them. A colony broadcasts continuously, so the next sample is taken as soon as the last lands —
 which makes the report between one and two light-crossings old, and its age is shown rather than
 hidden ("as of 430 yr ago"). Advanced on a round-robin slice (`ALLEGIANCE_PER_TICK`) like the
-economy and lineage passes.
+economy and lineage passes. A seceded colony has left the roster that slice walks, so its last
+report is landed by `_land_secession_news`, which keeps only the declarations still in transit.
 
 **Deterministic things need no post.** `_colony_infra_at(star, obs_year)` grows the Dyson swarm,
 telescopes and lasers from the founding year, so any past state can be computed without storing

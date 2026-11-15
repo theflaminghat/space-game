@@ -2915,23 +2915,40 @@ func _process_launch_arrivals() -> void:
 				grant_achievement("small_step")
 				any_completed = true
 				var m_target: String = launch.get("target", "")
+				# The world was taken apart or swallowed while the craft was on its way.  The
+				# request path refuses a dead target, so this is a flight that was already out.
+				var m_gone: bool = m_target != "" and _world_gone(m_target)
 				# Supply Run: the hold is emptied into the destination's stockpile.  The goods
 				# left the origin at launch, so this is the other half of a transfer already
-				# paid for — nothing is created here.
+				# paid for — nothing is created here.  With the destination gone the hold goes
+				# back where it came from, not into the store of a world nobody can reach.
 				var hold: Dictionary = launch.get("cargo", {})
-				if not hold.is_empty() and m_target != "":
+				var unload_at: String = m_target
+				if m_gone:
+					unload_at = _cargo_home(str(launch.get("origin", HOME_WORLD)))
+				if not hold.is_empty() and unload_at != "":
 					var landed: float = 0.0
 					for res: String in hold:
 						var amt: float = maxf(0.0, float(hold[res]))
 						if amt > 0.0:
-							_add_stockpile(res, amt, m_target)
+							_add_stockpile(res, amt, unload_at)
 							landed += amt
-					if landed > 0.0:
+					if landed > 0.0 and m_gone:
+						_announce("Supply run returned",
+							"%s no longer exists. %s of cargo is unloaded at %s." % [
+								_body_display_name(m_target), Units.format_si(landed, "g"),
+								_body_display_name(unload_at)],
+							"supply_%s_%d" % [m_target, int(launch.get("id", 0))])
+					elif landed > 0.0:
 						_announce("Supply run delivered",
 							"%s of cargo is unloaded at %s." % [
 								Units.format_si(landed, "g"), _body_display_name(m_target)],
 							"supply_%s_%d" % [m_target, int(launch.get("id", 0))])
-				if launch["mission"] == "Colony Ship":
+				if launch["mission"] == "Colony Ship" and m_gone:
+					_announce("No colony founded",
+						"%s no longer exists. The Colony Ship has nowhere to land." % _body_display_name(m_target),
+						"colony_gone_%s_%d" % [m_target, int(launch.get("id", 0))])
+				elif launch["mission"] == "Colony Ship":
 					var target: String = m_target
 					# HOME_WORLD excluded as well as the already-settled: the request path
 					# refuses this mission now, but a flight already in the air when a save
@@ -2959,6 +2976,7 @@ func _process_launch_arrivals() -> void:
 						planet_buildings[m_target] = []
 					planet_buildings[m_target].append(arrived)
 					_mark_prod_dirty(m_target)
+					_build_ui_dirty = true
 					_announce("%s delivered" % arrived,
 						"The carrier has arrived at %s and its %s is on station." % [
 							_body_display_name(m_target), arrived],
@@ -4513,7 +4531,12 @@ func _colony_divergence(star: String) -> float:
 ## Sliced like _advance_colony_economy and _advance_lineages, and for the same reason: the
 ## roster runs to tens of thousands and allegiance moves on a clock measured in millennia.
 func _advance_allegiance(dt_years: float) -> void:
-	if dt_years <= 0.0 or colonized_stars.is_empty():
+	if dt_years <= 0.0:
+		return
+	# Before the empty-roster return: the last colony to go is the one whose news most needs
+	# to arrive.
+	_land_secession_news()
+	if colonized_stars.is_empty():
 		return
 	var n: int = colonized_stars.size()
 	var visited: int = mini(ALLEGIANCE_PER_TICK, n)
@@ -4537,6 +4560,32 @@ func _advance_allegiance(dt_years: float) -> void:
 			gone.append(star)
 	for star: String in gone:
 		_secede_colony(star)
+
+
+## Seceded colonies whose declaration has not reached Sol yet.  A colony that secedes leaves
+## colonized_stars, so the walk above never visits it again, and its last report has to be
+## landed from here or it never lands: the map would show it as ours for ever.
+##
+## Derived rather than saved, and kept apart from _seceded because that only grows — a late run
+## can hold thousands, and only the few still in transit need looking at each tick.  Rebuilt
+## whenever _seceded is not the dictionary it was built from, which is what a load or a new
+## game does to it.
+var _unheard_secessions: Dictionary = {}
+var _unheard_built_from: Dictionary = {}
+
+func _land_secession_news() -> void:
+	if not is_same(_unheard_built_from, _seceded):
+		_unheard_built_from = _seceded
+		_unheard_secessions = {}
+		for star: String in _seceded:
+			if not _news_knows_gone(star):
+				_unheard_secessions[star] = true
+	if _unheard_secessions.is_empty():
+		return
+	for star: String in _unheard_secessions.keys():
+		_tick_colony_news(star, _star_distance_ly(star), 0.0, true)
+		if _news_knows_gone(star):
+			_unheard_secessions.erase(star)
 
 
 ## Advance one colony's post: land the report that has finished crossing, and start the next.
@@ -4591,6 +4640,7 @@ func _secede_colony(star: String) -> void:
 	rec["tx_loyalty"] = 0.0
 	rec["tx_gone"] = true
 	_colony_news[star] = rec
+	_unheard_secessions[star] = true    # landed by _land_secession_news when the light arrives
 	# Truth, immediately: it is not ours, its people are not ours, and its lineage — traits and
 	# all — goes with it.  That is the real cost of letting a colony drift: a world that worked
 	# out a sequence nobody else has takes it with it when it leaves.
@@ -4598,6 +4648,7 @@ func _secede_colony(star: String) -> void:
 	_col_star_set.erase(star)
 	world_pop.erase(star)
 	_world_stock.erase(star)
+	_end_vn_lineage(star)               # and so do its probe works
 	_invalidate_pop_parts()
 	_mark_prod_dirty()
 	# It becomes a state of its own, by the same route an alien colony that outgrew its
@@ -5149,9 +5200,11 @@ const _PLANET_NAMES: Array = ["mercury", "venus", "earth", "mars", "asteroid_bel
 var _engulfed_planets: Dictionary = {}   # planet name → true once destroyed by the Sun
 
 ## Destroy any planet now inside the Sun's radius: remove its 3-D body (moons, rings, orbital
-## infrastructure, orbit line) and wipe its colony/population.  Idempotent per planet.
+## infrastructure, orbit line) and wipe its colony, population and roster, and its moons' with
+## it.  Idempotent per planet.
 func _destroy_engulfed_planets(sun_au: float) -> void:
 	var planets := get_node_or_null("WorldRoot/Planets")
+	var changed: bool = false
 	for pname: String in _PLANET_NAMES:
 		if sun_au < float(PLANET_ORBIT_AU.get(pname, 9999.0)):
 			continue
@@ -5161,12 +5214,28 @@ func _destroy_engulfed_planets(sun_au: float) -> void:
 				pnode.engulf()   # visual destruction (idempotent via the planet's own guard)
 		if not _engulfed_planets.has(pname):
 			_engulfed_planets[pname] = true
-			world_pop.erase(pname)          # all life on it is gone
-			colonized_planets.erase(pname)  # no longer a colony
-			_mark_prod_dirty()
+			_clear_world_holdings(pname)    # all life on it, and everything built there
+			changed = true
 			_announce("World destroyed",
 				"%s falls within Sol's photosphere and is consumed." % pname.capitalize(),
 				"engulf_%s_%d" % [pname, year])
+		# Its moons go with it: they orbit inside the same photosphere.  Walked for every engulfed
+		# planet rather than only the newly engulfed one, so a save written before moons were
+		# taken with their planet catches up on its next year.
+		for mid: String in PlanetData.MOON_NAMES:
+			if not mid.begins_with(pname + "_moon_") or _engulfed_planets.has(mid):
+				continue
+			_engulfed_planets[mid] = true
+			var held: bool = colonized_planets.has(mid) or world_pop.has(mid)
+			_clear_world_holdings(mid)
+			changed = true
+			if held:
+				_announce("World destroyed",
+					"%s falls within Sol's photosphere with %s." % [
+						_body_display_name(mid), pname.capitalize()],
+					"engulf_%s_%d" % [mid, year])
+	if changed:
+		_refresh_launch_endpoints()
 
 ## Pause the game and display the extinction screen.  Unconditional: callers decide whether the
 ## species survives somewhere else (see _check_extinction_events and _check_incoming_attacks),
@@ -5648,9 +5717,44 @@ func body_kinds() -> Dictionary:
 func _is_body_selectable(id: String) -> bool:
 	return id != ""
 
+## Whether a body has stopped existing: taken apart, swallowed by the Sun, or a moon of a planet
+## the Sun swallowed.  Terminal.  Every path that would put people, buildings or cargo on a world
+## asks this first, because each of them used to bring a dead world back.
+func _world_gone(id: String) -> bool:
+	if _disassembled.has(id) or _engulfed_planets.has(id):
+		return true
+	var parent: String = _moon_parent(id)
+	return parent != "" and _engulfed_planets.has(parent)
+
+## Strip a world of everything that makes it a holding: its people, its colony status, and its
+## roster, standing, switched-on and queued alike.  Disassembly, engulfment and a relativistic
+## strike all end a world's economy this way.  A roster left behind went on producing, holding
+## people and finishing its build queue on a world with nobody on it.
+func _clear_world_holdings(body: String) -> void:
+	world_pop.erase(body)
+	colonized_planets.erase(body)
+	planet_buildings.erase(body)
+	active_buildings.erase(body)
+	build_queue.erase(body)
+	_mark_prod_dirty()
+	_build_ui_dirty = true
+
+## Where a hold that cannot be delivered is unloaded instead: the world it left, else home, else
+## any colony still standing.  "" when every one of them is gone.
+func _cargo_home(origin: String) -> String:
+	for w: String in [origin, HOME_WORLD]:
+		if w != "" and not _world_gone(w):
+			return w
+	for cp in colonized_planets:
+		if not _world_gone(str(cp)):
+			return str(cp)
+	return ""
+
 ## A body that can be built on: home, a colonised planet, or a moon of one — moons inherit
 ## their parent colony's foothold, so you build them out once the planet itself is settled.
 func _is_body_buildable(id: String) -> bool:
+	if _world_gone(id):
+		return false
 	if id == "earth" or colonized_planets.has(id):
 		return true
 	# Solar orbit is a build SITE, not a world: nothing lands on the Sun, but the swarm's own
@@ -5668,16 +5772,32 @@ func _is_body_buildable(id: String) -> bool:
 ##
 ## Ordered outward from the Sun, each planet immediately followed by its own moons, so the
 ## launch panel can fold the moons under their planet.
-func launch_endpoints() -> Array:
+##
+## A world that has gone (see _world_gone) is left out, so it is neither offered as an origin nor
+## as a target.  `include_gone` gives the whole catalogue, for the achievements that are measured
+## against every world there ever was.
+func launch_endpoints(include_gone: bool = false) -> Array:
 	var out: Array = []
 	for pn: String in PLANET_TYPES:
 		if pn == "sun":
 			continue
-		out.append([_body_display_name(pn), pn])
+		if include_gone or not _world_gone(pn):
+			out.append([_body_display_name(pn), pn])
 		for mid: String in PlanetData.MOON_NAMES:
-			if mid.begins_with(pn + "_moon_"):
+			if mid.begins_with(pn + "_moon_") and (include_gone or not _world_gone(mid)):
 				out.append([_body_display_name(mid), mid])
 	return out
+
+## Hand the launch panels the endpoints that still exist.  Called when a world goes, and after a
+## load: the panels are given the list once at startup and keep it.
+func _refresh_launch_endpoints() -> void:
+	if launch_panel == null:
+		return
+	var eps: Array = launch_endpoints()
+	launch_panel.set_bodies(eps, [["Sun", "sun"]] + eps)
+	launch_panel.set_body_kinds(body_kinds())
+	if sidebar and sidebar.automation_panel:
+		sidebar.automation_panel.set_body_kinds(body_kinds())
 
 ## Human-readable name for a planet or moon (capitalised id, or the moon's proper name).
 func _body_display_name(id: String) -> String:
@@ -5907,6 +6027,7 @@ func _establish_colony_base(planet_name: String) -> void:
 	_add_stockpile("Algae", founders * FOOD_PER_CAPITA * 3652.5, planet_name)
 	world_pop[planet_name] = maxf(float(world_pop.get(planet_name, 0.0)), founders)
 	_mark_prod_dirty(planet_name)
+	_build_ui_dirty = true   # an open build panel is showing this roster's old counts
 
 func _on_production_changed(jobs: Array) -> void:
 	_production_jobs = jobs.duplicate(true)
@@ -6323,6 +6444,9 @@ func _run_disassembly(delta_days: float) -> void:
 			inv[compound] = float(inv.get(compound, 0.0)) + g
 			_record_removed(body, layer, compound, g)
 		_mirror_matter(take)
+		# The ground being lifted has people standing on it.
+		if float(world_pop.get(body, 0.0)) > 0.0:
+			grant_achievement("pulling_up_ladder")
 		# Capacity follows mass, so the world holds fewer people as it goes and the population
 		# loop sheds them down to it.  Nothing else has to kill anybody.
 		_pop_cap_mult_cache = -1.0
@@ -6351,10 +6475,8 @@ func _finish_disassembly(body: String) -> void:
 				home[compound] = float(home.get(compound, 0.0)) + g
 				carried += g
 		compound_inventory[body] = {}
-	world_pop.erase(body)
-	colonized_planets.erase(body)
-	planet_buildings.erase(body)
-	active_buildings.erase(body)
+	_clear_world_holdings(body)     # the build queue too, or it raises a roster on nothing
+	_refresh_launch_endpoints()
 	var planets := get_node_or_null("WorldRoot/Planets")
 	if planets:
 		var pnode := planets.get_node_or_null(body)
@@ -7279,6 +7401,11 @@ func _on_launch_requested(params: Dictionary) -> void:
 	var target_name: String = params.get("target", "")
 	var arrival: String = params.get("arrival", "orbit")
 
+	# Nothing flies to or from a world that has stopped existing.  The panels stop offering one
+	# when it goes, but a standing rule written before then still names it.
+	if _world_gone(target_name) or _world_gone(origin_name):
+		return
+
 	# The panels only offer combinations that pass this, but automation rules and the console
 	# call straight in here, so the rule is enforced where the launch actually happens.
 	if not MissionData.allows_arrival(mission_def, body_kind(target_name), arrival):
@@ -7840,6 +7967,10 @@ func _vn_work_queue() -> void:
 			and (done < VN_LAUNCH_MIN or Time.get_ticks_usec() < deadline):
 		var from_star: String = _vn_pending[_vn_head]
 		_vn_head += 1
+		# Queued while it was a lineage, and no longer is: destroyed or seceded since (see
+		# _end_vn_lineage), or retired by an earlier entry of its own in this same queue.
+		if not _vn_seeds.has(from_star):
+			continue
 		if _vn_replicate(from_star, _vn_orders_for(from_star), enroute) == 0:
 			# No STAR within reach that is not already ours: the lineage sleeps, so the interior
 			# of a settled bubble is not re-searched forever.  It may well have just sent a
@@ -7857,6 +7988,15 @@ func _vn_work_queue() -> void:
 	if _vn_head > 4096 or _vn_head >= _vn_pending.size():
 		_vn_pending = _vn_pending.slice(_vn_head)
 		_vn_head = 0
+
+
+## A star's probe works stop being ours: the colony hosting them was destroyed or declared for
+## itself.  Without this the lineage stayed in the swarm and went on building probes for us from
+## a star that no longer answers to us, or no longer exists.  Anything of it still in _vn_pending
+## is skipped by _vn_work_queue, which runs only what is still a seed.
+func _end_vn_lineage(star: String) -> void:
+	_vn_seeds.erase(star)
+	_vn_orders.erase(star)
 
 
 ## Match a freed system to the colony best placed to take it, and wake that colony.
@@ -8020,8 +8160,18 @@ func _vn_replicate(from_star: String, orders: Dictionary = {}, enroute: Dictiona
 	# A surveyor or a relay may target an inhabited system; only a coloniser may not.
 	var claims: bool = DoctrineData.mission_claims(mission)
 	var set_: Dictionary = enroute if not enroute.is_empty() else _enroute_targets()
+	# A mission that claims nothing has nothing to do where its work is already done: a surveyor
+	# at a surveyed star, a relay where one stands.  Without this both kinds bounced between the
+	# stars they had already covered for ever, posting a card on every arrival, and never ran
+	# out of targets to retire on.
+	var done_at: Dictionary = {}
+	if mission == "recon":
+		done_at = _infra_probed
+	elif mission == "comms":
+		done_at = comm_relays
 	var to_stars: int = 0
-	for tgt in _nearest_uncolonised(origin, VN_REPLICATE_COUNT, vn_hop_limit_ly, not claims, set_):
+	for tgt in _nearest_uncolonised(origin, VN_REPLICATE_COUNT, vn_hop_limit_ly, not claims, set_,
+			done_at):
 		var nm: String = str(tgt)
 		if _vn_launch(nm, origin, orders, from_star, set_) and not is_cluster(nm):
 			to_stars += 1
@@ -8035,9 +8185,11 @@ func _vn_orders_for(star: String) -> Dictionary:
 ## The nearest uncolonised, not-en-route stars within `max_ly` of `origin` (up to `max_n`), with
 ## any slots they leave empty filled by the nearest unclaimed clusters — which are not subject to
 ## `max_ly`.  Stars come first in the result; a caller that needs to know whether there was a
-## star at all can ask `is_cluster()` of what comes back.
+## star at all can ask `is_cluster()` of what comes back.  Anything in `done_at` is skipped too
+## (see _vn_replicate).
 func _nearest_uncolonised(origin: Vector3, max_n: int, max_ly: float,
-		allow_inhabited: bool = false, enroute_in: Dictionary = {}) -> Array:
+		allow_inhabited: bool = false, enroute_in: Dictionary = {},
+		done_at: Dictionary = {}) -> Array:
 	# Only a couple of names are ever wanted, so candidates are kept in a short sorted buffer
 	# rather than collected and sorted wholesale — a sort of six thousand entries to read the
 	# front two off it was most of the cost of this function, and it runs on every probe arrival
@@ -8091,8 +8243,8 @@ func _nearest_uncolonised(origin: Vector3, max_n: int, max_ly: float,
 		var d2: float = origin.distance_squared_to(lp)
 		if d2 > max_ly2 or d2 <= 0.0001 or d2 >= worst:
 			continue
-		if _consider_target(cand, s, lp, sqrt(d2), max_n, taken, enroute, allow_inhabited) \
-				and cand.size() >= max_n:
+		if _consider_target(cand, s, lp, sqrt(d2), max_n, taken, enroute, allow_inhabited,
+				done_at) and cand.size() >= max_n:
 			worst = float((cand[max_n - 1] as Array)[0]) * float((cand[max_n - 1] as Array)[0])
 	# Then the sky as resolved from Sol: the real catalogue and the home field.
 	#
@@ -8131,7 +8283,7 @@ func _nearest_uncolonised(origin: Vector3, max_n: int, max_ly: float,
 					if local.has(str(s["name"])):
 						continue
 					if _consider_target(cand, s, sp, sqrt(sd2), max_n, taken,
-							enroute, allow_inhabited) and cand.size() >= max_n:
+							enroute, allow_inhabited, done_at) and cand.size() >= max_n:
 						worst = float((cand[max_n - 1] as Array)[0]) \
 							* float((cand[max_n - 1] as Array)[0])
 			# Nothing anywhere in this shell and nothing held yet: the list is sparse here, so
@@ -8167,7 +8319,7 @@ func _nearest_uncolonised(origin: Vector3, max_n: int, max_ly: float,
 			# probes are launched FROM.
 			if bool(c.get("is_home", false)):
 				continue
-			if enroute.has(cnm) or cluster_colonized.has(cnm):
+			if enroute.has(cnm) or cluster_colonized.has(cnm) or done_at.has(cnm):
 				continue
 			# And a cluster inside the front's territory is as closed as a star in it.  Clusters
 			# are where the swarm goes once no star is resolvable, so without this the front
@@ -8290,9 +8442,13 @@ func _rebuild_star_grid(all_: Array) -> void:
 ## running only for the handful of stars that could actually be chosen.  Returns whether the star
 ## was kept, which tells the caller its cutoff may have tightened.
 func _consider_target(cand: Array, s: Dictionary, spos: Vector3, d: float, max_n: int,
-		taken: Dictionary, enroute: Dictionary, allow_inhabited: bool) -> bool:
+		taken: Dictionary, enroute: Dictionary, allow_inhabited: bool,
+		done_at: Dictionary = {}) -> bool:
 	var nm: String = str(s["name"])
 	if taken.has(nm) or enroute.has(nm):
+		return false
+	# Already surveyed, or already relaying, for a lineage whose whole job is that.
+	if done_at.has(nm):
 		return false
 	# A replicating swarm surveys before it commits, so a COLONISING lineage never wastes a probe
 	# on a system that is already someone's home — and never starts a war on its own initiative.
@@ -8568,8 +8724,19 @@ func galaxy_region_info(id: String) -> Dictionary:
 ## in aggregate and their population is a statistical figure that can round to nothing while the
 ## holding itself is real; an extinction test that consulted the number instead of the fact would
 ## end runs that had genuinely spread across the galaxy.
+##
+## In this system a place is a colony world or anywhere else with people living in it: habitats
+## in solar orbit hold people and are on no colony list.  Counting colonized_planets alone ended
+## the run on a strike at Earth with half a billion people alive at the Sun.
 func _holdings_beyond_earth() -> int:
-	return colonized_planets.size() + _holdings_beyond_sol()
+	var places: Dictionary = {}
+	for cp in colonized_planets:
+		places[str(cp)] = true
+	for w: String in world_pop:
+		# Colony stars are left to _holdings_beyond_sol, which counts them already.
+		if w != HOME_WORLD and not _col_star_set.has(w) and float(world_pop[w]) > 0.0:
+			places[w] = true
+	return places.size() + _holdings_beyond_sol()
 
 ## The same count without the in-system colony worlds: what survives the death of Sol itself.
 func _holdings_beyond_sol() -> int:
@@ -9583,6 +9750,11 @@ func _alien_wars(dyears: float) -> void:
 			var cand: String = str(held[_roll_pick("alien_war_tgt", held.size(), year, _i * 1000 + _s)])
 			if str(star_polity.get(cand, "")) == src_pid:
 				continue                      # not its own systems
+			# A system destroyed by our weapons keeps its star_polity entry, which is what stops
+			# _seed_generated_factions settling it again — but there is nobody there to conquer,
+			# and "taking" it handed the victor a dead civilisation's arsenal.
+			if not star_factions.has(cand):
+				continue
 			if _col_star_set.has(cand):
 				continue                      # ours is a separate matter — see _launch_alien_attacks
 			var d: float = _star_pos(src).distance_to(_star_pos(cand))
@@ -9610,7 +9782,7 @@ func _alien_wars(dyears: float) -> void:
 		# Did that finish the loser off?
 		var remaining: int = 0
 		for star2: String in star_polity:
-			if str(star_polity[star2]) == loser_pid:
+			if str(star_polity[star2]) == loser_pid and star_factions.has(star2):
 				remaining += 1
 		# Only what the player can see is reported, and only a few per tick.
 		if _detected_aliens.has(tgt) and announced < 2 and not winner.is_empty():
@@ -9643,6 +9815,9 @@ func _launch_alien_attacks(dyears: float) -> void:
 	if deterred != _deterrent_active:
 		_deterrent_active = deterred
 		if deterred:
+			# The moment a hostile has to take the arsenal seriously: it is what cuts their
+			# strike rate.
+			grant_achievement("deterrence")
 			_announce("Deterrence established",
 				"Berserker stockpile: %d. Hostile strike rate: %d%% of baseline." % [
 					int(_player_item_count("Berserker")),
@@ -9748,12 +9923,15 @@ func _check_incoming_attacks() -> void:
 			continue
 		# One shot, one kill: the array can be brought to bear on a single projectile as it comes
 		# in, so if several land in the same year the rest get through while the player answers
-		# for the first.  The attack stays in the list either way — _on_threat_fire removes it,
-		# _on_threat_accept flags it and lets this loop take it next tick.
+		# for the first.  An offered attack stays in the list — _on_threat_fire removes it,
+		# _on_threat_accept flags it and lets this loop take it next tick — unless a standing
+		# order shot it down on the spot, in which case it is simply not carried over.  Nothing
+		# here erases from incoming_attacks while walking it: that skipped the next projectile,
+		# and `still` then put the destroyed one back, to be shot and paid for again every tick.
 		if not offered and _can_intercept(a):
 			offered = true
-			still.append(a)
-			_raise_strike_threat(a)
+			if not _raise_strike_threat(a):
+				still.append(a)
 			continue
 		# Remember who fired.  Every doctrine except Appeasement owes this system an answer,
 		# and Grim Trigger never stops owing it.
@@ -9762,14 +9940,17 @@ func _check_incoming_attacks() -> void:
 			_grudges[atk_src] = int(_grudges.get(atk_src, 0)) + 1
 		var tgt: String = str(a.get("target", "earth"))
 		if tgt == "earth":
-			earth_hit = true                          # the home world specifically
+			if not _world_gone(HOME_WORLD):
+				earth_hit = true                      # the home world specifically
 		elif colonized_planets.has(tgt):
-			colonized_planets.erase(tgt)              # an in-system colony world
-			world_pop.erase(tgt)                      # all life on it killed
+			# An in-system colony world: all life on it killed, and what it had built with it,
+			# or the roster would go on producing and housing people on a sterilised world.
+			_clear_world_holdings(tgt)
 			worlds_lost.append(tgt)
 		elif _col_star_set.has(tgt):
 			_uncolonize_star(tgt)                     # an interstellar colony world
 			world_pop.erase(tgt)
+			_end_vn_lineage(tgt)
 			worlds_lost.append(tgt)
 		# else: that world was already gone before impact — the mass strikes empty space.
 	var resolved: bool = still.size() != incoming_attacks.size()
@@ -9798,7 +9979,7 @@ func _check_incoming_attacks() -> void:
 					elsewhere, "" if elsewhere == 1 else "s"],
 				"rkkv_hit_earth_%d" % year)
 	if not worlds_lost.is_empty():
-		var desc: String = "%s is annihilated by a relativistic impact." % str(worlds_lost[0]).capitalize() \
+		var desc: String = "%s is annihilated by a relativistic impact." % _body_display_name(str(worlds_lost[0])) \
 			if worlds_lost.size() == 1 \
 			else "%d worlds are annihilated by relativistic impacts." % worlds_lost.size()
 		_announce("Relativistic impact — colony lost", desc, "rkkv_hit_world_%d" % year)
@@ -9985,14 +10166,24 @@ func _apply_doctrine() -> void:
 	# Answer outstanding attacks.
 	for src: String in _grudges.keys():
 		var owed: int = int(_grudges[src])
-		if owed <= 0:
+		# Nothing is left there to answer: the system has been destroyed since it fired.  An
+		# unforgiving doctrine never settles its account, so without this it went on firing
+		# salvo after salvo into empty space.
+		if owed <= 0 or not star_factions.has(src):
 			_grudges.erase(src)
 			continue
+		if _attack_in_flight(src):
+			continue                        # the answer is already on its way
 		if _player_item_count("Missile") < 1.0:
 			return                          # empty magazine — the debt stands
 		_on_missile_requested(src, VN_GAMMA, VN_ACCEL, salvo)
-		# A forgiving doctrine settles the account; Grim Trigger keeps the debt open for ever,
-		# so it answers this system again every time it can afford to.
+		# Refused without a word (short of energy for this range): nothing was answered, so
+		# nothing is settled.  Nothing was in flight a moment ago, so one is now only if it left.
+		if not _attack_in_flight(src):
+			continue
+		# A forgiving doctrine settles the account; Grim Trigger keeps the debt open for as long
+		# as the system exists, so it answers again whenever its last salvo is no longer in
+		# flight and the system is still there.
 		if DoctrineData.forgives(contact_doctrine):
 			_grudges[src] = owed - 1
 			if int(_grudges[src]) <= 0:
@@ -10240,7 +10431,13 @@ func _resolve_message(star: String, kind: String) -> void:
 			_announce("Reply from %s" % star,
 				"Contact established. Alignment resolved: %s." % align, "reply_%s_%d" % [star, year])
 		"ally":
-			if align == "peaceful":
+			# A peaceful system we have struck, or declared war on, is at war with us and will
+			# neither trade nor ally (doctrine.gd).  TradeData.assess already refuses a trade on
+			# the same status.
+			if align == "peaceful" and str(_diplo_status.get(star, "")) == "war":
+				_announce("Reply from %s" % star,
+					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
+			elif align == "peaceful":
 				_diplo_status[star] = "allied"
 				_announce("Reply from %s" % star, "%s accepts an alliance." % star, "reply_%s_%d" % [star, year])
 			else:
@@ -10250,7 +10447,10 @@ func _resolve_message(star: String, kind: String) -> void:
 		"trade":
 			# A fixed-cache trade message, from saves made before trade proposals existed (a
 			# proposal carries an "offer" and is resolved by _resolve_trade instead).
-			if align == "peaceful":
+			if align == "peaceful" and str(_diplo_status.get(star, "")) == "war":
+				_announce("Reply from %s" % star,
+					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
+			elif align == "peaceful":
 				if _diplo_status.get(star, "") != "allied":
 					_diplo_status[star] = "trading"
 				ResearchTree.resources["science"]  = float(ResearchTree.resources.get("science", 0.0)) + 5.0e12
@@ -10381,6 +10581,9 @@ func propose_trade(star: String, world: String, offer: Dictionary, request: Dict
 	var dist: float = _star_distance_ly(star)
 	outgoing_messages.append({
 		"target": star, "kind": "trade", "world": world,
+		# Whether this was a consignment to one of our own colonies.  Asked again on arrival it
+		# can no longer be told: a colony lost meanwhile is either nobody's or somebody else's.
+		"own": is_own_colony(star),
 		"offer": clean_offer, "request": clean_request,
 		"start_year": float(year), "end_year": float(year) + 2.0 * dist,
 	})
@@ -10411,7 +10614,11 @@ func _resolve_trade(m: Dictionary) -> void:
 	# A colony of ours is not a negotiation. There is nobody to haggle with, no alignment to
 	# reveal and no standing to earn — only the physical question of whether it has the goods,
 	# asked at the moment the request reaches it rather than when it was sent.
-	if is_own_colony(star):
+	#
+	# Routed on what it was when sent as well as what it is now, so a consignment to a colony
+	# that was destroyed or seceded in the meantime comes back as one — rather than as a trade
+	# with "no civilisation" or, for a seceded colony, a negotiation with its new government.
+	if is_own_colony(star) or bool(m.get("own", false)):
 		_resolve_own_colony_trade(m, star, world, where, offer, request)
 		return
 	if not star_factions.has(star):
@@ -10520,6 +10727,15 @@ func _check_interstellar_attacks() -> void:
 		star_factions.erase(t)        # the force there is wiped out
 		_diplo_status.erase(t)
 		_infra_probed.erase(t)
+		# And everything else recorded about who lived there, so a polity that later spreads into
+		# the empty system starts from nothing: no munitions spent by the dead to subtract from
+		# its arsenal, and no detection or alignment it has not earned.  star_polity is kept: it
+		# is the record that stops _seed_generated_factions bringing the dead civilisation back.
+		_alien_since.erase(t)
+		_alien_fired.erase(t)
+		_detected_aliens.erase(t)
+		_known_alignments.erase(t)
+		_grudges.erase(t)             # nothing left to answer
 
 	for g: Dictionary in landed:
 		var target: String = str(g["target"])
@@ -10959,7 +11175,7 @@ const ACH_HEAT_DEATH_YEAR: float = 1.0e100
 ## Cached: the catalogue does not change during a run, and this is read on the year tick.
 func _settleable_bodies() -> Array:
 	if _ach_bodies.is_empty():
-		for e: Array in launch_endpoints():
+		for e: Array in launch_endpoints(true):
 			var id: String = str(e[1])
 			if id != HOME_WORLD:
 				_ach_bodies.append(id)
@@ -11297,6 +11513,8 @@ func load_game(path: String = "") -> bool:
 	# to "the year we have just loaded" when an older save has no entry for them.
 	SaveSchema.decode(data, self, SolarSystem)
 	_invalidate_pop_parts()   # world_pop has just been replaced wholesale
+
+	_refresh_launch_endpoints()       # the launch panels stop offering worlds that are gone
 
 	# A save written while Earth was one of its own colonies heals here.  The list is the
 	# civilisation's OTHER worlds — _home_worlds puts Earth at the front of it — so Earth
@@ -12325,23 +12543,25 @@ func _can_intercept(a: Dictionary) -> bool:
 ## is only raised when the shot is genuinely available: an inbound salvo is already announced when
 ## it launches, and pausing on every impact the player can do nothing about would be a nuisance
 ## rather than a decision.
-func _raise_strike_threat(a: Dictionary) -> void:
-	# A standing order answers this without stopping the clock.
+##
+## Returns true when a standing order destroyed it on the spot.  The caller then drops it from
+## incoming_attacks; this does not, because the caller is walking that list.
+func _raise_strike_threat(a: Dictionary) -> bool:
 	# One warning at a time.  The attack is left in incoming_attacks, so it is offered again on
 	# the next pass; raising it on top of a warning already showing would replace that one and
 	# save ITS pause as "what the clock was doing before", which no answer could then undo.
 	if not _pending_threat.is_empty():
-		return
+		return false
+	# A standing order answers this without stopping the clock.
 	var sbody: String = str(a.get("target", HOME_WORLD))
 	if _auto_defend(sbody, str(a.get("kind", "missile"))):
-		incoming_attacks.erase(a)
 		_announce("Projectile destroyed",
 			"Standing orders hold the array on the inbound %s until it comes apart short of %s." % [
 				"impactor" if str(a.get("kind", "missile")) == "missile" else "berserker swarm",
 				_body_display_name(sbody)],
 			"auto_intercept_%s_%d" % [sbody, year])
 		refresh_star_map()
-		return
+		return true
 	_pending_threat = {"kind": "strike", "attack": a}
 	_impact_prev_ui_pause = SolarSystem.ui_paused
 	if not SolarSystem.ui_paused:
@@ -12350,6 +12570,7 @@ func _raise_strike_threat(a: Dictionary) -> void:
 		SolarSystem.paused_changed.emit()
 		get_tree().paused = true
 	_show_strike_dialog(a)
+	return false
 
 func _show_strike_dialog(a: Dictionary) -> void:
 	_ensure_threat_dialog()
@@ -12362,7 +12583,7 @@ func _show_strike_dialog(a: Dictionary) -> void:
 		else "A von Neumann berserker swarm"
 	var lines: Array = [
 		"%s is on terminal approach to %s%s." % [
-			what, tgt.capitalize(), "" if src == "" else ", fired from %s" % src],
+			what, _body_display_name(tgt), "" if src == "" else ", fired from %s" % src],
 		"",
 	]
 	if tgt == "earth":
@@ -12461,7 +12682,7 @@ func _show_asteroid_dialog(target: String, kill_frac: float) -> void:
 	var cost: float = StarMapPanel.laser_energy(0.0)
 	var energy: float = float(ResearchTree.resources.get("energy", 0.0))
 	var lines: Array = [
-		"A mountain-sized body is on an intercept course with %s." % target.capitalize(),
+		"A mountain-sized body is on an intercept course with %s." % _body_display_name(target),
 		"",
 		"Projected loss: %s of %s (%d%%). Surface structures: none expected to survive." % [
 			Units.format_si_verbose(lost, ""),
@@ -12469,7 +12690,7 @@ func _show_asteroid_dialog(target: String, kill_frac: float) -> void:
 	]
 	if shelter > 0.0:
 		lines.append("Shelters on %s can hold %s below ground." % [
-			target.capitalize(), Units.format_si_verbose(shelter, "")])
+			_body_display_name(target), Units.format_si_verbose(shelter, "")])
 	lines.append("")
 	# Rebuilt every time: whether the shot is available depends on what is standing and what is
 	# in the bank at this moment, and both change between one impact and the next.
@@ -12538,12 +12759,12 @@ func _on_threat_fire() -> void:
 		_announce("Projectile destroyed",
 			"The orbital array burns down the inbound %s short of %s." % [
 				"impactor" if kind == "missile" else "berserker swarm",
-				str(a.get("target", "earth")).capitalize()],
+				_body_display_name(str(a.get("target", "earth")))],
 			"intercept_%s_%d" % [str(a.get("target", "")), year])
 		refresh_star_map()
 		return
 	_announce("Impactor destroyed",
-		"The orbital array holds on the incoming body until it comes apart. %s takes a meteor shower instead of a crater." % str(t.get("target", "")).capitalize(),
+		"The orbital array holds on the incoming body until it comes apart. %s takes a meteor shower instead of a crater." % _body_display_name(str(t.get("target", ""))),
 		"impact_deflect_%d" % year)
 	_refresh_stats()
 
@@ -12597,7 +12818,7 @@ func _trigger_asteroid_impact(target: String = "", kill_frac: float = -1.0) -> v
 		"year":     year,
 		"title":    "Asteroid Impact",
 		"desc":     "Impact event recorded on %s. Surface structures: 0 remaining. Population change: −%s (−%d%%).%s" % [
-			target.capitalize(), Units.format_si_verbose(lost, ""), int(round(lost / maxf(pop, 1.0) * 100.0)),
+			_body_display_name(target), Units.format_si_verbose(lost, ""), int(round(lost / maxf(pop, 1.0) * 100.0)),
 			"" if shelter <= 0.0 else " Shelters held %s below ground." \
 				% Units.format_si_verbose(shelter, "")
 		],

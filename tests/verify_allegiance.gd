@@ -141,8 +141,10 @@ func _run() -> void:
 	check(str(who.get("name", "")) != "", "with a name of its own: %s" % str(who.get("name", "")))
 
 	# The news crosses at light speed, and then the map agrees with the world.
+	# Through the allegiance tick, not by landing the report by hand: the seceded colony has left
+	# the roster that tick walks, and landing its news anyway is the tick's job.
 	g.year += int(ceil(fd)) + 1
-	g._tick_colony_news(far_star, fd, 0.0, true)
+	g._advance_allegiance(1.0)
 	var rep2: Dictionary = g.colony_report(far_star)
 	check(bool(rep2.get("gone", false)),
 		"when the light arrives the report says it is gone: %s" % str(rep2))

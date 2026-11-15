@@ -89,12 +89,14 @@ func _run() -> void:
 		"and the shot is paid for: %s" % str(rt.resources["energy"]))
 
 	# ── An incoming projectile is destroyed without stopping the clock ──
+	# Through the arrival pass, which is what takes it out of the list: _raise_strike_threat
+	# only reports that it was shot down, because its caller is walking that list.
 	rt.resources["energy"] = cost * 10.0
 	var atk: Dictionary = {"target": "earth", "kind": "missile", "count": 1,
-		"arrival_year": g.year}
+		"end_year": float(g.year)}
 	g.incoming_attacks = [atk]
 	var paused_before: bool = ss.ui_paused
-	g._raise_strike_threat(atk)
+	g._check_incoming_attacks()
 	check(g._pending_threat.is_empty(),
 		"a covered strike raises no warning: %s" % str(g._pending_threat))
 	check(ss.ui_paused == paused_before, "and does not stop the clock")
