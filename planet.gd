@@ -53,6 +53,11 @@ const MOON_TEXTURES := {
 	"jupiter_moon_0": preload("res://io.svg"),     # Io
 	"jupiter_moon_1": preload("res://europa.svg"), # Europa
 	"jupiter_moon_2": preload("res://ganymede.svg"), # Ganymede
+	"jupiter_moon_3": preload("res://callisto.svg"), # Callisto
+	"saturn_moon_0":  preload("res://titan.svg"),    # Titan
+	"saturn_moon_1":  preload("res://rhea.svg"),     # Rhea
+	"saturn_moon_2":  preload("res://iapetus.svg"),  # Iapetus
+	"saturn_moon_3":  preload("res://dione.svg"),    # Dione
 }
 
 ## Orbital infrastructure lanes.  Each buildable orbital structure gets its OWN ring around
