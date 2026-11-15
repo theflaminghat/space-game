@@ -750,14 +750,15 @@ is the same trick the swarm uses to be a shell rather than a disk.
 and everything in §5.
 
 **Textures** are SVG, rasterised at import to 4096×2048 and VRAM-compressed to BPTC (BC7).
-`planet_polar_blur.gdshader` computes each pixel's map coordinates from its direction rather than
-the mesh's UVs — which is what stops the pole of a sphere mesh smearing — and softens texel
-crowding near the poles.
+`planet_surface.gdshader` computes each pixel's map coordinates from its direction rather than
+the mesh's UVs — which is what stops the pole of a sphere mesh smearing — and samples them with
+16× anisotropic filtering, which keeps the poles sharp where texels crowd into a small ring.
 
 All thirteen maps together cost **139 MB** of texture memory. They were previously 2048×1024 and
 *uncompressed* (12 of 13 at `compress/mode=0`, i.e. RGBA8 at 4 bytes a pixel), which cost 129 MB —
 so quadrupling the pixels cost 9 MB, because the compression more than paid for it. BC7 error on
 this content is under 1/255 mean even on the gas giants, where block artefacts would show worst.
+The five later moon maps (Callisto, Titan, Rhea, Iapetus, Dione) add about 53 MB.
 
 There used to be a runtime LOD swap (`body_texture_hires.gd`) that re-rasterised the *selected*
 body at twice its imported size on a worker thread, to avoid paying for every body at 2× at once.
@@ -1030,7 +1031,7 @@ molten with its crust untouched, and Earth went the same way over the millennia 
 `mix` / `color` / `glow` / `metallic`, and `mix` is exactly `surface_gone`, how much of the map
 has been taken away (`_disassembly_surface_gone`). On a world with a crust the map *is* the crust,
 so it goes exactly as fast as the crust does. In
-`planet_polar_blur.gdshader` it is eaten away in patches, a threshold on a noise field, so the
+`planet_surface.gdshader` it is eaten away in patches, a threshold on a noise field, so the
 excavation spreads and joins rather than tinting the world. Once the layer is gone, none of the
 map is left, and none of it is carried down. Below it is incandescent silicate that cools into
 iron as the core comes up. That material takes its structure from noise on the body itself
@@ -1056,7 +1057,7 @@ taken out of it has nothing over it.
 Game works the whole look out (`_disassembly_look`) and hands it to `Planet.set_disassembly()`,
 so the layer rules live in Game and the planet node only paints what it is given.
 
-**Every planet is on the shader**, including Uranus, the one with no map. `_apply_polar_blur`
+**Every planet is on the shader**, including Uranus, the one with no map. `_apply_surface_shader`
 gives a plain-coloured body a single white texel, which times its colour is exactly the colour
 it had. It used to leave such a body on its `StandardMaterial3D`, where no strip parameter could
 reach it, so Uranus shrank as it was taken apart without ever stopping looking like itself. All

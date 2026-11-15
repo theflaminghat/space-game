@@ -324,7 +324,7 @@ func _run() -> void:
 	# What the exposed material looks like is the shader's business, and the dummy renderer the
 	# suite runs on draws nothing, so this reads the source: the strip branch may use the map
 	# only to fade it out — one blend with `surf` — and never its texels or their brightness.
-	var src_text: String = FileAccess.get_file_as_string("res://planet_polar_blur.gdshader")
+	var src_text: String = FileAccess.get_file_as_string("res://planet_surface.gdshader")
 	var at: int = src_text.find("if (strip_mix <= 0.0)")
 	var branch: String = src_text.substr(src_text.find("} else {", at)) if at >= 0 else ""
 	check(branch != "", "the shader has a strip branch")

@@ -3930,8 +3930,8 @@ static func _star_label_shown(selected: bool, in_named_set: bool, alpha: float) 
 ## This replaced a stack of up to fifteen concentric antialiased circles per star.  Godot
 ## tessellates every one of those into a fan of triangles; the sprite is two triangles whatever
 ## its size, so a near star costs a fixed one or two draws instead of a count that grew with how
-## good it looked, and the gradient comes out smooth instead of banded into shells.  A second,
-## smaller copy tinted white gives the hot core the tint alone cannot, and only stars big enough
+## good it looked, and the gradient comes out smooth instead of banded into shells.  A second
+## sprite, a soft white glow, gives the hot core the tint alone cannot, and only stars big enough
 ## for it to show get that one — which is the whole of the level of detail that remains, the rest
 ## having moved into the point cloud below.
 const STAR_TEX_SIZE:   int   = 64
@@ -3943,9 +3943,30 @@ const STAR_TEX_CORONA: float = 0.22
 const LIMB_DARKENING:  float = 0.55
 ## A star at least this wide on screen also gets the white core highlight.
 const STAR_CORE_PX:    float = 3.9
-const STAR_CORE_FRAC:  float = 0.42
+## How far out the core's glow reaches, as a fraction of the star's radius, and how white it is
+## at the centre.
+const STAR_CORE_FRAC:  float = 0.65
+const STAR_CORE_PEAK:  float = 0.75
 
 static var _star_tex: ImageTexture = null
+static var _core_tex: ImageTexture = null
+
+## The core is white all the way out and only its opacity falls, to nothing and with no slope at
+## the edge, so it fades into the star's own colour.  It used to be a shrunk copy of the star
+## sprite, whose limb-darkened rim and hard edge drew a grey ring around the white.
+static func _core_texture() -> ImageTexture:
+	if _core_tex != null:
+		return _core_tex
+	var n: int = STAR_TEX_SIZE
+	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+	var c: float = float(n) * 0.5
+	for y in n:
+		for x in n:
+			var u: float = minf(Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c).length() / c, 1.0)
+			var a: float = (1.0 - u * u) * (1.0 - u * u)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+	_core_tex = ImageTexture.create_from_image(img)
+	return _core_tex
 
 static func _star_texture() -> ImageTexture:
 	if _star_tex != null:
@@ -3973,9 +3994,9 @@ func _draw_star_body(sp: Vector2, rad: float, col: Color) -> void:
 	var w: float = rad / STAR_TEX_DISC * 2.0
 	draw_texture_rect(tex, Rect2(sp - Vector2(w, w) * 0.5, Vector2(w, w)), false, col)
 	if rad >= STAR_CORE_PX:
-		var cw: float = w * STAR_CORE_FRAC
-		draw_texture_rect(tex, Rect2(sp - Vector2(cw, cw) * 0.5, Vector2(cw, cw)),
-			false, Color(1.0, 1.0, 1.0, 0.7))
+		var cw: float = rad * STAR_CORE_FRAC * 2.0
+		draw_texture_rect(_core_texture(), Rect2(sp - Vector2(cw, cw) * 0.5, Vector2(cw, cw)),
+			false, Color(1.0, 1.0, 1.0, STAR_CORE_PEAK))
 
 
 ## A star drawn smaller than this on screen is not worth a sprite: it goes into the batched point

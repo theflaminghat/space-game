@@ -333,7 +333,7 @@ func _ready() -> void:
 		_sun_mat.emission_enabled = true
 		set_surface_override_material(0, _sun_mat)
 	else:
-		_apply_polar_blur()
+		_apply_surface_shader()
 
 	var pname: String = name.to_lower()
 	if PlanetData.PLANETS.has(pname):
@@ -404,18 +404,19 @@ func _init_from_planet_data(data: Dictionary) -> void:
 	_use_kepler = true
 	_update_kepler_position()
 
-## Surface shader that softens a texture map's poles (see planet_polar_blur.gdshader).
-const POLAR_BLUR_SHADER: Shader = preload("res://planet_polar_blur.gdshader")
+## Surface shader that maps a texture without smearing the sphere mesh's poles (see
+## planet_surface.gdshader).
+const SURFACE_SHADER: Shader = preload("res://planet_surface.gdshader")
 
-## Swap the body's StandardMaterial3D for the polar-blur shader, carrying over its map and tint.
+## Swap the body's StandardMaterial3D for the surface shader, carrying over its map and tint.
 ## The material in effect is the first of: material_override, the surface override, the mesh's
 ## own.
 ##
 ## A body with no map gets the shader too, on a single white texel, which times its colour is
-## exactly the colour it had.  It has no poles to blur, but the disassembly look lives on this
+## exactly the colour it had.  It has no map to smear, but the disassembly look lives on this
 ## shader: Uranus, the one plain-coloured planet, used to be left on its StandardMaterial3D and
 ## shrank as it was taken apart without ever stopping looking like itself.
-func _apply_polar_blur() -> void:
+func _apply_surface_shader() -> void:
 	var src: Material = material_override
 	if src == null:
 		src = get_surface_override_material(0)
@@ -428,7 +429,7 @@ func _apply_polar_blur() -> void:
 	if tex == null:
 		tex = _white_texel()
 	var mat := ShaderMaterial.new()
-	mat.shader = POLAR_BLUR_SHADER
+	mat.shader = SURFACE_SHADER
 	mat.set_shader_parameter("albedo_tex", tex)
 	mat.set_shader_parameter("albedo_color", base.albedo_color)
 	material_override = mat
@@ -935,7 +936,7 @@ func _create_moons() -> void:
 		var g: float = rng.randf_range(0.55, 0.80)
 		if tex:
 			var smat := ShaderMaterial.new()
-			smat.shader = POLAR_BLUR_SHADER
+			smat.shader = SURFACE_SHADER
 			smat.set_shader_parameter("albedo_tex", tex)
 			smat.set_shader_parameter("self_light", 0.0)   # sunlight only
 			moon.set_surface_override_material(0, smat)

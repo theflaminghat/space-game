@@ -91,7 +91,7 @@ static func layer_label(layer: String) -> String:
 # layer — the crust, or a giant's cloud tops — and it goes with that layer: eaten away in patches
 # as the layer comes off, and gone entirely once it has. What is under it is hot silicate and then
 # iron, neither of which looks anything like a surface, and nothing of the map is carried down
-# into them. The shader gives them a structure of their own (planet_polar_blur.gdshader).
+# into them. The shader gives them a structure of their own (planet_surface.gdshader).
 #
 # Driven off two numbers Game works out from the removal ledger, so the look follows the same
 # account the simulation keeps rather than a second idea of progress:
