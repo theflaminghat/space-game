@@ -90,6 +90,10 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "galaxy_seed",      "custom": true},
 	{"key": "setup_hostility",  "kind": FLOAT, "default": 1.0},
 	{"key": "setup_climate",    "kind": FLOAT, "default": 1.0},
+	# The "Neighbours" choice, as the two counts the simulation reads.  A save from before they
+	# were kept loads as the Standard sky, which is what the setup screen offers by default.
+	{"key": "setup_neighbours_total",   "kind": INT, "default": 6},
+	{"key": "setup_neighbours_hostile", "kind": INT, "default": 3},
 	{"key": "contact_doctrine", "custom": true},   # also pushed to the automation panel
 
 	# ── Research, resources, industry ──
@@ -229,6 +233,10 @@ const FIELDS: Array[Dictionary] = [
 	# Latched the first time a star outside the home cell is held; unlocks the Sol cluster on
 	# the map.  Saved rather than re-derived so it survives losing the colony that set it.
 	{"key": "left_sol_cell", "prop": "left_sol_cell", "kind": BOOL, "default": false},
+	# Latched when Sol's death leaves the species alive elsewhere.  Saved because the extinction
+	# check reads it: unsaved, every load of a run that had outlived Sol announced the loss again,
+	# and one whose holdings beyond Sol had since been lost ended on the spot.
+	{"key": "has_left_solar_system", "kind": BOOL, "default": false},
 	{"key": "diplo_status",     "prop": "_diplo_status", "kind": DICT_STR, "default": null},
 	{"key": "grudges",          "prop": "_grudges", "kind": DICT_INT, "default": null},
 

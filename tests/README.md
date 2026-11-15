@@ -81,3 +81,4 @@ material: do not regenerate them, or the thing they test is gone.
 | `audit_schema.gd` | The save file and `SaveSchema.FIELDS` agree both ways; every plain field survives a round trip; a nearly empty save still loads |
 | `audit_oldsaves.gd` | Four genuine pre-table save files (29–64 keys, no version stamp) load and run |
 | `audit_fastlaunch.gd` | In-system flights land on the fast-mode clock too, not only in day mode |
+| `verify_audit_saves.gd` | Runs start clean and loads come back as saved, through real scene changes: a new run is unnamed, a failed load starts a new run, the star, the Neighbours choice, the Sol latch and disassembled worlds survive a load and nothing of the previous run does; research availability is re-derived; a load announces no speed rung; the front is dated 1945; a late catastrophe check does what the forecast said; no autosave during a warning; the Sun's lanes ignore the last run's year |

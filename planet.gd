@@ -1201,9 +1201,13 @@ func _create_infra_lanes() -> void:
 	rng.seed = hash(str(name) + "_infra")
 	# The lanes are laid out for the body as it is whole, and held there (_hold_satellites), so a
 	# save that loads a world part eaten builds the band it had rather than one fitted to the
-	# remnant.  The star's own scale moves with its age and is never shrunk, so this is its scale.
+	# remnant.  The star's own scale moves with its age and is never shrunk, so its band is laid
+	# out for its base scale — the Sun as a run opens.  Its drawn scale on this first frame comes
+	# from SolarSystem.current_year, which on a fresh scene is still the last run's year: after a
+	# red-giant ending the band was fitted to a star sixteen times the size, and every structure in
+	# solar orbit was drawn a sixteenth as big for the whole of the next run.
 	var inv: float = 1.0 / maxf(_shrink, 0.0001)
-	var body_scale: float = scale.x * inv
+	var body_scale: float = (_sun_base_scale.x if type == Type.STAR else scale.x) * inv
 	for spec: Dictionary in INFRA_LANES:
 		# Ground infrastructure gets no lane on a body it can actually stand on.
 		if bool(spec.get("ground", false)) and type == Type.ROCKY:

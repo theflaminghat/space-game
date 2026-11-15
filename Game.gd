@@ -597,6 +597,12 @@ var galaxy_seed: int = 0
 ## GameSession each time, so a loaded game keeps the settings it was started with.
 var setup_hostility: float = 1.0
 var setup_climate:   float = 1.0
+## The "Neighbours" choice: civilisations within reach, and how many of them are hostile.  Run
+## state for the same reason.  Read live from GameSession, an "Alone" run reloaded after the app
+## had restarted came back with the Standard sky — clusters filling with aliens and half of every
+## new polity armed.  The defaults are Standard's figures.
+var setup_neighbours_total:   int = 6
+var setup_neighbours_hostile: int = 3
 
 var contact_doctrine: String = DoctrineData.DEFAULT_ID
 ## Systems that have struck the player and not yet been answered — the memory Tit for Tat and
@@ -909,8 +915,8 @@ const IMPACT_REAL_COOLDOWN_MS: int = 5_000   # never more than one per 5 real se
 var _next_impact_year: int = 0
 ## Whatever is inbound and waiting on the player's answer — an asteroid, or a relativistic
 ## projectile someone fired — plus the pause it borrowed.  One at a time, because answering it is
-## a modal decision.  Not saved: a reload during the warning simply lets the thing go by, which
-## is the generous way to be wrong about it.
+## a modal decision.  Not saved, and the autosave waits while one is up (see _process): a save
+## taken during the warning would reload with the rock already scheduled away.
 var _pending_threat: Dictionary = {}
 var _impact_prev_ui_pause: bool = false
 var _threat_dialog: AcceptDialog = null
@@ -1341,10 +1347,18 @@ func _prepare_snap_year() -> void:
 	SolarSystem.snap_year = p.compute_anchor_year() if p else float(year)
 
 func start_new_game() -> void:
+	# A new run is not the slot the last one was loaded from or saved to.  GameSession is an
+	# autoload and keeps the path across scenes, so without this a run begun after loading
+	# "Alpha" autosaved over Alpha and offered "Alpha" as its name.  Cleared here rather than on
+	# each way in, because every way a run begins — the setup screen, the game-over restart, a
+	# load that failed — comes through this function.
+	GameSession.current_save_path = ""
 	# Apply the setup screen's choices.  Defaults are the values the game used before the screen
 	# existed, so a run started by any other path is untouched.
 	setup_hostility = float(GameSession.choice("hostility").get("mult", 1.0))
-	_seed_front()
+	var nb: Dictionary = GameSession.choice("neighbours")
+	setup_neighbours_total   = int(nb.get("total", 6))
+	setup_neighbours_hostile = int(nb.get("hostile", 3))
 	setup_climate = float(GameSession.choice("climate").get("mult", 1.0))
 	contact_doctrine = str(GameSession.choice("doctrine").get("doctrine", DoctrineData.DEFAULT_ID))
 	# A fresh sky.  The cluster field, the cells that carve up the home tile and the stars that
@@ -1364,6 +1378,9 @@ func start_new_game() -> void:
 	year = 1945
 	month = 0
 	day = 0
+	# After the clock, because the front is dated from it.  Seeded before, it took the scene's
+	# default year and started 81 years late, so its signature reached Sol 81 years late too.
+	_seed_front()
 	stats["current_population"] = 2_300_000_000.0   # world population in 1945
 	world_pop = {"earth": 2_300_000_000.0}          # per-world population; only Earth at the start
 	_engulfed_planets = {}                          # no planets destroyed yet
@@ -1659,7 +1676,16 @@ func _ready() -> void:
 	_restyle_menu_panels()
 
 	if GameSession.should_load_on_start and GameSession.current_save_path != "":
-		load_game(GameSession.current_save_path)
+		var path: String = GameSession.current_save_path
+		# A file that is missing, truncated or not a save leaves nothing loaded, and the scene's
+		# defaults are not a run: year 2026, no rosters, no research.  So a failed load starts a
+		# new run instead, which also stops the autosave writing over the bad file.
+		if not load_game(path):
+			start_new_game()
+			_announce("Save not loaded",
+				"%s: not found or not a readable save. New run started in %d." % [
+					path.get_file(), year],
+				"load_failed")
 	else:
 		start_new_game()
 
@@ -2623,11 +2649,14 @@ func _process(delta: float) -> void:
 			_show_event_card(_pending_event_notifications.pop_front())
 
 	# ── Autosave timer (runs even while paused) ───────────────────────────────
+	# Held while a warning is waiting on an answer.  By then the impact schedule has already moved
+	# past the rock, and the warning itself is not saved, so a save taken now would reload with
+	# the rock gone.  The timer keeps running and the save is taken once the warning is answered.
 	if settings_menu and not game_over:
 		var autosave_interval: int = settings_menu.get_autosave_seconds()
 		if autosave_interval > 0:
 			_autosave_accum += delta
-			if _autosave_accum >= float(autosave_interval):
+			if _autosave_accum >= float(autosave_interval) and _pending_threat.is_empty():
 				_autosave_accum = 0.0
 				save_game()
 
@@ -2972,8 +3001,7 @@ var cluster_aliens: Dictionary = {}
 const CANON_NEIGHBOURS: float = 6.0
 
 func alien_density_scale() -> float:
-	var nb: Dictionary = GameSession.choice("neighbours")
-	return maxf(float(nb.get("total", 6)), 0.0) / CANON_NEIGHBOURS
+	return maxf(float(setup_neighbours_total), 0.0) / CANON_NEIGHBOURS
 
 
 ## Whether a name is a cluster rather than a star.
@@ -9011,9 +9039,8 @@ func _seed_star_factions() -> void:
 		names.append(str(s["name"]))
 	names.shuffle()
 	# How crowded the sky is, and how much of it is armed — chosen on the setup screen.
-	var nb: Dictionary = GameSession.choice("neighbours")
-	var total: int = int(nb.get("total", 6))
-	var hostile: int = int(nb.get("hostile", 3))
+	var total: int = setup_neighbours_total
+	var hostile: int = setup_neighbours_hostile
 	# The setup screen's figures count CIVILISATIONS, and a civilisation is a polity rather than
 	# a star: one government may hold several systems.  So polities are counted here, not stars —
 	# a second star belonging to a neighbour already seeded joins it and shares its temperament,
@@ -9041,9 +9068,8 @@ func _seed_star_factions() -> void:
 
 ## The share of polities that are hostile, as the setup screen set it.
 func _hostile_share() -> float:
-	var nb: Dictionary = GameSession.choice("neighbours")
-	var total: float = maxf(float(nb.get("total", 6)), 1.0)
-	return clampf(float(nb.get("hostile", 3)) / total, 0.0, 1.0)
+	var total: float = maxf(float(setup_neighbours_total), 1.0)
+	return clampf(float(setup_neighbours_hostile) / total, 0.0, 1.0)
 
 
 ## Put inhabitants at a star: the polity that holds that volume of space, and the race behind it.
@@ -11055,24 +11081,29 @@ func _rename_saved_buildings() -> void:
 			if job_v is Dictionary and (job_v as Dictionary).has("building"):
 				job_v["building"] = BuildingData.renamed_building(str(job_v["building"]))
 
-func load_game(path: String = "") -> void:
+## Returns whether a save was actually loaded.  Every refusal comes before anything is touched,
+## so false means the game is exactly as it was — which for _ready is a scene with no run in it.
+func load_game(path: String = "") -> bool:
 	if path == "":
 		path = GameSession.current_save_path
 	if path == "":
-		return
+		return false
 	if not FileAccess.file_exists(path):
-		return
+		push_warning("Save file does not exist: %s" % path)
+		return false
 
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
-		return
+		push_warning("Could not read save: %s" % path)
+		return false
 
 	var text := file.get_as_text()
 	file.close()
 
 	var parsed: Variant = JSON.parse_string(text)
 	if parsed is not Dictionary:
-		return
+		push_warning("Not a save file: %s" % path)
+		return false
 
 	var data: Dictionary = parsed
 
@@ -11081,6 +11112,11 @@ func load_game(path: String = "") -> void:
 	# seeds existed has no key and gets 0, which reproduces exactly the sky it was written in.
 	galaxy_seed = int(data.get("galaxy_seed", 0))
 	StarMapPanel.set_galaxy_seed(galaxy_seed)
+	# The star is an autoload and outlives the run that shaped it, so it goes back to a pristine
+	# Sun before the saved one is applied.  Otherwise the last run's lifted total survived the
+	# maxf below, and the next sliver lifted snapped the mass to that run's figure; and the
+	# console's thrust multiplier, which is never saved, carried into a game that never set it.
+	SolarSystem.reset_star()
 	# A save from before stellar engineering has no star entry, and defaults to a pristine Sun.
 	SolarSystem.set_star_mass(float(data.get("star_mass_msun", 1.0)))
 	# The running total carries the slivers the mass itself is too coarse to hold.
@@ -11093,8 +11129,6 @@ func load_game(path: String = "") -> void:
 	# to "the year we have just loaded" when an older save has no entry for them.
 	SaveSchema.decode(data, self, SolarSystem)
 	_invalidate_pop_parts()   # world_pop has just been replaced wholesale
-
-	_sync_all_disassembly_visuals()   # a loaded world shows what has been taken out of it
 
 	# A save written while Earth was one of its own colonies heals here.  The list is the
 	# civilisation's OTHER worlds — _home_worlds puts Earth at the front of it — so Earth
@@ -11393,6 +11427,15 @@ func load_game(path: String = "") -> void:
 					clean[layer] = m
 			if not clean.is_empty():
 				_body_removed[body] = clean
+	# A loaded world shows what has been taken out of it, and one taken apart entirely is gone, as
+	# it was the moment its last layer came off (_finish_disassembly).  After the ledger above, not
+	# before it: a real load runs on a fresh scene, where the ledger is empty until this point.
+	_sync_all_disassembly_visuals()
+	var bodies := get_node_or_null("WorldRoot/Planets")
+	for body: String in _disassembled:
+		var bnode: Node = bodies.get_node_or_null(body) if bodies else null
+		if bnode and bnode.has_method("engulf"):
+			bnode.engulf()
 	if data.has("world_stock") and data["world_stock"] is Dictionary:
 		for w: String in (data["world_stock"] as Dictionary):
 			_world_stock[w] = StockData.normalise((data["world_stock"] as Dictionary)[w])
@@ -11500,12 +11543,26 @@ func load_game(path: String = "") -> void:
 	# Pre-compute storage caps from loaded buildings so the first _process tick
 	# doesn't clamp resources below what the player's infrastructure supports.
 	_cached_storage_caps = _compute_storage_caps()
-	# Recompute the timescale for the loaded year so a far-future save resumes at
-	# the correct (fast) speed instead of day-by-day stepping through eons.
+	# The map's settled-tile cache is keyed on the year alone, and a load can land on the year it
+	# was last built for with a different galaxy behind it.
+	_tile_presence_year = -1
+	# The rungs the loaded year has reached are where the run starts, not something it has just
+	# earned.  _ready counted them at the scene's default year, so without this a far-future save
+	# announced its top speed as new on every load.
+	_speed_tiers_unlocked = unlocked_speed_tiers()
+	# The speed is not saved.  It starts where the settings say a run starts, as in
+	# start_new_game, clamped to the rungs this year has reached — so "fastest unlocked" resumes a
+	# deep-time save at its fastest rather than at 1×, and the other settings resume at theirs.
+	set_speed_tier(settings_menu.get_default_speed_tier() if settings_menu else 0)
 	_update_timescale()
 	# Start paused so the player can orient before time begins running.
 	SolarSystem.paused = true
+	# The sandbox slot is regenerated every time the start menu opens, so a run loaded from it is
+	# not that slot: it saves under a name of its own, like a new run.
+	if path == SandboxSave.SAVE_PATH:
+		GameSession.current_save_path = ""
 	print("Loaded from %s" % path)
+	return true
 
 ## Refresh the stats dict with the latest live values so set_stats() and
 ## push_snapshot() always see current resource totals.
@@ -11971,6 +12028,32 @@ func _on_settings_closed() -> void:
 # ── Game event system ─────────────────────────────────────────────────────────
 
 
+## Catch-up steps _next_on_schedule takes before it gives up on the chain and restarts it.
+const SCHEDULE_CATCHUP_MAX: int = 256
+
+## The entry after `due` on a catastrophe's schedule that the clock has not yet passed.
+##
+## The schedule is a chain: each entry rolls the gap to the next, salted with its own year, and
+## forecast_events walks exactly that chain.  So a check takes its rolls from the entry it is
+## handling and steps on from there, never from the year it happens to run in — which depends on
+## frame timing, since a fast-mode frame crosses years and the real-time cooldown or a warning
+## on screen holds a check back.  Restarting from the running year made the forecast wrong and
+## let a reload re-roll the rock by landing the check on a different frame.
+##
+## Entries the clock has already outrun are passed over rather than banked: the cooldown is
+## there to thin catastrophes at speed, and a bank would empty at one every five seconds long
+## after the player slowed down.  Past SCHEDULE_CATCHUP_MAX of them the chain restarts from the
+## present, which only a speed far beyond anything a forecast can be read at reaches.
+func _next_on_schedule(due: int, tag: String, gap_min: int, gap_max: int) -> int:
+	var nxt: int = due + _roll_int(tag, gap_min, gap_max, due)
+	var steps: int = 0
+	while nxt < year:
+		steps += 1
+		if steps > SCHEDULE_CATCHUP_MAX:
+			return year + _roll_int(tag, gap_min, gap_max, year)
+		nxt += _roll_int(tag, gap_min, gap_max, nxt)
+	return nxt
+
 ## Fire a major asteroid impact when the scheduled year arrives.  Rate-limited in
 ## real time so skipping through eons in fast mode can't trigger a flood of them.
 func _check_asteroid_impact() -> void:
@@ -11984,9 +12067,11 @@ func _check_asteroid_impact() -> void:
 		return
 	if Time.get_ticks_msec() < _impact_cooldown_ms:
 		return   # too soon since the last strike (deep fast-forward guard)
-	_next_impact_year   = year + _roll_int("impact_schedule", IMPACT_GAP_MIN, IMPACT_GAP_MAX, year)
+	# The rock scheduled for this entry, however late the check reaches it (_next_on_schedule).
+	var due: int = _next_impact_year
+	_next_impact_year   = _next_on_schedule(due, "impact_schedule", IMPACT_GAP_MIN, IMPACT_GAP_MAX)
 	_impact_cooldown_ms = Time.get_ticks_msec() + IMPACT_REAL_COOLDOWN_MS
-	_raise_asteroid_threat()
+	_raise_asteroid_threat(due)
 
 # ── Shelters ──────────────────────────────────────────────────────────────────
 
@@ -12145,17 +12230,20 @@ func _impact_targets() -> Array:
 			out.append(w)
 	return out
 
-func _raise_asteroid_threat() -> void:
+## `at` is the year the rock was scheduled for; left out, it is the present.
+func _raise_asteroid_threat(at: int = -1) -> void:
 	if not _pending_threat.is_empty():
 		return                        # see _check_asteroid_impact: one warning at a time
 	var inhabited: Array = _impact_targets()
 	if inhabited.is_empty():
 		return
-	# Repeatable in the year it strikes: reloading to dodge the rock, or to be told a smaller
-	# number, gives the same rock and the same number.
-	var target: String = str(inhabited[_roll_pick("impact_target", inhabited.size(), year)])
+	# Repeatable in the year it was scheduled for: reloading to dodge the rock, or to be told a
+	# smaller number, gives the same rock and the same number — and so does the forecast, which
+	# rolls with the same year.
+	var occasion: int = year if at < 0 else at
+	var target: String = str(inhabited[_roll_pick("impact_target", inhabited.size(), occasion)])
 	# Rolled now, not at impact, so the warning and the aftermath agree about the toll.
-	var kill_frac: float = _roll_range("impact_kill", 0.50, 0.85, year) / float(inhabited.size())
+	var kill_frac: float = _roll_range("impact_kill", 0.50, 0.85, occasion) / float(inhabited.size())
 	if _auto_defend(target, "asteroid"):
 		_announce("Impactor destroyed",
 			"Standing orders hold the array on the incoming body until it comes apart. %s takes a meteor shower instead of a crater." % _body_display_name(target),
@@ -12361,14 +12449,16 @@ func _check_pandemic() -> void:
 		return
 	if Time.get_ticks_msec() < _pandemic_cooldown_ms:
 		return
-	_next_pandemic_year   = year + _roll_int("pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX, year)
+	# The entry this check is handling, however late it reaches it (_next_on_schedule).
+	var due: int = _next_pandemic_year
+	_next_pandemic_year   = _next_on_schedule(due, "pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX)
 	_pandemic_cooldown_ms = Time.get_ticks_msec() + IMPACT_REAL_COOLDOWN_MS
 
-	# Whether the plague comes this year is fixed for the year.  The ODDS still move with what
-	# the player has done — bioengineering, AI autonomy, how many worlds they hold — so the
-	# decision is theirs; what they cannot do is ask the same year twice for a kinder answer.
-	if _roll("pandemic_fires", year) < pandemic_probability():
-		_trigger_pandemic()
+	# Whether the plague comes is fixed for the year it was scheduled for.  The ODDS still move
+	# with what the player has done — bioengineering, AI autonomy, how many worlds they hold — so
+	# the decision is theirs; what they cannot do is ask the same year twice for a kinder answer.
+	if _roll("pandemic_fires", due) < pandemic_probability():
+		_trigger_pandemic(due)
 
 
 ## How many stars one relativistic missile sterilises when it arrives in a cluster.
@@ -12578,7 +12668,9 @@ const PANDEMIC_SURVEILLANCE_MAX: float = 0.65
 ## with one another); interstellar colonies are years of light away and are untouched.  Each
 ## affected world loses the same fraction, written to world_pop — the population record — so
 ## the loss persists instead of being re-summed away on the next frame.
-func _trigger_pandemic() -> void:
+## `at` is the year the outbreak was scheduled for, which the toll is rolled with; left out, the
+## present.
+func _trigger_pandemic(at: int = -1) -> void:
 	_last_catastrophe = {"kind": "pandemic", "year": year}
 	var inhabited: int = 1 + colonized_planets.size()
 	var affected: Array = []
@@ -12589,7 +12681,8 @@ func _trigger_pandemic() -> void:
 			pop += float(world_pop[str(w)])
 	if pop <= 0.0:
 		return
-	var kill_frac: float = _roll_range("pandemic_kill", 0.70, 0.95, year) / float(inhabited)
+	var kill_frac: float = _roll_range("pandemic_kill", 0.70, 0.95,
+		year if at < 0 else at) / float(inhabited)
 	# Same MIN_POPULATION floor as before, applied to the affected population as a whole.
 	var keep: float = clampf(maxf(1.0 - kill_frac, MIN_POPULATION / pop), 0.0, 1.0)
 	var after: float = 0.0
@@ -12669,7 +12762,9 @@ func _check_nuclear_war() -> void:
 		return
 	if Time.get_ticks_msec() < _nuclear_cooldown_ms:
 		return
-	_next_nuclear_year   = year + _roll_int("nuclear_schedule", NUCLEAR_GAP_MIN, NUCLEAR_GAP_MAX, year)
+	# The entry this check is handling, however late it reaches it (_next_on_schedule).
+	var due: int = _next_nuclear_year
+	_next_nuclear_year   = _next_on_schedule(due, "nuclear_schedule", NUCLEAR_GAP_MIN, NUCLEAR_GAP_MAX)
 	_nuclear_cooldown_ms = Time.get_ticks_msec() + IMPACT_REAL_COOLDOWN_MS
 
 	var tension: float = _geopolitical_tension()
@@ -12684,8 +12779,8 @@ func _check_nuclear_war() -> void:
 	if means <= 0.0 or tension < 0.05:
 		return   # no arsenal at all, or nothing left to fight over
 
-	if _roll("nuclear_fires", year) < nuclear_probability():
-		_trigger_nuclear_war()
+	if _roll("nuclear_fires", due) < nuclear_probability():
+		_trigger_nuclear_war(due)
 
 
 ## Chance a strategic exchange happens in a year it is scheduled for, under CURRENT conditions.
@@ -12796,13 +12891,16 @@ func _trigger_ai_runaway() -> void:
 ## The toll lands on Earth's own entry in world_pop — the population record.  Writing only the
 ## stats mirror (as this used to) was re-summed away on the next frame, and it also charged
 ## the colonies' people to a war they took no part in.
-func _trigger_nuclear_war() -> void:
+## `at` is the year the exchange was scheduled for, which the toll is rolled with; left out, the
+## present.
+func _trigger_nuclear_war(at: int = -1) -> void:
 	_last_catastrophe = {"kind": "nuclear", "year": year}
 	var pop: float = float(world_pop.get("earth", 0.0))
 	if pop <= 0.0:
 		return   # nobody left on Earth to fight it
 	var inhabited: int = 1 + colonized_planets.size()
-	var kill_frac: float = _roll_range("nuclear_kill", 0.55, 0.90, year) / float(inhabited)
+	var kill_frac: float = _roll_range("nuclear_kill", 0.55, 0.90,
+		year if at < 0 else at) / float(inhabited)
 	# Whoever Earth's bunkers can hold survives the exchange no matter how bad it gets.
 	var shelter: float = minf(_shelter_capacity("earth"), pop)
 	var survivors: float = _sheltered_survivors("earth", pop, kill_frac)

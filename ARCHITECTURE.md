@@ -149,6 +149,13 @@ Every scheduled year, target and severity is a pure function of (galaxy_seed, ta
 forecast is the same arithmetic the year itself will do, run early. Before the rolls were made
 repeatable this could not have been built honestly at all — the answer did not exist yet.
 
+The year in that function is the **scheduled** year, not the one the check happens to run in.
+A check runs late whenever a fast-mode frame crosses its year, the five-second cooldown holds it,
+or a warning is on screen, and how late depends on frame timing. So each check rolls with the
+entry it is handling and schedules the next from that entry (`_next_on_schedule`), which is the
+chain `forecast_events()` walks. Entries the clock has already outrun are passed over rather than
+banked, which is the thinning the cooldown exists for.
+
 **Cost goes as the square of the horizon**, so horizon goes as the square root of compute.
 Chaos is the justification: prediction error grows exponentially, and past the system's
 Lyapunov time (`FORECAST_LYAPUNOV_YEARS`, 5 Myr) no amount of computing helps — which is where
@@ -615,6 +622,11 @@ Levels are saved. A save written before they existed carries no `level`, and eve
 records as unlocked was taken exactly once — so `load_state()` reads the state as the level, and
 an old save loads with every repeatable line sitting at its first pass.
 
+Availability is not. `LOCKED` and `AVAILABLE` follow from the prerequisites, so `load_state()`
+works them out again instead of trusting the file, which goes stale whenever the tree changes
+under a save. A first pass found running without its prerequisites is stopped and put back at
+the head of the queue, where the queue's usual rule keeps it only if what it needs is planned.
+
 `cost_shown()` rather than `cost_for_next_level()` is what the UI prints: on a maxed line the
 latter names a pass that cannot be bought, and on an ordinary unlocked node it is double what
 the node actually cost.
@@ -666,6 +678,12 @@ name — if they ever drift, a save made in game is one the menu cannot find.
 next save goes there rather than back to `default.json`, and the name field opens pre-filled
 with it. An unnamed run is offered its year instead ("Humanity 2187"), which is the one fact
 that tells two saves of the same game apart.
+
+**A new run is unnamed.** `start_new_game()` clears the slot, because the path lives in an
+autoload and otherwise outlives the run it named: a game begun after loading "Alpha" autosaved
+over Alpha. Every way a run begins goes through that function — the setup screen, the game-over
+restart, and a load that failed, which starts a new run rather than leaving a scene with none.
+A run loaded from the sandbox slot is unnamed too, since the start menu rewrites that file.
 
 Two smaller things `save_game()` gained, because a player-facing button needs them and a test
 that can look at the disk itself did not: it **creates the save directory** (on a fresh install

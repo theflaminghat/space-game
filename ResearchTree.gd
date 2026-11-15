@@ -411,11 +411,40 @@ func load_state(saved: Dictionary) -> void:
 	else:
 		active_research = null
 
+	# LOCKED and AVAILABLE are derived from the prerequisites, so they are worked out again rather
+	# than taken from the file, which is stale whenever the tree has changed under the save: a
+	# node added since stayed LOCKED with every prerequisite known — it could be queued and never
+	# start — and one that has gained a prerequisite stayed AVAILABLE without it.  Known nodes keep
+	# what they have.
+	_refresh_all_availability()
+	# A first pass running without its prerequisites could not be started under this tree, and
+	# finishing it would make a node known ahead of what it now needs.  It goes back to the front
+	# of the queue, where the queue's own rule applies: it stays if what it needs is planned too,
+	# and is dropped like any entry whose prerequisite left the plan.  Its progress goes, as a
+	# cancelled job's does.
+	if active_research != null and not active_research.is_known() \
+			and not _prereqs_met(active_research):
+		var stopped: ResearchNode = active_research
+		active_research = null
+		stopped.progress = 0.0
+		stopped.state = ResearchNode.State.LOCKED
+		node_state_changed.emit(stopped)
+		research_queue.erase(stopped.id)
+		research_queue.push_front(stopped.id)
+	_drop_orphaned_queue_entries()
+
 	# A held research job stays held after loading (only meaningful with an active job).
 	research_paused = bool(saved.get("research_paused", false)) and active_research != null
 	research_pause_changed.emit(research_paused)
 
 	_recompute_boosts()
+	# An idle bench takes the first queued project that can begin — one that has just become
+	# available, or the next in line behind a job stopped above.  Never with a job running:
+	# _advance_queue would put the entry it tried back at the tail.
+	if active_research == null:
+		_advance_queue()
+	else:
+		queue_changed.emit()
 
 
 # ---------------------------------------------------------------------------
@@ -469,6 +498,14 @@ func _advance_queue() -> void:
 		research_queue.erase(next_id)
 		research_queue.insert(mini(idx, research_queue.size()), next_id)
 	queue_changed.emit()
+
+
+## Every prerequisite of `node` is known.
+func _prereqs_met(node: ResearchNode) -> bool:
+	for prereq_id in node.prerequisites:
+		if not is_unlocked(prereq_id):
+			return false
+	return true
 
 
 func _refresh_all_availability() -> void:
