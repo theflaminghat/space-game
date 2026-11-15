@@ -143,7 +143,12 @@ func _on_statistics_pressed() -> void:
 
 
 func _on_timeline_pressed() -> void:
-	_toggle_panel(timeline_panel)
+	if _toggle_panel(timeline_panel):
+		# The present marker is only pushed on a year tick while the panel is open, so on the way
+		# in it is given the year now — paused, or straight after a load, it was still at 1945.
+		var game := get_tree().current_scene
+		if game and game.has_method("refresh_timeline_panel"):
+			game.refresh_timeline_panel()
 
 
 func _on_politics_pressed() -> void:

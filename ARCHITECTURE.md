@@ -395,12 +395,16 @@ dictionaries.
 
 - `in_sol_cell()` is called once per star by the generator. It must test only the half-spaces
   that *bound* the home cell (about 15), not every seed in the patch. Testing 6 000 stars
-  against 16 800 seeds is 100 M operations and was most of a 22-second scene load.
+  against 16 800 seeds is 100 M operations and was most of a 22-second scene load. Those
+  half-spaces are carved once per galaxy from the **home tile's** seeds (`_ensure_home_cell`),
+  not from the loaded patch: two tiles out the home tile is evicted, and a cell derived from the
+  patch then vanished and `in_sol_cell()` held everywhere.
 - Nothing may generate before `set_galaxy_seed()`. Panels are built before `start_new_game()`
   picks the seed, and whatever asked first built the entire patch against seed 0, which was then
   discarded and rebuilt — 14 tiles' work for a 7-tile patch.
-- `Game`'s `_star_lookup` name index is keyed on `StarMapPanel.patch_version()` as well as the
-  star count, because the patch changes without `all_stars()` changing at all.
+- `Game`'s `_star_lookup` name index is keyed on `StarMapPanel.catalogue_version()` and
+  `patch_version()`, not on the star count: at the `MAX_RESOLVED` cap the catalogue changes
+  members without changing size, and the patch changes without `all_stars()` changing at all.
 
 **Tiles are generated in parallel.** `_generate_tile()` is a pure function of the tile and the
 galaxy seed — its own `RandomNumberGenerator`, constants, and the galactic basis — so the tiles a
@@ -408,8 +412,9 @@ patch is missing go to `WorkerThreadPool` together. The basis is a lazy cache an
 the main thread first, which is the one piece of shared state a worker reads.
 `verify_tile_threads` pins the whole claim: five cold parallel builds, one of them with the basis
 cache deliberately emptied, each compared cluster-for-cluster **in order** against a serial build.
-Order matters as much as content — the index into the patch is identity for the focus set and the
-selection, and names are what saves bind to.
+Order matters as much as content — the index into the patch is identity for the focus set, and
+names are what saves and the star map's selection bind to (the selection is re-found by name
+whenever the catalogue or the patch is rebuilt).
 
 **The sampler was jamming.** Seeds are placed by random sequential adsorption with a minimum
 separation of `CLUSTER_SEP_FRAC` × the mean spacing, and at 0.86 that sat near the jamming limit:
@@ -2832,6 +2837,14 @@ Four things that were wrong first time and are worth not repeating:
 Advanced on a round-robin slice (`FRONT_PER_TICK`) like the economy, lineage and allegiance
 passes: a full pass over 883 cells measured 2.5 ms, a quarter of the whole per-frame simulation
 budget, for a process that moves on a clock of millennia. Sliced, 0.44 ms.
+
+**The span is not allowed to change the pace.** `claimed_after` is the closed form of the
+saturating claim, a visit credits a cell the time since its own last one (on the front's own
+clock, so a cell seeded mid-sweep is not handed the whole sweep), and a cell pushes as many times
+as `SPREAD_RATE × share × span` has earned (`FrontData.pushes`) rather than once at a chance
+capped at a half. The statistical regions push by the same count. A million years of front
+measures about the same in 45 000-year fast-mode ticks as in 5 000-year ones (201 cells against
+167, averaged over four start years), where the capped roll gave 79 against 188.
 
 **Drawn as territory, under everything else.** `front_map_cells()` hands the panel POSITIONS and
 shares, never hex ids — Game owns the region grid and the map has no business knowing what a hex

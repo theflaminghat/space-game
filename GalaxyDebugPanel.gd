@@ -396,7 +396,8 @@ func _draw() -> void:
 	draw_arc(gc_sp, 9.0, 0.0, TAU, 24, Color(1.0, 0.82, 0.45, 0.5), 1.0, true)
 	draw_string(_font, gc_sp + Vector2(7.0, -4.0), "Galactic Centre",
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.86, 0.6))
-	var sol_sp := _project(Vector3.ZERO, b, center, s)
+	# Where Sol is now, not where the run began: everything else here is drawn from the origin.
+	var sol_sp := _project(SolarSystem.sol_position(), b, center, s)
 	draw_circle(sol_sp, 3.0, Color(1.0, 1.0, 0.65))
 	draw_string(_font, sol_sp + Vector2(6.0, -4.0), "Sol",
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 1.0, 0.7))

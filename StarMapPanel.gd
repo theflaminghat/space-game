@@ -414,6 +414,8 @@ static func _kth_nearest(items: Array, ref: Vector3, k: int) -> float:
 ## in flight.  Built once with the catalogue and rebuilt only when it actually changes.
 static var _name_to_idx:  Dictionary = {}
 static var _cluster_pos:  Dictionary = {}
+## The patch_version() _cluster_pos was built over.
+static var _cluster_pos_patch: int = -1
 
 ## The complete star catalogue — real STARS + ALL procedural stars, regardless of observation
 ## range.  Used by the galaxy debug map, and by Game to seed alien homeworlds, which exist whether
@@ -492,11 +494,13 @@ static func all_stars() -> Array:
 				return (a["pos"] as Vector3).distance_squared_to(_sol_pos) \
 					< (b["pos"] as Vector3).distance_squared_to(_sol_pos))
 			_all_stars.resize(MAX_RESOLVED)
+		# Measured from where Sol is, not from "dist" (its starting point): this normalises the
+		# depth cue of a map drawn around Sol, and after a long drift the two part company.
 		_max_star_dist = 1.0
 		for i in range(_all_stars.size()):
 			var sd: Dictionary = _all_stars[i]
 			_name_to_idx[str(sd["name"])] = i
-			_max_star_dist = maxf(_max_star_dist, float(sd["dist"]))
+			_max_star_dist = maxf(_max_star_dist, (sd["pos"] as Vector3).distance_to(_sol_pos))
 		_catalogue_version += 1     # _refresh_lod_cuts watches this and redoes the cuts
 		_stars_dirty = false
 	return _all_stars
@@ -521,8 +525,14 @@ static func galaxy_seed() -> int:
 ## cluster field, the cells that partition the tile, the stars that fill the home cell and the
 ## indices built over them.  Called once when a game starts or loads, before anything asks for a
 ## star — the whole galaxy is lazily rebuilt on the next request.
+##
+## What the RUN has done to the sky is dropped whatever the seed — see _reset_run_sky.  Only the
+## galaxy itself, which is a pure function of the seed and seconds to generate, is kept when the
+## seed has not changed.
 static func set_galaxy_seed(v: int) -> void:
+	_reset_run_sky()
 	if v == _galaxy_seed and not _clusters.is_empty():
+		set_cluster_origin(Vector3.ZERO)   # the patch and its focus back where every run starts
 		return
 	_seed_set = true
 	_tile_cache.clear()
@@ -538,25 +548,57 @@ static func set_galaxy_seed(v: int) -> void:
 	_cluster_pos.clear()
 	_seed_pos.clear()
 	_seed_half.clear()
+	_home_cell_ready = false
+	_home_volume = 0.0
 	_tile_volume = 0.0
 	_sol_cell_r_in = 0.0
 	_sol_cell_r_out = 0.0
 	_proc_stars.clear()
-	_all_stars.clear()
-	_all_full.clear()
-	_name_to_idx.clear()
 	_rank_ref = Vector3(INF, INF, INF)
 	_future.clear()
-	_born_count = 0
-	_born_year = 0.0
-	_obs_range_ly = PROC_BASE_RANGE_LY
-	_stars_dirty = true
 	# Built here, as part of choosing the galaxy, rather than lazily on first use.  Everything
 	# that reads the star catalogue downstream — seeding civilisations, the night sky, the first
 	# von Neumann survey — depends on the home cell being known, because in_sol_cell() is what
 	# admits a chunk-generated star to the catalogue at all.
 	_patch_pending = false
 	_ensure_patch(tile_of(Vector3.ZERO))
+
+
+## Forget what a run has done to the sky, for a new game or a load.
+##
+## These are statics, so they outlive the scene: the pause menu's way back to the start menu and
+## into a save keeps them.  Loading a two-million-year save after playing on to five hundred
+## million then kept every star formed in between, the later telescopes' reach and Sol where it
+## had been later on — 7 972 stars against 6 536, and unborn stars to aim at.  The standing field
+## and the future pool are pure functions of the seed, so the field only loses its newborns and
+## the pool is re-entered from the start; Game admits what has formed by the loaded year on its
+## next tick, and pushes the range and Sol's position back up the same way.
+static func _reset_run_sky() -> void:
+	if not _proc_stars.is_empty() and _born_count > 0:
+		_proc_stars = _proc_stars.filter(func(s: Dictionary) -> bool: return not s.has("born"))
+	_born_count = 0
+	_born_year = 0.0
+	_obs_range_ly = PROC_BASE_RANGE_LY
+	_sol_pos = Vector3.ZERO
+	_sky_year = STELLAR_EPOCH
+	_sol_focus = Vector3.ZERO
+	_all_stars.clear()
+	_all_full.clear()
+	_name_to_idx.clear()
+	_stars_dirty = true
+
+
+## Put the sky and the cluster patch where Sol is, at once, rather than on the next year tick.
+##
+## For a load: set_galaxy_seed has to run before the save is decoded, so it builds the sky about
+## the origin, and a save with a drifted Sol would otherwise open — paused — on the neighbourhood
+## the run started in.  set_sky_frame's step threshold is bypassed because this is a jump, not
+## a drift.
+static func set_sol_frame(sol_pos: Vector3, year: float) -> void:
+	_sol_pos = sol_pos
+	_sky_year = year
+	_stars_dirty = true
+	set_cluster_origin(sol_pos)
 
 ## Expand how far the player can resolve individual stars (ly from Sol).  MONOTONIC — a star,
 ## once in range, stays visible — so call it as telescopes/colonies push the frontier outward.
@@ -653,7 +695,7 @@ static func pending_star_formation() -> Dictionary:
 ## the scale height, so the neighbourhood comes out as a slab rather than a ball: dense along the
 ## galactic plane, thinning above and below it, exactly as the real sky does.
 static func _proc_star_at(rng: RandomNumberGenerator, star_name: String) -> Dictionary:
-	star_clusters()                    # seeds, cell bounds and bisector planes
+	_ensure_home_cell()                # cell bounds and bisector planes
 	if _sol_cell_r_out <= 0.0:
 		return {}
 	var dens_ref: float = _sol_density_ceiling()
@@ -1386,9 +1428,12 @@ static func _build_cluster_cells() -> void:
 	# The prism's own volume, not a sum over cells: only the focus is carved now, so summing
 	# what was carved would report a tile a hundredth of its real size.
 	_tile_volume = 1.5 * SQRT3 * HEX_SIZE * HEX_SIZE * HEX_HEIGHT_LY
-	_sol_cell_r_out = 0.0
 	_cell_rivals.clear()
 	_focus_cells.clear()
+	# The cross-section is cut from the focus cells, so a recarved focus invalidates it — on a
+	# cluster border inside one tile as much as on a tile border.
+	_slice_cache = []
+	_slice_z = INF
 	var n: int = _clusters.size()
 	if n <= 0:
 		return
@@ -1429,31 +1474,63 @@ static func _build_cluster_cells() -> void:
 	if is_finite(nearest):
 		_focus_safe_r = nearest * 0.5
 
-	# Bisector planes of the HOME cell, kept for in_sol_cell(): the home cluster sits at the
-	# origin — the place the run started, which stays put however far the thruster carries Sol —
-	# so the plane between it and a seed s is p·s = |s|²/2 and the cell is the intersection of
-	# the near sides.  The nearest seed's plane is the closest any of them gets, so half that
-	# distance is a radius that needs no test at all.
-	_seed_pos.clear()
-	_seed_half.clear()
-	var home: int = -1
+	# The home cell's bounds come from the home tile, not from this patch — see _ensure_home_cell.
+	# Its figure is written onto the home cluster whenever the patch holds it, so the readouts
+	# give the one volume whether or not it is in the focus.
+	_ensure_home_cell()
 	for i in n:
 		if bool((_clusters[i] as Dictionary).get("is_home", false)):
-			home = i
+			_clusters[i]["volume"] = _home_volume
 			break
+
+
+## Whether the home cell's bounds have been worked out for this galaxy.
+static var _home_cell_ready: bool = false
+## The home cell's own volume (ly³), carved with its bounds.
+static var _home_volume: float = 0.0
+
+## Work out the home cell — the bisector planes in_sol_cell() tests, and the radii inside which
+## it needs no test and outside which nothing is in it — once per galaxy.
+##
+## From the HOME TILE's seeds alone, wherever Sol is.  The home seed is the origin, which the
+## thruster never moves, and it sits at its tile's centre two thousand light-years from the
+## nearest wall while its cell is a few hundred across, so no seed in another tile can bound it:
+## the tile alone gives the same cell the whole patch does.  It used to be carved from the loaded
+## patch, and that lost it the moment Sol travelled two tiles out and the home tile was evicted.
+## in_sol_cell() then held everywhere, so no chunk-generated star was admitted and the catalogue
+## fell to the sixty named ones; the swarm skipped its survey, nothing was ever "outside the home
+## cell", and the home field could not place a star.
+static func _ensure_home_cell() -> void:
+	if _home_cell_ready or not _seed_set:
+		return                      # no galaxy yet: the cell is empty until there is one
+	_home_cell_ready = true
+	_seed_pos.clear()
+	_seed_half.clear()
+	_sol_cell_r_in = 0.0
+	_sol_cell_r_out = 0.0
+	_home_volume = 0.0
+	var ht: Vector2i = tile_of(Vector3.ZERO)
+	var cl: Array = _tile_cache[ht] if _tile_cache.has(ht) else _generate_tile(ht)
+	var n: int = cl.size()
+	var gp: Array = []
+	var home: int = -1
+	for i in n:
+		gp.append((cl[i] as Dictionary)["pos"])
+		if home < 0 and bool((cl[i] as Dictionary).get("is_home", false)):
+			home = i
 	if home < 0:
-		_sol_cell_r_in = 0.0
-		_sol_cell_r_out = 0.0
 		return
-	var hres: Array = carved[home] if carved.has(home) \
-		else _carve_cell(gp, home, n, _nearest_rivals(gp, home, n, CELL_RIVALS_K))
+	var hres: Array = _carve_cell(gp, home, n, _nearest_rivals(gp, home, n, CELL_RIVALS_K), ht)
+	_home_volume = _faces_volume(hres[0] as Array)
 	for v: Vector3 in _faces_verts(hres[0] as Array):
 		_sol_cell_r_out = maxf(_sol_cell_r_out, v.length())
-	# Only the rivals that actually BOUND the home cell, not every seed in the patch.  The cell
+	# Only the rivals that actually BOUND the home cell, not every seed in the tile.  The cell
 	# is exactly the intersection of those half-spaces — that is what the carve determined — so
-	# this is the same test, not an approximation of it.
+	# this is the same test, not an approximation of it.  The home seed is the origin, so the
+	# plane between it and a seed s is p·s = |s|²/2, and the nearest of them is the closest any
+	# gets: half that distance is a radius that needs no test at all.
 	#
-	# It has to be, now: in_sol_cell() runs once per star in the catalogue, and testing six
+	# It has to be only those: in_sol_cell() runs once per star in the catalogue, and testing six
 	# thousand stars against sixteen thousand seeds is a hundred million operations.  That one
 	# loop was most of a twenty-two-second scene load.  A dozen planes is what it was always
 	# really asking about.
@@ -1461,11 +1538,10 @@ static func _build_cluster_cells() -> void:
 	for i: int in (hres[1] as PackedInt32Array):
 		if i == home or i < 0 or i >= n:
 			continue
-		var sp: Vector3 = _clusters[i]["pos"]
+		var sp: Vector3 = gp[i]
 		_seed_pos.append(sp)
 		_seed_half.append(sp.length_squared() * 0.5)
 		_sol_cell_r_in = minf(_sol_cell_r_in, sp.length() * 0.5)
-
 
 
 ## Where the cluster focus sits: Sol itself, wherever the thruster has taken it.
@@ -1521,12 +1597,14 @@ static func cluster_cell_faces(i: int) -> Array:
 ## rival that is still within reach of the cell, repeating until a sweep changes nothing.  It is
 ## exhaustive, so the result does not depend on K being generous; in practice it adds a clip or
 ## two across the whole field and only tests a couple of dozen rivals per cell.
-static func _carve_cell(lp: Array, i: int, n: int, near: PackedInt32Array) -> Array:
+static func _carve_cell(lp: Array, i: int, n: int, near: PackedInt32Array,
+		tile: Vector2i = Vector2i(0x7FFFFFFF, 0x7FFFFFFF)) -> Array:
 	var si: Vector3 = lp[i]
 	# The seed's own tile, so a cell in a bordering tile is bounded by that tile's prism rather
-	# than by the home one.
-	var faces: Array = _prism_faces(tile_center(
-		(_clusters[i] as Dictionary).get("tile", tile_of(si)) as Vector2i))
+	# than by the home one.  Passed in when `lp` is not the loaded patch (the home cell).
+	var t: Vector2i = tile if tile.x != 0x7FFFFFFF \
+		else (_clusters[i] as Dictionary).get("tile", tile_of(si)) as Vector2i
+	var faces: Array = _prism_faces(tile_center(t))
 	var verts: PackedVector3Array = _faces_verts(faces)
 	var reach: float = _verts_radius(verts, si)
 	var used := PackedInt32Array()
@@ -1859,23 +1937,21 @@ static func tile_half_height_ly() -> float:
 ## Volume of the home cell (ly³) — the territory of the Sol Cluster, and the only part of the
 ## galaxy where individual stars are placed.
 static func sol_cell_volume_ly3() -> float:
-	# Found by its flag, not taken from index 0.  The home cluster is the first seed of the tile
-	# that holds the ORIGIN, and index 0 is the first seed of whichever tile the patch is
-	# currently centred on — the same thing only until the thruster carries Sol into a
-	# neighbouring tile, after which this returned a different cluster's volume entirely.
-	for c: Dictionary in star_clusters():
-		if bool(c.get("is_home", false)):
-			return float(c.get("volume", 0.0))
-	return 0.0
+	# Carved with the cell's bounds rather than read off the home cluster's entry, which is only
+	# in star_clusters() while the patch still holds the home tile.
+	_ensure_home_cell()
+	return _home_volume
 
 ## Outer reach of the home cell (ly) — no individually-catalogued star lies beyond it.
 static func sol_cell_reach_ly() -> float:
-	star_clusters()
+	_ensure_home_cell()
 	return _sol_cell_r_out
 
-## Whether `p` (Sol-relative, ly) lies in the home cell: nearer to Sol than to any cluster seed.
-## `r` is |p|, passed in because the caller always has it.
+## Whether `p` (measured from the origin, ly) lies in the home cell: nearer to the home seed than
+## to any other cluster seed.  `r` is |p|, passed in because the caller always has it.
 static func in_sol_cell(p: Vector3, r: float) -> bool:
+	if not _home_cell_ready:
+		_ensure_home_cell()
 	if r <= _sol_cell_r_in:
 		return true                        # inside every bisector plane, no test needed
 	for i in range(_seed_pos.size()):
@@ -1943,10 +2019,32 @@ var _pitch: float = 0.95   # default tilt to look down onto the galactic plane (
 ## trails off into the corners as points.  All sixteen labels are up and spread out at this
 ## zoom.  Scroll still reaches the horizon in either direction.
 var _zoom:  float = 8.0
-var _selected: int = -1
+## Index into all_stars() of the selected star, or -1.
+##
+## The selection is really a NAME; the index is only where that name sat when it was taken.
+## all_stars() is rebuilt and re-sorted as Sol drifts and the telescopes reach further, and the
+## index then points at whatever star took its place, or past the end of a shorter list.  So
+## every assignment records the name and the catalogue revision it was taken against, and
+## _resolve_selection() finds the name again once the revision has moved.
+var _selected: int = -1:
+	set(v):
+		_selected = v
+		_sel_star_name = str((_all_stars[v] as Dictionary)["name"]) \
+			if v >= 0 and v < _all_stars.size() else ""
+		_sel_cat = _catalogue_version
 ## Index into star_clusters() of the selected cluster, or -1.  Stars and clusters are picked
-## from the same click, and selecting one clears the other.
-var _selected_cluster: int = -1
+## from the same click, and selecting one clears the other.  Held by name for the same reason as
+## the star: the patch streams, and a re-centred patch puts a different cluster at every index.
+var _selected_cluster: int = -1:
+	set(v):
+		_selected_cluster = v
+		_sel_cluster_name = str((_clusters[v] as Dictionary)["name"]) \
+			if v >= 0 and v < _clusters.size() else ""
+		_sel_patch = _patch_version
+var _sel_star_name: String = ""
+var _sel_cat: int = -1
+var _sel_cluster_name: String = ""
+var _sel_patch: int = -1
 ## Set by Game once the player has held a star outside the home cell — see
 ## set_home_cluster_selectable.  Closed at the start of a run.
 var _home_cluster_selectable: bool = false
@@ -2139,13 +2237,16 @@ func _ensure_star_view_cache(star_list: Array, tol: float) -> void:
 		var s0: Dictionary = star_list[si]
 		var selected: bool = si == _selected
 		var d0: float = (s0["pos"] as Vector3).distance_to(_ref_pos)
-		if not selected and d0 > STAR_RENDER_MAX_LY:
-			continue
 		var col0: bool = false
 		var fac0: String = ""
 		if _marked_stars:
 			col0 = _st_held[si] == 1
 			fac0 = _st_fac[si]
+		# Ours and somebody else's are exempt from the cutoff as well as the selection, as
+		# STAR_RENDER_MAX_LY says: a colony past it is still a holding the player has to see.
+		# Read from the holder arrays, so the exemption costs two indexed reads per star.
+		if d0 > STAR_RENDER_MAX_LY and not (selected or col0 or fac0 != ""):
+			continue
 		if not _star_shown(col0, fac0):
 			continue
 		_sv_idx.append(si)
@@ -2299,6 +2400,7 @@ func _on_filter_changed() -> void:
 		(_class_boxes[cls] as CheckBox).disabled = not stars_on
 	# A selection that is no longer drawn is dropped rather than left pointing at nothing: the
 	# launch panel and the info box both read it, and a ring around a hidden star is a ghost.
+	_resolve_selection()
 	if _selected >= 0:
 		var stars: Array = all_stars()
 		if _selected < stars.size():
@@ -2974,6 +3076,29 @@ func _star_state(s: Dictionary) -> Dictionary:
 	_state_cache[key] = st
 	return st
 
+## Radius (R☉) from which the map draws the Sun in the giant size tier, and below which as a
+## remnant.  The authored track's lower red-giant branch is 10 R☉; a white dwarf is 0.013 and an
+## extinguished star 0.1.
+const SOL_GIANT_RADII: float = 10.0
+const SOL_REMNANT_RADII: float = 0.2
+
+## The Sun as _star_screen_radius and _draw_star_body want it: { phase, remnant, color }.
+##
+## The game's Sun is SolarSystem's — its mass after lifting and its stellar age after husbandry —
+## run through StarModel, which is what the 3D Sun, engulfment and the swarm's yield all read.
+## A catalogue entry of one solar mass aged by the calendar is a different star: it went red at
+## 7.6 billion years however young the player had kept the real one.  Only the size tier is read
+## from the phase, so it is named from StarModel's radius rather than rebuilt from its stages.
+func _sol_state() -> Dictionary:
+	var mass: float = SolarSystem.star_mass_msun
+	var age: float = SolarSystem.stellar_age(_year)
+	var r: float = StarModel.radius_solar_at(age, mass)
+	return {
+		"phase": "Red giant" if r >= SOL_GIANT_RADII else "Main sequence",
+		"remnant": r < SOL_REMNANT_RADII,
+		"color": StarModel.appearance_at(age, mass)["color"],
+	}
+
 ## Equatorial (RA hours, Dec degrees, distance) → cartesian light-years.
 func _equatorial_to_xyz(ra_h: float, dec_deg: float, dist_ly: float) -> Vector3:
 	var ra := deg_to_rad(ra_h * 15.0)
@@ -2993,9 +3118,45 @@ func galaxy_center() -> Vector3: return _gc_pos
 
 ## Name of the currently selected star, or "" if none.
 func selected_star() -> String:
+	_resolve_selection()
 	if _selected_cluster >= 0:
 		return str(star_clusters()[_selected_cluster]["name"])
 	return str(all_stars()[_selected]["name"]) if _selected >= 0 else ""
+
+## Re-find the selection by name once the catalogue or the patch has been rebuilt under it.
+##
+## Everything that reads _selected or _selected_cluster as an index calls this first.  A star
+## that has left the catalogue, or a cluster whose tile has been evicted, is no longer anything
+## the map can show, so the selection is dropped — and the launch panel, an open dialog and Game
+## are told on the next idle frame rather than from inside whatever asked, which may be _draw.
+func _resolve_selection() -> void:
+	var lost: bool = false
+	if _selected >= 0:
+		all_stars()                            # rebuilds now, if it is going to
+		if _sel_cat != _catalogue_version:
+			var keep: String = _sel_star_name
+			_selected = int(_name_to_idx.get(keep, -1))
+			lost = _selected < 0
+	if _selected_cluster >= 0:
+		var cl: Array = star_clusters()
+		if _sel_patch != _patch_version:
+			var keep_c: String = _sel_cluster_name
+			var found: int = -1
+			for ci in range(cl.size()):
+				if str((cl[ci] as Dictionary)["name"]) == keep_c:
+					found = ci
+					break
+			_selected_cluster = found
+			lost = lost or found < 0
+	if lost:
+		_on_selection_lost.call_deferred()
+
+## The selected object has gone: the panel, any dialog open on it and Game all stop describing it.
+func _on_selection_lost() -> void:
+	_close_action_dialog()
+	_update_launch_ui()
+	queue_redraw()
+	star_selected.emit(selected_star())
 
 ## Push interstellar state from Game.gd: which stars are colonised, the in-flight
 ## colony missions (target name + 0..1 progress), and current energy for the readout.
@@ -3070,6 +3231,7 @@ func set_home_cluster_selectable(v: bool) -> void:
 	if _home_cluster_selectable == v:
 		return
 	_home_cluster_selectable = v
+	_resolve_selection()
 	if not v and _selected_cluster >= 0 \
 			and bool((star_clusters()[_selected_cluster] as Dictionary).get("is_home", false)):
 		_selected_cluster = -1
@@ -3155,11 +3317,21 @@ func set_interstellar_unlocked(unlocked: bool) -> void:
 	_can_colonize = unlocked
 	_update_launch_ui()
 
-## Distance (ly) of the selected star, or 0.
+## Distance (ly) of the selected star from where Sol IS, or 0.
+##
+## Not the catalogue's "dist", which is measured from where Sol began.  Game prices every flight
+## from Sol's current position (_star_distance_ly), so a dialog quoting the starting distance
+## showed a Shkadov-moved player 4.25 ly to Proxima while charging them for 140.
 func _selected_dist() -> float:
+	_resolve_selection()
+	var pos: Vector3
 	if _selected_cluster >= 0:
-		return float(star_clusters()[_selected_cluster]["dist"])
-	return float(all_stars()[_selected]["dist"]) if _selected >= 0 else 0.0
+		pos = star_clusters()[_selected_cluster]["pos"]
+	elif _selected >= 0:
+		pos = all_stars()[_selected]["pos"]
+	else:
+		return 0.0
+	return (pos - SolarSystem.sol_position()).length()
 
 ## Current max Lorentz factor γ from the log speed slider (1 + 10^value).
 func _selected_gamma() -> float:
@@ -3313,6 +3485,10 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 	# A cluster is a volume holding thousands of stars, not a polity.  There is nobody in
 	# particular to trade with or ally to, so those are refused outright rather than quietly
 	# doing something that could not mean anything.  Weapons still work: they hit a share.
+	# The Alliance button has no tooltip of its own, so the cluster's is cleared for anything else
+	# rather than left explaining a cluster that is no longer selected.
+	if _ally_btn:
+		_ally_btn.tooltip_text = ""
 	if _selected_cluster >= 0:
 		for db2: Button in [_ally_btn, _trade_btn]:
 			if db2:
@@ -3442,6 +3618,10 @@ func focus_star(star_name: String) -> bool:
 	var target := Vector3.ZERO
 	var idx: int = _star_index(star_name)
 	if idx >= 0:
+		# A star the filter hides is refused, as a hidden cluster is below and as a click on one
+		# is: selecting it would leave the info box describing something not on the map.
+		if not _star_shown(_colonized.has(star_name), str(_factions.get(star_name, ""))):
+			return false
 		_selected = idx
 		_selected_cluster = -1
 		target = _rel(all_stars()[idx]["pos"])
@@ -3494,10 +3674,14 @@ func _target_pos(target_name: String, out: Array) -> bool:
 	if idx >= 0:
 		out.append(all_stars()[idx]["pos"])
 		return true
-	# The cluster shell is static, so its index is built once and never invalidated.
-	if _cluster_pos.is_empty():
-		for c: Dictionary in star_clusters():
+	# Rebuilt whenever the patch is: the shell streams with Sol, and an index taken over the
+	# old patch has no entry for a cluster in a tile loaded since, so tracks to it drew nothing.
+	var cl_all: Array = star_clusters()
+	if _cluster_pos.is_empty() or _cluster_pos_patch != _patch_version:
+		_cluster_pos.clear()
+		for c: Dictionary in cl_all:
 			_cluster_pos[str(c["name"])] = c["pos"]
+		_cluster_pos_patch = _patch_version
 	if _cluster_pos.has(target_name):
 		out.append(_cluster_pos[target_name])
 		return true
@@ -4365,6 +4549,8 @@ func _depth(p: Vector3, b: Basis) -> float:
 
 func _draw() -> void:
 	_salvo_label_pos.clear()
+	# Every pass below compares indices against the selection, so it is made current first.
+	_resolve_selection()
 	var full := Rect2(Vector2.ZERO, size)
 	draw_rect(full, BG_COLOR)
 	draw_rect(full, Color(0.4, 0.5, 0.7, 0.25), false, 1.0)
@@ -4569,9 +4755,9 @@ func _draw() -> void:
 	# and a third time in the draw loop below — eighteen thousand static calls a frame for an
 	# array that does not change between them.
 	#
-	# The cheap test runs first.  The distance cutoff is a subtraction and a length; the
-	# colonised/alien lookups need the star's name and two dictionary probes, and were being paid
-	# for every star including the ones about to be discarded.
+	# Who holds each star is resolved by index into flat arrays (_ensure_star_holders), not by
+	# its name and two dictionary probes per star, so the distance cutoff can exempt colonies
+	# and alien systems without paying for those lookups on every star it discards.
 	#
 	# Anything off the panel is dropped before it costs anything at all.
 	#
@@ -4882,12 +5068,11 @@ func _draw() -> void:
 			_:
 				_draw_incoming_missile(src_px, tgt_px, ip, inn)   # relativistic kinetic missile
 
-	# The Sun — rendered exactly like every other star (its live evolved state), at its position
-	# in the current reference frame (map centre only while the frame IS Sol).  A G2V, ~4.6 Gyr
-	# old, so it reads main-sequence yellow now and swells to a red giant far in the future.
+	# The Sun — drawn with the same body as every other star, at its position in the current
+	# reference frame (map centre only while the frame IS Sol), and as the game's own Sun is:
+	# see _sol_state.
 	var sol_lp := _rel(SolarSystem.sol_position())
-	var sol_star := {"mass": 1.0, "age": 4.6, "color": Color(1.0, 0.95, 0.82)}
-	var sol_st := _star_state(sol_star)
+	var sol_st := _sol_state()
 	# Same radius rule and the same shaded body as everything else in the catalogue, so the Sun
 	# is a lit sphere at the map centre, swells when it leaves the main sequence, and shrinks to
 	# a point once the frame is recentred somewhere far away.
@@ -4953,7 +5138,8 @@ func _draw() -> void:
 			clines = [
 				str(cl["name"]),
 				"Open cluster",
-				"%s light-years" % Units.format_si(float(cl["dist"]), ""),
+				"%s light-years" % Units.format_si(
+					((cl["pos"] as Vector3) - SolarSystem.sol_position()).length(), ""),
 				"%s stars" % Units.format_si(stars, ""),
 				status,
 			]
@@ -4991,8 +5177,9 @@ func _draw() -> void:
 	# Selected-star info box.
 	elif _selected >= 0:
 		var s: Dictionary = all_stars()[_selected]
+		# From where Sol is now, which is what a launch to it is priced on — see _selected_dist.
 		var lines: Array = [str(s["name"]),
-			"%.2f light-years" % float(s["dist"]),
+			"%.2f light-years" % ((s["pos"] as Vector3) - SolarSystem.sol_position()).length(),
 			"Spectral type %s" % str(s["spectral"])]
 		# Live stellar state at the current game year — phase, power output, mass, lifespan.
 		var st: Dictionary = _star_state(s)

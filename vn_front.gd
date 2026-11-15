@@ -87,17 +87,44 @@ static func detected(dist_ly: float, started_year: float, now_year: float) -> bo
 ##
 ## Saturating, and capped by `room`: the front cannot take a share of a cell somebody else got
 ## to first. That is the whole first-come-first-served rule, in one max and one min.
+##
+## The exact solution of d(share)/dt = CLAIM_RATE × (cap − share), so one call over a long span
+## lands where many short ones would. A single linear step does not: from empty it reaches the
+## whole cell in 50 000 years, where the curve is at 63 %, so every long span overshot — a head
+## start's cells two rings in came out full rather than three-quarters held.
 static func claimed_after(share: float, room: float, dt: float) -> float:
 	var cap: float = clampf(room, 0.0, 1.0)
 	var cur: float = clampf(share, 0.0, cap)
 	if dt <= 0.0 or cur >= cap:
 		return cur
-	return minf(cap, cur + maxf(cap - cur, 0.0) * CLAIM_RATE * dt)
+	return cap - (cap - cur) * exp(-CLAIM_RATE * dt)
 
 
-## Chance a held cell pushes into a neighbour over `dt` years.
-static func spread_chance(share: float, dt: float) -> float:
-	return clampf(SPREAD_RATE * clampf(share, 0.0, 1.0) * maxf(dt, 0.0), 0.0, 0.5)
+## Most pushes one cell makes in a single span. A cell has six neighbours, and past this many
+## draws among them every one has almost surely been reached; it bounds the loop when a fast-mode
+## span is hundreds of thousands of years.
+const MAX_PUSHES: int = 24
+
+
+## How many times a held cell pushes into a neighbour over `dt` years.
+##
+## The expected count is SPREAD_RATE × share × dt, rounded down or up by `roll` (uniform in
+## [0, 1)) so that it is right on average whatever the span. It used to be one push at most, with
+## a chance capped at a half: at 45 000 years a frame a cell that should have pushed sixteen times
+## pushed once, half the time, and a million years in such frames grew the front to well under
+## half the size a finer clock did. Below half an expected push — every span the day clock hands it —
+## this is the same single roll against the same chance as before.
+static func pushes(share: float, dt: float, roll: float) -> int:
+	return push_count(SPREAD_RATE * clampf(share, 0.0, 1.0) * maxf(dt, 0.0), roll)
+
+
+## An expected number of pushes as a whole number: rounded down, plus one more with the chance
+## of the remainder. The statistical regions spread by the same rule at their own rate.
+static func push_count(expected: float, roll: float) -> int:
+	if expected <= 0.0:
+		return 0
+	var whole: float = floorf(minf(expected, float(MAX_PUSHES)))
+	return mini(int(whole) + (1 if roll < expected - whole else 0), MAX_PUSHES)
 
 
 ## Whether a cell the front holds this much of is closed to the player's probes.

@@ -2850,6 +2850,16 @@ func year_continuous() -> float:
 	return float(year) + float(doy) / 365.25
 
 
+## Bring the timeline up to date as it is opened.  The year and the forecast are otherwise only
+## pushed while it is already showing, on the year tick and the UI pass, so a panel opened while
+## paused — or for the first time after a load — showed the date it was last told.
+func refresh_timeline_panel() -> void:
+	if timeline_panel == null:
+		return
+	timeline_panel.set_current_year(year)
+	timeline_panel.set_forecast_events(forecast_events())
+
+
 func advance_day() -> void:
 	day += 1
 
@@ -7716,21 +7726,26 @@ func refresh_automation_panel() -> void:
 ## Distance (ly) to a named star, from the star-map catalogue.
 ## name → star record.  _star_pos / _star_distance_ly used to LINEAR-SCAN the whole catalogue on
 ## every call, and they are called from inside loops over alien systems and candidate targets —
-## at ten thousand stars that made the yearly alien pass quadratic and cost whole frames.  The
-## catalogue only ever grows (the observation range is monotonic), so a size change is a
-## sufficient staleness check.
+## at ten thousand stars that made the yearly alien pass quadratic and cost whole frames.
 var _star_index: Dictionary = {}
+## Set to -1 to force a rebuild (a new seed, a load).  The revisions below are what detect one.
 var _star_index_size: int = -1
-## The cluster patch the name index was built over; see _star_lookup.
+## The catalogue revision and the cluster patch the name index was built over; see _star_lookup.
+var _star_index_cat: int = -1
 var _star_index_patch: int = -1
 
 func _star_lookup(star_name: String) -> Dictionary:
 	var all: Array = StarMapPanel.all_stars()
-	# Keyed on the cluster patch as well as the star count: the patch streams as Sol moves, so a
-	# cluster in a newly loaded tile would otherwise be missing from the index — and one in an
-	# evicted tile would still be in it — while all_stars() had not changed at all.
+	# Keyed on the catalogue REVISION, as _rebuild_star_grid is, not on its size.  The catalogue
+	# is trimmed to MAX_RESOLVED by live distance, so once it is at the cap a drift or a star
+	# forming swaps members without changing the count — and the size test kept an index that
+	# knew none of the newcomers: a newborn read 0 ly away, at the origin, and a flight to it
+	# was planned at nothing.
+	# And on the cluster patch: it streams as Sol moves, so a cluster in a newly loaded tile
+	# would otherwise be missing from the index — and one in an evicted tile still in it.
+	var cv: int = StarMapPanel.catalogue_version()
 	var pv: int = StarMapPanel.patch_version()
-	if all.size() != _star_index_size or pv != _star_index_patch:
+	if _star_index_size < 0 or cv != _star_index_cat or pv != _star_index_patch:
 		_star_index.clear()
 		for s: Dictionary in all:
 			_star_index[str(s["name"])] = s
@@ -7739,6 +7754,7 @@ func _star_lookup(star_name: String) -> Dictionary:
 		for c: Dictionary in StarMapPanel.star_clusters():
 			_star_index[str(c["name"])] = c
 		_star_index_size = all.size()
+		_star_index_cat = cv
 		_star_index_patch = pv
 	if _star_index.has(star_name):
 		return _star_index[star_name]
@@ -8702,7 +8718,8 @@ func galaxy_region_info(id: String) -> Dictionary:
 		"inbound": inbound,
 		"id": id,
 		"center": center,
-		"dist_sol_ly": center.length(),
+		# From where Sol IS: region centres are measured from where it began.
+		"dist_sol_ly": (center - SolarSystem.sol_position()).length(),
 		"dist_gc_ly": (center - gc).length(),
 		"density": dens,
 		"stars": _region_star_count(center),
@@ -8879,11 +8896,15 @@ func _update_regions() -> void:
 		var pop: float = float(reg["pop"])
 		if k > 1.0 and pop > 0.0:
 			reg["pop"] = k / (1.0 + (k / pop - 1.0) * decay)
-		# Diffuse to a neighbour with probability rising as the region fills.
-		if _roll("region_spread", year, id.hash()) < clampf(REGION_SPREAD_RATE * frac * dyears, 0.0, 0.5):
-			to_seed.append(id)
-	for id: String in to_seed:
-		var nbid: String = _region_neighbour_id(id)
+		# Diffuse to neighbours, more often as the region fills, and as many times as the span
+		# has earned (FrontData.push_count).  One roll capped at a half per call meant the
+		# faster the clock ran, the slower the galaxy filled.
+		var n_push: int = FrontData.push_count(REGION_SPREAD_RATE * frac * dyears,
+			_roll("region_spread", year, id.hash()))
+		for step in range(n_push):
+			to_seed.append([id, step])
+	for push: Array in to_seed:
+		var nbid: String = _region_neighbour_id(str(push[0]), int(push[1]))
 		# Don't spread into the void — only seed a neighbour that actually holds stars.
 		if StarMapPanel.galactic_density(_region_center(nbid)) < 1.0e-3:
 			continue
@@ -8892,7 +8913,6 @@ func _update_regions() -> void:
 			nb["colonized"] = 1.0
 			nb["pop"] = maxf(float(nb["pop"]), COLONY_SEED_POP)
 
-## A random adjacent cell id (one step in a random axis direction).
 # ── Somebody else's probes ────────────────────────────────────────────────────
 #
 # A rival replicator spreading over the same hex grid the statistical regions use, from a seed
@@ -8950,8 +8970,9 @@ func front_denies_pos(pos: Vector3) -> bool:
 	# this reason; see the note on _rel in the cluster loop.
 	#
 	# Nothing nearer to Sol than the front's own nearest cell, less a cell's reach, can be
-	# inside it — which is almost every candidate for almost all of a run.
-	if pos.length() < _front_distance_ly() - HEX_SIZE:
+	# inside it — which is almost every candidate for almost all of a run.  Both distances are
+	# from where Sol is now (see _front_distance_ly), or the bound would not hold.
+	if pos.distance_to(SolarSystem.sol_position()) < _front_distance_ly() - HEX_SIZE:
 		return false
 	return FrontData.denies(front_share(_region_id(pos)))
 
@@ -9012,13 +9033,25 @@ var _front_cursor: int = 0
 ## Cells advanced per tick.  Measured at 883 cells, a full pass was 2.5 ms — a quarter of the
 ## whole per-frame simulation budget, for a process that moves on a clock of millennia.
 const FRONT_PER_TICK: int = 64
+## Years the front has been advanced through, and where on that clock each cell was last
+## visited — kept against the front_cells dictionary they describe, since a new run's front and a
+## loaded one are new dictionaries and another front's record would credit the wrong time.  A
+## clock of its own rather than the calendar, so _advance_front(dt) means dt whoever calls it.
+var _front_clock: float = 0.0
+var _front_visited: Dictionary = {}
+var _front_visited_of: Dictionary = {}
 
 func _advance_front(dt_years: float) -> void:
 	if not front_active() or dt_years <= 0.0 or front_cells.is_empty():
 		return
+	if not is_same(_front_visited_of, front_cells):
+		_front_visited = {}
+		_front_visited_of = front_cells
+	_front_clock += dt_years
 	var ids: Array = front_cells.keys()
 	var n: int = ids.size()
 	var visited: int = mini(FRONT_PER_TICK, n)
+	var now: float = _front_clock
 	# Each cell is credited the span between ITS OWN visits, the same way the lineage, economy
 	# and allegiance passes do it — against the number VISITED, not the cap, or a front of three
 	# cells would advance twenty times too slowly.
@@ -9027,18 +9060,26 @@ func _advance_front(dt_years: float) -> void:
 	for _i in range(visited):
 		_front_cursor = (_front_cursor + 1) % n
 		var id: String = str(ids[_front_cursor])
+		# The time this cell has actually had, where that is known.  A cell seeded a tick ago
+		# was otherwise credited a whole sweep on its first visit — a fast-mode sweep is
+		# hundreds of thousands of years — and pushed on at once, which outran the front's own
+		# pace once the pushes were counted rather than capped.  The averaged span stands in
+		# for cells with no record yet: the head start's, and a loaded front's first sweep.
+		var cell_span: float = now - float(_front_visited[id]) if _front_visited.has(id) else span
+		_front_visited[id] = now
 		# First come, first served: whatever the player already holds here is not available.
 		var room: float = 1.0 - _player_share(id)
-		var share: float = FrontData.claimed_after(front_share(id), room, span)
+		var share: float = FrontData.claimed_after(front_share(id), room, cell_span)
 		front_cells[id] = share
 		# Salted on the YEAR, not on front_year.  front_year never changes, so the roll was the
 		# same on every call for a given cell: a cell either spread on its very first tick or
-		# was frozen out of ever spreading at all.
-		if _roll("front_spread", year, id.hash()) \
-				< FrontData.spread_chance(share, span):
-			to_seed.append(id)
-	for id: String in to_seed:
-		var nb: String = _region_neighbour_id(id)
+		# was frozen out of ever spreading at all.  As many pushes as the span has earned — see
+		# FrontData.pushes — each in its own direction.
+		var n_push: int = FrontData.pushes(share, cell_span, _roll("front_spread", year, id.hash()))
+		for step in range(n_push):
+			to_seed.append([id, step])
+	for push: Array in to_seed:
+		var nb: String = _region_neighbour_id(str(push[0]), int(push[1]))
 		if front_cells.has(nb):
 			continue
 		# Not into the void: a cell with no stars has nothing to replicate from, the same rule
@@ -9046,6 +9087,7 @@ func _advance_front(dt_years: float) -> void:
 		if StarMapPanel.galactic_density(_region_center(nb)) < 1.0e-3:
 			continue
 		front_cells[nb] = 0.0
+		_front_visited[nb] = now      # it has had no time yet
 		_front_dist = -1.0            # the nearest cell may have changed
 	_check_front_detected()
 
@@ -9066,22 +9108,31 @@ func _check_front_detected() -> void:
 		"front_seen_%d" % year)
 
 
-## Distance from Sol to the nearest cell the front holds.
+## Distance from Sol to the nearest cell the front holds — from where Sol IS, so a Shkadov
+## thruster carrying the star towards the front brings its signature in sooner.
 ## Cached: the walk is ~900 _region_center calls, each with vector maths, and the answer only
-## moves when the front gains a cell — which is rare against how often this is asked.
+## moves when the front gains a cell or Sol moves — both rare against how often this is asked.
 var _front_dist: float = -1.0
 var _front_dist_n: int = -1
+var _front_dist_sol: Vector3 = Vector3.ZERO
+## How far Sol may move before the cached distance is redone.  The distance can only be out by
+## that much, against cells thousands of light-years across and a signature that is years late
+## for every light-year of error.
+const FRONT_DIST_SOL_TOL_LY: float = 1.0
 
 func _front_distance_ly() -> float:
-	if _front_dist >= 0.0 and _front_dist_n == front_cells.size():
+	var sol: Vector3 = SolarSystem.sol_position()
+	if _front_dist >= 0.0 and _front_dist_n == front_cells.size() \
+			and sol.distance_squared_to(_front_dist_sol) <= FRONT_DIST_SOL_TOL_LY * FRONT_DIST_SOL_TOL_LY:
 		return _front_dist
-	# _region_center is Sol-relative and already in light-years: HEX_SIZE is 2166.67 and the
-	# cells are 3 753 ly centre to centre, which is sqrt(3) times it.
+	# _region_center is measured from where Sol began, and already in light-years: HEX_SIZE is
+	# 2166.67 and the cells are 3 753 ly centre to centre, which is sqrt(3) times it.
 	var best: float = INF
 	for id: String in front_cells:
-		best = minf(best, _region_center(id).length())
+		best = minf(best, _region_center(id).distance_to(sol))
 	_front_dist = 0.0 if best == INF else best
 	_front_dist_n = front_cells.size()
+	_front_dist_sol = sol
 	return _front_dist
 
 
@@ -9127,9 +9178,14 @@ func front_state() -> Dictionary:
 		"distance_ly": _front_distance_ly(), "since": front_year}
 
 
-func _region_neighbour_id(id: String) -> String:
+## A random adjacent cell id (one step in a random axis direction).
+##
+## `step` numbers the pushes one cell makes in one call, so each draws its own direction; the
+## first is salted exactly as a lone push always was.
+func _region_neighbour_id(id: String, step: int = 0) -> String:
 	var p: PackedStringArray = id.split(",")
-	var d: Vector2i = HEX_DIRS[_roll_pick("region_dir", HEX_DIRS.size(), year, id.hash())]
+	var salt2: int = id.hash() if step == 0 else id.hash() ^ (step * 0x632BE5AB)
+	var d: Vector2i = HEX_DIRS[_roll_pick("region_dir", HEX_DIRS.size(), year, salt2)]
 	return "%d,%d" % [int(p[0]) + d.x, int(p[1]) + d.y]
 
 ## Cosmic scale factor relative to the present (≥1): how much space has stretched since

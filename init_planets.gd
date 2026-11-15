@@ -348,28 +348,20 @@ func _update_swarm_transforms() -> void:
 		var b := Basis(tangent * PANEL_W, radial * PANEL_THIN, across * PANEL_W)
 		_swarm_mm.set_instance_transform(i, Transform3D(b, pos))
 
-## Current visual size multiple of the Sun (1.0 today, up to 16× at the red-giant tip),
-## interpolated from Planet.SUN_STAGES exactly as the Sun's own appearance is, so the swarm
-## grows in lock-step with the star it orbits.
+## Current visual size multiple of the Sun (1.0 today, up to 16× at the red-giant tip), read
+## exactly as the Sun's own appearance is (Planet._update_sun_appearance), so the swarm grows in
+## lock-step with the star it orbits.
+##
+## By the STAR's age and mass, through StarModel — not the calendar year looked up in the stage
+## table.  The table is keyed by stellar age, and a Sun lightened or held young by husbandry is
+## younger than the calendar: read by the year, a Sun still drawn at 1× put the lanes past
+## Jupiter, and the deployment craft flew out to them.
 func _sun_visual_mult() -> float:
-	var stages: Array = Planet.SUN_STAGES
-	var y: float = float(SolarSystem.current_year)
-	var last: Array = stages[stages.size() - 1]
-	if y >= float(int(last[0])):
-		return maxf(1.0, float(last[2]))
-	var lo: Array = stages[0]
-	var hi: Array = stages[1]
-	for i in range(stages.size() - 1):
-		if y >= float(int(stages[i][0])) and y < float(int(stages[i + 1][0])):
-			lo = stages[i]
-			hi = stages[i + 1]
-			break
-	var span: float = float(int(hi[0])) - float(int(lo[0]))
-	var t: float = 0.0 if span <= 0.0 else clampf((y - float(int(lo[0]))) / span, 0.0, 1.0)
-	var st: float = t * t * (3.0 - 2.0 * t)   # smoothstep, matching _update_sun_appearance
+	var look: Dictionary = StarModel.appearance_at(
+		SolarSystem.stellar_age(), SolarSystem.star_mass_msun)
 	# Floor at 1.0 — the swarm grows with the swelling Sun but never contracts below the lanes
 	# it was built at (so it doesn't collapse into an overlapping knot around the white dwarf).
-	return maxf(1.0, lerpf(float(lo[2]), float(hi[2]), st))
+	return maxf(1.0, float(look["visual_mult"]))
 
 ## Show one collector per panel in the swarm, launched or built.  True when the count changed.
 func _refresh_swarm_count() -> bool:

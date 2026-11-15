@@ -248,8 +248,9 @@ func _draw() -> void:
 		else:
 			draw_polyline(outline, COL_EDGE, 1.0)
 
-	# Landmarks: Sol at the origin, and the galactic centre it orbits.
-	var sol := _to_screen(Vector2.ZERO, s)
+	# Landmarks: Sol, and the galactic centre it orbits.  Sol where it IS — the tiles are laid
+	# out from where it began, and a Shkadov thruster carries it away from that point.
+	var sol := _to_screen(_plane(SolarSystem.sol_position(), gx, gy), s)
 	draw_circle(sol, 3.5, COL_SOL)
 	draw_string(_font, sol + Vector2(7, -4), "Sol", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, COL_SOL)
 	if game.has_method("galaxy_region_info"):

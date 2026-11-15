@@ -488,12 +488,21 @@ func add_event(ev: Dictionary) -> void:
 
 ## Replace what the civilisation can see coming.  Nothing is added if the list is unchanged, so
 ## a forecast that has not moved does not rebuild the card tree every refresh.
+##
+## Unchanged means the cards would READ the same, not only that they have the same ids.  An id is
+## the kind and the year, while the title and text carry the target, the countdown and the odds —
+## so comparing ids alone left "300 yr from now" on a card for the next three centuries.
 func set_forecast_events(forecast: Array) -> void:
 	if _forecast_events.size() == forecast.size():
 		var same: bool = true
 		for i in range(forecast.size()):
-			if str(forecast[i].get("id", "")) != str(_forecast_events[i].get("id", "")):
-				same = false
+			var a: Dictionary = forecast[i]
+			var b: Dictionary = _forecast_events[i]
+			for key: String in ["id", "title", "desc"]:
+				if str(a.get(key, "")) != str(b.get(key, "")):
+					same = false
+					break
+			if not same:
 				break
 		if same:
 			return

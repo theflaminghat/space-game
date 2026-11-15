@@ -77,8 +77,12 @@ func star_points() -> Array:
 	var out: Array = []
 	var apps: PackedFloat32Array = PackedFloat32Array()
 	var brightest: float = 0.0
+	# Seen from where Sol IS.  Catalogue positions are measured from where it began, so taking
+	# them as directions put a moved Sun's sky where the old one would see it — and once the
+	# drift outgrew the neighbourhood every star sat in one cone behind it.
+	var sol: Vector3 = SolarSystem.sol_position()
 	for s: Dictionary in StarMapPanel.all_stars():
-		var p: Vector3 = s["pos"]
+		var p: Vector3 = (s["pos"] as Vector3) - sol
 		var d: float = p.length()
 		if d < 1.0e-4:
 			continue                      # Sol itself; it is drawn as a body, not as a point
