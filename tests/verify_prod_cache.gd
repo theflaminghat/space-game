@@ -164,9 +164,9 @@ func _run() -> void:
 		g.planet_buildings["sun"] = []
 	for _i in range(6000):
 		(g.planet_buildings["sun"] as Array).append("Sunshade Constellation")
-	# The first rebuild only notices the shades are STANDING: _sync_star_shades runs at the end
-	# of it, so the factor the collectors were rated against this pass was the old one.  That
-	# one-rebuild lag is how it has always worked and is not what is under test here.
+	# The rebuild that counts the shades also re-rates for them (it runs once more when
+	# _sync_star_shades moves the insolation; verify_audit_power pins that).  What is under test
+	# here is the next one.
 	g._mark_prod_dirty("sun")
 	g._recompute_production_cache()
 	check(ss.insolation_mult() < 1.0, "the shades are intercepting light: %s" % ss.insolation_mult())

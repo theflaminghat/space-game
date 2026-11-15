@@ -515,6 +515,14 @@ wrong number rather than a slower rebuild would not be worth having. Two backsto
   that moves for reasons that are not any world's roster: the Sun brightens on its own, and star
   shades dim every world at once while being a roster change on `"sun"` alone. A century of
   brightening is inside the tolerance and costs nothing; 200 Myr, or a shade, re-rates everything.
+  A shade does it in the rebuild that counts it: `_sync_star_shades()` runs at the end, and when
+  it moves the insolation the rebuild runs once more. The light also drifts with no roster change
+  at all (ageing, lifting, husbandry), so `_get_total_production()` marks the cache dirty once
+  the factor has moved `SOLAR_DRIFT_TOL` (0.1 %) since the last rebuild. A record whose only
+  staleness is the light keeps its tally and redoes the per-kind pass, so that rebuild costs per
+  kind, not per structure: 1.2 ms on the sandbox's 37 671 structures, against 8.4 ms for a
+  recount. The swarm's power is rated in the same rebuild (`_bld_swarm`), and the grid and the
+  link both read that one figure.
 
 **A sum over a roster goes through `_planet_tally()`, never through the roster.** It hands back
 the cache's per-kind counts when the cache is clean and counts the list itself when it is dirty,
@@ -1195,10 +1203,12 @@ The executor was never the limit — it ships any compound by key and always cou
 `verify_automation_cargo` had been proving with steel the whole time. So the map now reports
 what each world **holds**, with the cost keys still written explicitly at zero so a gate reads a
 definite number rather than a missing key, and copied rather than aliased so a panel cannot
-write the inventory through it. `_home_worlds()` is Earth plus the in-system colonies — a dozen
-worlds, not the fifteen thousand in `compound_inventory` — so a full copy costs 0.38 ms with
-every world holding all 95 compounds, and the UI pass now builds it once for both panels instead
-of twice.
+write the inventory through it. The map has an entry for every origin the launch panel can pick
+(`_launch_origin_ids()`: the home worlds and every planet and moon), each read through its
+inventory key, so a moon reports its planet's stores. That is a couple of dozen bodies, not the
+fifteen thousand worlds in `compound_inventory`. A full copy over the dozen home worlds measured
+0.38 ms with every one holding all 95 compounds; the moons, each copying its planet's stores,
+at most about double that. The UI pass builds it once for both panels instead of twice.
 
 What stays out is in `MissionData.HOLD_EXCLUDED`, asked through `MissionData.can_hold()` by both
 pickers *and* by the launch itself, so what the player is offered and what the game will fly are
@@ -2519,10 +2529,12 @@ out of `compound_inventory`, because walking fifteen thousand entries to reject 
 the same as walking them to add them up. That is also the **correct** answer, and the trade
 system is the proof: a consignment from a colony exists precisely because what it has mined is
 not yours until it has been flown home. Counting those stores as on-hand would say a robot four
-hundred light-years away is on the factory floor. `_consume_player_item`, `_build_launch_stock`
-and `_build_satellite_stock` follow the same rule, so what can be spent is exactly what was
-reported. `_mc_staffing` 7.9 → 0.002 ms; `_refresh_stats` 8.4 → 0.14; `_process_production`
-8.4 → 0.22.
+hundred light-years away is on the factory floor. The count and `_consume_player_item` walk
+`_home_stores()`, which is `_home_worlds()` mapped onto inventory keys and de-duplicated: a
+colonised moon is listed by its own id, but its goods are under its planet's key. What can be
+spent is exactly what was reported. `_mc_staffing` counts the solar system's people for the same
+reason, not `current_population`. `_mc_staffing` 7.9 → 0.002 ms; `_refresh_stats` 8.4 → 0.14;
+`_process_production` 8.4 → 0.22.
 
 **The population pass is sliced.** A colony is grown once per cycle of `POP_SLICES` (8) ticks
 with the whole cycle's span at once, which is **exact**: logistic growth in closed form composes,

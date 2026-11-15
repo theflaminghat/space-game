@@ -309,11 +309,19 @@ func _swarm_panels_of(building_name: String) -> int:
 ## Per KIND, off the roster tally, not per entry.  _swarm_power() reaches this about a dozen times
 ## a frame (every compute and production read goes through _combine_production), and a full swarm
 ## is a few thousand entries on the Sun: walking them was 2.5 ms a call and most of a frame.
-func _swarm_built() -> int:
+##
+## `active_only` counts the copies the Active slider has switched on.  A standing array holds its
+## slot in a lane whether or not it is running, so the lane geometry and the cap count every one;
+## only a running one beams power, so _swarm_power counts these.
+func _swarm_built(active_only: bool = false) -> int:
 	var n: int = 0
 	var tally: Dictionary = _planet_tally("sun")
+	var act: Dictionary = active_buildings.get("sun", {}) if active_only else {}
 	for b: String in tally:
-		n += int(tally[b]) * _swarm_panels_of(b)
+		var k: int = int(tally[b])
+		if active_only:
+			k = clampi(int(act.get(b, k)), 0, k)
+		n += k * _swarm_panels_of(b)
 	return n
 
 ## Swarm panels queued for construction but not yet standing.  Counted against the cap so the
@@ -343,9 +351,12 @@ func swarm_room() -> int:
 ## yield scales with the Sun's CURRENT luminosity — SWARM_SAT_POWER is calibrated to today's
 ## 1 L☉, so a swelling red giant (~2700 L☉ at the tip, ~4000 on the AGB) is a colossal windfall,
 ## and the output collapses again after the helium flash and the final envelope ejection.
+##
+## Only the panels that are running: flown satellites have no switch, and a built array idled on
+## the Active slider stops paying upkeep and stops collecting with it.
 func _swarm_power() -> float:
 	var total: float = 0.0
-	var remaining: int = swarm_panels()
+	var remaining: int = mini(solar_satellites_deployed + _swarm_built(true), _swarm_max())
 	for lane in range(SWARM_LANES):
 		if remaining <= 0:
 			break
@@ -1926,16 +1937,24 @@ func _population_stats(body: String) -> Dictionary:
 	var k: float = _world_capacity(body)
 	var inhabited: bool = _is_inhabited(body)
 	var pop: float = float(world_pop.get(body, 0.0)) if inhabited else 0.0
+	var scale: float = _capacity_scale(body)
 	return {
 		"population":      pop,
 		"capacity":        k,
-		"natural_capacity":    _natural_capacity(body) * PoliticsData.pop_capacity_mult(policies),
-		"artificial_capacity": _artificial_capacity(body) * PoliticsData.pop_capacity_mult(policies),
+		"natural_capacity":    _natural_capacity(body) * scale,
+		"artificial_capacity": _artificial_capacity(body) * scale,
 		"life_expectancy": _life_expectancy(),
-		"growth":          _growth_rate_pct(pop, k),
+		"growth":          _growth_rate_pct(pop, k, body),
 		"happiness":       _happiness(pop, k),
 		"inhabited":       inhabited,
 	}
+
+## What both halves of a world's carrying capacity are multiplied by in _world_capacity: the
+## policies, what its own stock fits onto the ground, and how much of the ground is left.  The
+## natural/built split is shown beside the total, so it has to be scaled the same way or the two
+## parts do not add up to it — a disassembled Earth read ten billion natural against none at all.
+func _capacity_scale(body: String) -> float:
+	return _pop_cap_mult() * _stock_cap_mult(body) * _body_remaining_fraction(body)
 
 ## Push the per-capita rates the evolution panel reports: what one person eats, and how much
 ## built capacity one pair of hands can staff.  Civilisation-wide constants, not per-world
@@ -2120,11 +2139,13 @@ func _planet_power(planet: String) -> float:
 		energy += _swarm_power()
 	return energy * (1.0 + ResearchTree.get_boost("energy_production")) * _policy_energy_mult()
 
-## Instantaneous net growth rate (%/yr) for a world at population `pop` and capacity `k`.
-func _growth_rate_pct(pop: float, k: float) -> float:
+## Instantaneous net growth rate (%/yr) for `world` at population `pop` and capacity `k`, at the
+## rate _update_population grows it: the policies' multiplier and its own stock's.
+func _growth_rate_pct(pop: float, k: float, world: String) -> float:
 	if k <= 0.0:
 		return 0.0
-	var r: float = POP_GROWTH_PER_YEAR * PoliticsData.pop_growth_mult(policies)
+	var r: float = POP_GROWTH_PER_YEAR * PoliticsData.pop_growth_mult(policies) \
+		* StockData.growth_mult_of(stock_of(world))
 	return r * (1.0 - pop / k) * 100.0
 
 ## Happiness (0–100%) for a world with population `pop` and capacity `k`: comfortable with
@@ -3574,7 +3595,10 @@ func _insolation_at(body: String) -> float:
 	var a_earth: float = float(PlanetData.PLANETS["earth"]["semi_major_axis_au"])
 	return (a_earth / a) * (a_earth / a)
 
-func _planet_contribution(planet_name: String, solar_factor: float) -> Dictionary:
+## `counted` is a tally already taken from the roster this world holds now, passed when only the
+## light has moved since (see _recompute_production_cache).  Empty means count the roster here.
+func _planet_contribution(planet_name: String, solar_factor: float,
+		counted: Dictionary = {}) -> Dictionary:
 	var pmc: float = 0.0
 	var pfarm: float = 0.0
 	var phab: float = 0.0
@@ -3594,9 +3618,10 @@ func _planet_contribution(planet_name: String, solar_factor: float) -> Dictionar
 	# structures but only tens of kinds, so every per-building dictionary lookup below
 	# happens once per kind instead of once per instance.
 	var roster: Array = planet_buildings.get(planet_name, [])
-	var tally: Dictionary = {}
-	for bn in roster:
-		tally[bn] = int(tally.get(bn, 0)) + 1
+	var tally: Dictionary = counted
+	if tally.is_empty():
+		for bn in roster:
+			tally[bn] = int(tally.get(bn, 0)) + 1
 	var act_map: Dictionary = active_buildings.get(planet_name, {})
 	# The light at THIS world, which solar_factor (the Sun's output and the shades) leaves out.
 	# It is fixed per world — the orbits do not move — so the cache's freshness test on
@@ -3691,16 +3716,45 @@ func _rec_is_roster(planet_name: String, rec: Dictionary) -> bool:
 		and int(rec["roster_n"]) == (roster as Array).size()
 
 
-## Whether a world's stored contribution can still be trusted.
-func _planet_rec_fresh(planet_name: String, rec: Dictionary, solar_factor: float) -> bool:
+## Whether a world's stored record was counted from the roster it holds now, with nothing since
+## said to have changed there: everything about it is still right except, possibly, the light.
+func _planet_rec_counted(planet_name: String, rec: Dictionary) -> bool:
 	if rec.is_empty() or _prod_dirty_all or _prod_dirty_set.has(planet_name):
 		return false
-	if not _rec_is_roster(planet_name, rec):
+	return _rec_is_roster(planet_name, rec)
+
+
+## Whether a world's stored contribution can still be trusted.
+func _planet_rec_fresh(planet_name: String, rec: Dictionary, solar_factor: float) -> bool:
+	if not _planet_rec_counted(planet_name, rec):
 		return false
 	# And the solar collectors are rated against a factor that moves on its own.
 	var sf: float = float(rec["solar_factor"])
 	return absf(sf - solar_factor) <= absf(solar_factor) * PROD_SOLAR_TOL \
 		or (sf == 0.0 and solar_factor == 0.0)
+
+
+## The swarm's output as the last rebuild rated it.  _combine_production adds it to the grid and
+## offers it to the link from this one figure: reading the live _swarm_power() for the second
+## while the first was cached let the two drift apart as the Sun's light moved, and the
+## difference turned up as power from nowhere when the star dimmed or a brownout when it grew.
+var _bld_swarm: float = 0.0
+## The solar factor (luminosity x insolation) the last rebuild rated the collectors against.
+var _prod_solar_factor: float = 0.0
+## Relative move in the solar factor that makes a rebuild due by itself, with no roster change.
+## The Sun ages, is lifted and is rejuvenated without touching any roster, and nothing else would
+## re-rate the Solar Farms and the swarm for it.  A tenth of a percent is below the three figures
+## any readout shows.  At 1B× on the main sequence it is about one rebuild a second rather than
+## one a frame, and each costs per kind, not per structure (see _recompute_production_cache).
+const SOLAR_DRIFT_TOL: float = 1.0e-3
+
+## Mark the cache stale once the light the collectors were rated against has drifted.
+func _check_solar_drift() -> void:
+	if _prod_dirty:
+		return
+	var sf: float = SolarSystem.sun_luminosity_lsun(float(year)) * SolarSystem.insolation_mult()
+	if absf(sf - _prod_solar_factor) > absf(_prod_solar_factor) * SOLAR_DRIFT_TOL:
+		_prod_dirty = true
 
 
 ## Re-sum the building-derived contributions (compute/minerals/energy/MC/radiator/storage).
@@ -3710,8 +3764,8 @@ func _planet_rec_fresh(planet_name: String, rec: Dictionary, solar_factor: float
 func _recompute_production_cache() -> void:
 	# The Sun's current output, in today's units, times whatever the star shades let past: one
 	# figure, read once per rebuild, applied to every solar collector.
-	var solar_factor: float = SolarSystem.sun_luminosity_lsun(float(year)) \
-		* SolarSystem.insolation_mult()
+	var insol: float = SolarSystem.insolation_mult()
+	var solar_factor: float = SolarSystem.sun_luminosity_lsun(float(year)) * insol
 	var compute:  float = 0.0
 	var minerals: float = 0.0
 	var energy:   float = 0.0
@@ -3733,7 +3787,13 @@ func _recompute_production_cache() -> void:
 	for planet_name: String in planet_buildings:
 		var rec: Dictionary = _prod_planet.get(planet_name, {})
 		if not _planet_rec_fresh(planet_name, rec, solar_factor):
-			rec = _planet_contribution(planet_name, solar_factor)
+			# When only the light has moved, the record's tally is still the roster's and only
+			# the per-kind pass is redone.  That is what lets the Sun's own drift trigger a
+			# rebuild (see _check_solar_drift): recounting a roster of thousands for it would not
+			# be affordable as often as the fastest speeds would ask.
+			var counted: Dictionary = rec["tally"] \
+				if _planet_rec_counted(planet_name, rec) else {}
+			rec = _planet_contribution(planet_name, solar_factor, counted)
 			_prod_planet[planet_name] = rec
 		counts[planet_name] = rec["tally"]
 		compute   += float(rec["compute"])
@@ -3803,10 +3863,19 @@ func _recompute_production_cache() -> void:
 	# After the flag is cleared, because it counts panels off the Sun's tally, which
 	# _planet_tally only trusts once the cache is clean — before, every rebuild counted a roster
 	# of thousands by hand, whichever world it was rebuilding for.
-	_bld_energy   = energy + _swarm_power()
+	_bld_swarm    = _swarm_power()
+	_bld_energy   = energy + _bld_swarm
+	_prod_solar_factor = solar_factor
 	# The shade fraction is roster-derived too, but it must come AFTER the flag is cleared: it
 	# counts what is switched on, and active_count() rebuilds this very cache while it is dirty.
 	_sync_star_shades()
+	# A shade raised or idled in this rebuild has just changed the light every collector above was
+	# rated against.  Rated again now rather than at whichever rebuild happens next, which could
+	# be a long time coming.  The second pass syncs to the shades it has already counted, so it
+	# settles.
+	if SolarSystem.insolation_mult() != insol:
+		_prod_dirty = true
+		_recompute_production_cache()
 
 ## Cheap, O(1) per-frame combine of the cached building sums with the current population and
 ## the research/policy multipliers, producing the live compute rate and production dict.
@@ -3840,18 +3909,21 @@ func _combine_production() -> void:
 	var minerals: float = _bld_minerals \
 		* (1.0 + ResearchTree.get_boost("matter_production")) * _policy_minerals_mult()
 	# Always-on generation plus however much of the fuel-burning fleet is actually fed.
-	var energy: float = (_bld_energy + _live_fossil_energy) \
-		* (1.0 + ResearchTree.get_boost("energy_production")) * _policy_energy_mult()
+	var energy: float = _bld_energy + _live_fossil_energy
 
 	# -- Transmission throttle --------------------------------------------------
 	# The swarm hangs inside Mercury's orbit and the colonies are worlds away; none of that
 	# power is where it is spent.  Only as much as the beam network can carry actually arrives,
 	# and what it cannot carry is simply never collected -- the collectors sit idle facing a
 	# link that is already full.
-	_link_offered = _off_world_energy + _swarm_power()
+	_link_offered = _off_world_energy + _bld_swarm
 	var link_cap: float = _link_capacity()
 	_link_delivered = minf(_link_offered, link_cap)
 	energy -= _link_offered - _link_delivered
+	# The boosts go on what arrives, after the throttle.  Applied before it, the stranded share
+	# came off unboosted, so the boost's cut of every off-world watt got through whatever the
+	# link could carry.
+	energy *= (1.0 + ResearchTree.get_boost("energy_production")) * _policy_energy_mult()
 
 	# ── Waste-heat throttle ────────────────────────────────────────────────────
 	_cached_radiator_cap = (BASE_RADIATOR_W + _bld_radiator) \
@@ -4929,10 +5001,12 @@ func _run_star_lifters(delta_days: float) -> void:
 		spend *= taken / mass_msun
 	ResearchTree.resources["energy"] = have - spend
 	_star_lift_rate_w = spend / delta_days
-	# What came off the star is hydrogen, and it lands where it was caught.
+	# What came off the star is hydrogen, and it lands where it was caught.  Through
+	# _add_stockpile so the Matter pool counts it: written straight into the inventory, it was
+	# mass the pool had never been given, and spending it later took out grams that were never
+	# put in.
 	var lifted_kg: float = taken * StarModel.SUN_MASS_KG
-	var inv: Dictionary = _planet_inv("sun")
-	inv["H2"] = float(inv.get("H2", 0.0)) + lifted_kg * 1000.0
+	_add_stockpile("H2", lifted_kg * 1000.0, "sun")
 	_announce_star_lifting(before)
 
 
@@ -4984,6 +5058,15 @@ func _announce_star_lifting(mass_before: float) -> void:
 	var pct_before: int = int(floor((1.0 - mass_before) * 100.0))
 	var pct_now: int = int(floor((1.0 - SolarSystem.star_mass_msun) * 100.0))
 	if pct_now <= pct_before or pct_now <= 0:
+		return
+	# Below the helium-ignition mass there is no giant branch, and the tip's year is INF: there is
+	# no date to print, only the fact that it does not come.
+	if not SolarSystem.sun_fate_dates_known():
+		_announce("Star lifting: %d%% of Sol removed" % pct_now,
+			"The lifters have taken %d%% of the Sun's mass. It burns at %.2f of its old light. At %.2f M☉ it has no giant phase, and the red-giant tip does not come." % [
+				pct_now, StarModel.luminosity_mult(SolarSystem.star_mass_msun),
+				SolarSystem.star_mass_msun],
+			"star_lift_%d" % pct_now)
 		return
 	_announce("Star lifting: %d%% of Sol removed" % pct_now,
 		"The lifters have taken %d%% of the Sun's mass. It burns at %.2f of its old light, and the red-giant tip now falls in year %s — %s later than it would have." % [
@@ -5183,10 +5266,10 @@ func _on_years_advanced_fast(_years_advanced: int) -> void:
 ## Process all active manufacturing jobs: consume inputs from compound_inventory
 ## and the main resource pools, then deposit outputs.  `delta_days` is elapsed
 ## game-days, so recipe throughput scales with the timescale like everything else.
+##
+## The capacity half runs with no jobs at all: a world with nothing on its lines still has its
+## capacity, and the Production tab reads it from _last_mc_state.
 func _process_production(delta_days: float) -> void:
-	if _production_jobs.is_empty():
-		_last_mc_state = {}
-		return
 	var panel_open: bool = production_panel.is_visible_in_tree()   # gate per-frame UI churn on visibility (it's a tab now)
 
 	# ── Per-planet Manufacturing Capacity (MC) ────────────────────────────────
@@ -5215,8 +5298,10 @@ func _process_production(delta_days: float) -> void:
 	var capacity_planets: Dictionary = {}
 	for p: String in _cached_planet_built_mc:
 		capacity_planets[p] = true
-	for p: String in demand:
-		capacity_planets[p] = true
+	# demand is keyed "planet|pool"; the world is the part before the bar.  A job on a world with
+	# no roster at all still has BASE_MC to run on.
+	for dk: String in demand:
+		capacity_planets[dk.get_slice("|", 0)] = true
 
 	# Per-planet throttle factor (computed once, reused for every job on that world).
 	# Each world has THREE independent pools — factory, arable, pasture — and a job is only
@@ -5366,7 +5451,9 @@ func _mc_staffing() -> float:
 	# because it works every shift and needs no housing, feeding or rest.  This is what lets
 	# industry keep growing after population stops — which it does, at the carrying capacity.
 	var robot_hands: float = _player_item_count("Robot") / ROBOT_MASS_G * ROBOT_LABOR_EQUIV
-	var hands: float = float(stats.get("current_population", 0)) + robot_hands
+	# The solar system's people, not the galaxy's: an interstellar colony's millions are not on
+	# these factory floors, for the same reason its robots are not counted above.
+	var hands: float = _solar_population() + robot_hands
 	return clampf(hands / labor_need, 0.0, 1.0)
 
 ## Effective Manufacturing Capacity (work-units/day) of a world: base + factories,
@@ -5631,17 +5718,45 @@ func _get_stockpile(key: String, planet: String) -> float:
 ## refreshes.
 func _player_item_count(item: String) -> float:
 	var n: float = 0.0
-	for p: String in _home_worlds():
+	for p: String in _home_stores():
 		n += float((compound_inventory.get(p, {}) as Dictionary).get(item, 0.0))
 	return n
+
+
+## The compound_inventory key a body's stores are kept under: its own, or its planet's for a
+## moon.  The rule _planet_inv applies, without creating an entry for a body that holds nothing.
+func _inv_key(body: String) -> String:
+	if _is_moon(body):
+		var parent: String = _moon_parent(body)
+		if parent != "":
+			return parent
+	return body
+
+
+## The home worlds' stores, each once: _home_worlds() mapped through _inv_key.
+##
+## Not _home_worlds() itself, which names a colonised moon by its own id.  Its goods are under
+## its planet's key, so reading the moon's id found nothing — Robots landed at a Titan colony
+## counted as none while Saturn was unsettled.  And a moon settled beside its planet, or Luna
+## beside Earth, maps onto a key already listed, which must not be counted twice.
+func _home_stores() -> Array:
+	var out: Array = []
+	var seen: Dictionary = {}
+	for w: String in _home_worlds():
+		var k: String = _inv_key(w)
+		if not seen.has(k):
+			seen[k] = true
+			out.append(k)
+	return out
 
 
 ## The worlds whose stores are this civilisation's own: Earth and the in-system colonies.
 ##
 ## Driven FROM that list rather than filtered out of compound_inventory, which is the whole
 ## point — walking fifteen thousand entries to reject all but ten is the same cost as walking
-## them to add them up. Moons keep their inventory under their parent's key (see _planet_inv),
-## so the planets cover them.
+## them to add them up. Moons are listed by their own id, which is what population, food and the
+## impact code key by; their inventory is under their parent's key (see _planet_inv), so anything
+## that reads the stores goes through _home_stores().
 func _home_worlds() -> Array:
 	var out: Array = [HOME_WORLD]
 	for cp in colonized_planets:
@@ -5660,9 +5775,9 @@ func _consume_player_item(item: String, amount: float) -> bool:
 	if _player_item_count(item) < amount:
 		return false
 	var need: float = amount
-	# The same worlds _player_item_count counted: spending has to draw on exactly what was
+	# The same stores _player_item_count counted: spending has to draw on exactly what was
 	# reported as on hand, or a launch is affordable right up until it is paid for.
-	var order: Array = _home_worlds()
+	var order: Array = _home_stores()
 	for p: String in order:
 		if not compound_inventory.has(p):
 			continue
@@ -5809,20 +5924,28 @@ func _completed_research_map() -> Dictionary:
 func _accumulate_compounds(delta_days: float) -> void:
 	if _prod_dirty:
 		_recompute_production_cache()
-	var minerals_mult: float = (1.0 + ResearchTree.get_boost("matter_production")) * _policy_minerals_mult()
+	# A browned-out grid runs the hoists and the condensers at the share of their draw it can
+	# carry: the same _grid_ratio that curtails production.minerals in _combine_production.
+	var minerals_mult: float = (1.0 + ResearchTree.get_boost("matter_production")) \
+		* _policy_minerals_mult() * _grid_ratio
 	for planet_name: String in _cached_planet_stats:
 		var st: Dictionary = _cached_planet_stats[planet_name]
 		var mine_rate: float = float(st["mine"])
 		var atmo_rate: float = float(st["atmo"])
 		if mine_rate <= 0.0 and atmo_rate <= 0.0:
 			continue
-		var comp: Dictionary = _body_composition(planet_name) as Dictionary
 		# Mines split their yield across the CRUST.  That mass is already counted in the Matter
 		# pool via production.minerals, so it is written straight to the inventory — mirroring
 		# it as well would count every gram mined twice.
 		if mine_rate > 0.0:
-			_extract_layer(planet_name, _layer_remaining(planet_name, "crust"),
-				mine_rate * minerals_mult * delta_days, false, "crust")
+			var want: float = mine_rate * minerals_mult * delta_days
+			var got: float = _extract_layer(planet_name, _layer_remaining(planet_name, "crust"),
+				want, false, "crust")
+			# What the crust could not supply was never dug, but production.minerals put it in
+			# the Matter pool all the same.  It comes back out, so a mined-out world stops adding
+			# to the pool.
+			if got < want:
+				_mirror_matter(got - want)
 		# Condensers split theirs across the ATMOSPHERE.  They have no production.minerals line,
 		# so nothing else accounts for their yield — it is mirrored into the Matter total here.
 		if atmo_rate > 0.0:
@@ -5863,16 +5986,24 @@ func _extraction_split(planet_name: String, layer: Dictionary) -> Dictionary:
 ## Split `mass` grams across one composition layer and deposit the result in the world's
 ## inventory.  `mirror` also adds that mass to the Matter aggregate -- set it only for sources
 ## the production pipeline doesn't already account for.
+##
+## `layer` is what is LEFT of it (_layer_remaining), and no compound gives more than that: a long
+## fast-mode slice asks for more than a deposit holds, and handing over the difference made mass
+## out of nothing.  Returns the grams actually taken.
 func _extract_layer(planet_name: String, layer: Dictionary, mass: float, mirror: bool,
-		layer_name: String = "crust") -> void:
+		layer_name: String = "crust") -> float:
 	if layer.is_empty() or mass <= 0.0:
-		return
+		return 0.0
 	var inv: Dictionary = _planet_inv(planet_name)
 	var split: Dictionary = _extraction_split(planet_name, layer)
 	if split.is_empty():
-		return
+		return 0.0
+	var taken: float = 0.0
 	for compound: String in split:
-		var g: float = float(split[compound]) * mass
+		var g: float = minf(float(split[compound]) * mass, float(layer.get(compound, 0.0)))
+		if g <= 0.0:
+			continue
+		taken += g
 		inv[compound] = float(inv.get(compound, 0.0)) + g
 		# Recorded against the body as well as handed to the player.  Mining and disassembly
 		# are the same act at different scales and now keep one ledger, so what a world has
@@ -5880,7 +6011,8 @@ func _extract_layer(planet_name: String, layer: Dictionary, mass: float, mirror:
 		# holding at the time.
 		_record_removed(planet_name, layer_name, compound, g)
 	if mirror:
-		_mirror_matter(mass)
+		_mirror_matter(taken)
+	return taken
 
 # ── Taking a world apart ──────────────────────────────────────────────────────
 #
@@ -6249,7 +6381,10 @@ var keep_limits: Dictionary = {}
 ## The extraction picture for one world, for the Extraction panel: every crust compound with its
 ## natural abundance, the player's current allocation, and the resulting yield.
 func extraction_data(planet_name: String) -> Dictionary:
-	var crust: Dictionary = (_body_composition(planet_name) as Dictionary).get("crust", {})
+	# What is LEFT of the crust, which is what the mining splits over (_accumulate_compounds).
+	# Read off the composition as it was, a deposit already dug out was still listed at its old
+	# share and shown arriving.
+	var crust: Dictionary = _layer_remaining(planet_name, "crust")
 	var total_crust: float = 0.0
 	for c in crust:
 		total_crust += float(crust[c])
@@ -6258,15 +6393,16 @@ func extraction_data(planet_name: String) -> Dictionary:
 	# fleet left this page still advertising full output.
 	var mine_rate: float = _planet_mine_rate(planet_name)
 	var focus: Dictionary = extraction_focus.get(planet_name, {})
+	# The mining's own split.  With an allocation set, anything absent from it is getting NOTHING,
+	# and an allocation whose deposits are all gone falls back to abundance, as the mining does.
+	var split: Dictionary = _extraction_split(planet_name, crust)
 	var rows: Array = []
 	for compound: String in crust:
 		var abundance: float = float(crust[compound]) / total_crust if total_crust > 0.0 else 0.0
 		rows.append({
 			"compound": compound,
 			"abundance": abundance,
-			# With an allocation set, anything absent from it is getting NOTHING — falling back
-			# to abundance there would show a share the operation isn't actually mining.
-			"weight": float(focus.get(compound, 0.0)) if not focus.is_empty() else abundance,
+			"weight": float(split.get(compound, 0.0)),
 		})
 	return {"rows": rows, "mine_rate": mine_rate, "focused": not focus.is_empty()}
 
@@ -6387,7 +6523,7 @@ func _dirty_power_fraction() -> float:
 	# Only the swarm power that actually landed counts -- what the link could not carry was
 	# never generated, so it belongs in neither side of the ratio.
 	var offered: float = _link_offered
-	total += _swarm_power() * (_link_delivered / offered if offered > 0.0 else 1.0)
+	total += _bld_swarm * (_link_delivered / offered if offered > 0.0 else 1.0)
 	return dirty / total if total > 0.0 else 0.0
 
 # Returns compute rate (population + buildings, boosted by tech and policy).
@@ -6398,7 +6534,10 @@ func _get_compute_rate() -> float:
 	return _cached_compute
 
 # Returns per-second production of every storable resource.
+#
+# The frame's production pass comes through here, so this is where the Sun's drift is noticed.
 func _get_total_production() -> Dictionary:
+	_check_solar_drift()
 	if _prod_dirty:
 		_recompute_production_cache()
 	_combine_production()
@@ -6450,7 +6589,7 @@ func get_planet_data(planet_name: String) -> Dictionary:
 	var eat_rate: float = float(world_pop.get(planet_name, 0.0)) * FOOD_PER_CAPITA
 	# Carrying capacity, split the way _world_capacity computes it, so the planet panel can show
 	# where a world's ceiling actually comes from.
-	var cap_mult: float = PoliticsData.pop_capacity_mult(policies)
+	var cap_mult: float = _capacity_scale(planet_name)
 	d["natural_capacity"]    = _natural_capacity(planet_name) * cap_mult
 	d["artificial_capacity"] = _artificial_capacity(planet_name) * cap_mult
 	d["keep_limits"] = (keep_limits.get(planet_name, {}) as Dictionary).duplicate()
@@ -6474,6 +6613,12 @@ func get_planet_data(planet_name: String) -> Dictionary:
 	d["energy"]  = _planet_power(planet_name)
 	d["compute"] = float(pst.get("compute", 0.0)) * _policy_compute_mult()
 	mine_output_rate = _planet_mine_rate(planet_name)
+	# Power made anywhere but the home world has to be beamed there, and the link delivers the
+	# same fraction of everything offered to it.  This world's part of what it could not carry
+	# is what the panel's "link full" warning reports.
+	if planet_name != HOME_WORLD and float(d["energy"]) > 0.0 and _link_offered > 0.0:
+		d["link_offered"]   = float(d["energy"])
+		d["link_delivered"] = float(d["energy"]) * _link_delivered / _link_offered
 
 	# A planet's compute is dominated by its people: every individual contributes
 	# the best unlocked evolution node's FLOP/s (buildings add on top).  Without
@@ -6507,9 +6652,11 @@ func get_planet_data(planet_name: String) -> Dictionary:
 	var crust_comp: Dictionary = (_body_composition(planet_name) as Dictionary).get("crust", {})
 	var mined: Dictionary = {}
 	if mine_output_rate > 0.0 and not crust_comp.is_empty():
-		# The SAME split the mining itself uses, so a deposit the player has allocated away
-		# from reads as zero here instead of going on reporting its crustal share.
-		var split: Dictionary = _extraction_split(planet_name, crust_comp)
+		# The SAME split the mining itself uses, over what is LEFT of the crust, so a deposit the
+		# player has allocated away from, or has dug out, reads as zero here instead of going on
+		# reporting its crustal share.
+		var split: Dictionary = _extraction_split(planet_name,
+			_layer_remaining(planet_name, "crust"))
 		for compound: String in split:
 			mined[compound] = float(split[compound]) * mine_output_rate
 		# A crust compound allocated nothing still belongs in the list, at zero — dropping it
@@ -7325,8 +7472,28 @@ func _planet_launch_mods(planet_name: String) -> Dictionary:
 ## past 2^53 grams, where an int cast would start quietly rounding.
 func _build_satellite_stock() -> Dictionary:
 	var out: Dictionary = {}
-	for p: String in _home_worlds():
-		out[p] = float((compound_inventory.get(p, {}) as Dictionary).get("SolarSatellite", 0.0))
+	for p: String in _launch_origin_ids():
+		out[p] = float((compound_inventory.get(_inv_key(p), {}) as Dictionary) \
+			.get("SolarSatellite", 0.0))
+	return out
+
+## Every body the launch panel can pick as an origin, with the home worlds first, each once.
+##
+## The panels look a stock up by the origin's own id, and the launch itself spends from that
+## body's stores through _planet_inv, so every pickable origin needs an entry read the same way.
+## Keyed by the home worlds alone, a moon had none: Luna read zero rockets, settled or not, and
+## the panel would never fly from it although Earth's stores, which are Luna's, were full.
+func _launch_origin_ids() -> Array:
+	var out: Array = []
+	var seen: Dictionary = {}
+	for w: String in _home_worlds():
+		seen[w] = true
+		out.append(w)
+	for e: Array in launch_endpoints():
+		var id: String = str(e[1])
+		if not seen.has(id):
+			seen[id] = true
+			out.append(id)
 	return out
 
 ## What each of this civilisation's worlds is holding, so the launch panels can price a mission,
@@ -7363,12 +7530,13 @@ func _build_launch_stock() -> Dictionary:
 			if not keys.has(res):
 				keys.append(res)
 	var out: Dictionary = {}
-	for p: String in _home_worlds():
-		var inv: Dictionary = compound_inventory.get(p, {})
+	for p: String in _launch_origin_ids():
+		# A moon's stores are its planet's (see _launch_origin_ids).
+		var inv: Dictionary = compound_inventory.get(_inv_key(p), {})
 		# Copied, not aliased: this goes to the UI, and handing a panel the live inventory makes
-		# every picker a way to write to it.  _home_worlds() is Earth plus the in-system
-		# colonies — a dozen worlds, not the fifteen thousand in compound_inventory — so the
-		# copy is small enough to make on a UI refresh.
+		# every picker a way to write to it.  The origins are the in-system bodies — a couple of
+		# dozen, not the fifteen thousand worlds in compound_inventory — so the copy is small
+		# enough to make on a UI refresh.
 		var stock: Dictionary = {}
 		for k: String in inv:
 			stock[k] = float(inv[k])
