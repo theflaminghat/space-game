@@ -58,7 +58,12 @@ func push_snapshot(year: int, data_dict: Dictionary) -> void:
 		if not history_data.has(key):
 			history_data[key] = []
 		var val: float = float(data_dict.get(key, 0.0))
-		(history_data[key] as Array).append(val)
+		var arr: Array = history_data[key]
+		# A series with fewer points than there are years (one a save was written without) is
+		# drawn point for point against the OLDEST years, so its first real value would land at
+		# the start of the run.  It is filled back to full length with that first value instead.
+		pad_series(arr, history_years.size() - 1, val)
+		arr.append(val)
 		# Update cached min/max incrementally — no full scan needed.
 		if not _cached_vmin.has(key):
 			_cached_vmin[key] = val
@@ -69,6 +74,20 @@ func push_snapshot(year: int, data_dict: Dictionary) -> void:
 	if history_years.size() > MAX_POINTS:
 		_downsample()
 	queue_redraw()
+
+## Fill `arr` at the front with `fill` until it holds `want` points, so its last point lines up
+## with the last year.  The graph has no gaps to draw — every point is joined — and a save is
+## JSON, which has no NaN, so a missing stretch is held at the series' earliest known value.
+static func pad_series(arr: Array, want: int, fill: float) -> void:
+	if arr.size() >= want:
+		return
+	var head: Array = []
+	head.resize(want - arr.size())
+	head.fill(fill)
+	var tail: Array = arr.duplicate()
+	arr.clear()
+	arr.append_array(head)
+	arr.append_array(tail)
 
 ## Halve the stored resolution, keeping every other point.  Amortised O(1) per push
 ## (runs only once every ~MAX_POINTS/2 snapshots).  Cached min/max are left intact —

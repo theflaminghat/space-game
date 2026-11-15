@@ -294,7 +294,9 @@ func _shkadov(args: Array) -> void:
 		return
 	if not args.is_empty():
 		var raw: String = str(args[0])
-		if not raw.is_valid_float():
+		# Finite as well as a float: "1e400" parses, to_float() makes it inf, and an infinite
+		# acceleration turned the star's velocity and position into NaN.
+		if not raw.is_valid_float() or not is_finite(raw.to_float()):
 			_err("not a number: %s" % raw)
 			return
 		var m: float = maxf(raw.to_float(), 0.0)

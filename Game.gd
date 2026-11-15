@@ -2452,6 +2452,23 @@ func _register_craft(launch_id: int, sat: Satellite) -> void:
 			_launch_satellites.erase(launch_id))
 
 
+## The body a craft flies from or to, as the Planet its flight is planned against.
+##
+## A moon is a plain mesh under its planet (planet.gd _create_moons) with no orbit of its own for
+## Satellite to lead, so a flight to or from one is drawn to or from the planet it circles.  It
+## used to be looked up at "WorldRoot/Planets/<id>", where no moon is, and got no craft at all.
+##
+## A moon is accepted by name as well as by node: its mesh is made on its planet's first frame,
+## and a save restoring a flight to it asks from inside Game._ready, before that.  Null for a
+## body that is neither in the scene nor a moon the game knows.
+func _craft_planet(id: String) -> Planet:
+	if _is_moon(id):
+		if _body_node(id) == null and not PlanetData.MOON_NAMES.has(id):
+			return null
+		return _body_node(_moon_parent(id)) as Planet
+	return _body_node(id) as Planet
+
+
 ## The craft for a finished launch is gone, not parked.
 ##
 ## An "orbit" arrival used to settle into a tilted parking orbit and follow its target for the
@@ -2530,8 +2547,8 @@ func _respawn_launch_craft() -> void:
 		var target_name: String = str(launch.get("target", ""))
 		if origin_name == "" or target_name == "":
 			continue
-		var origin_planet := get_node_or_null("WorldRoot/Planets/" + origin_name) as Planet
-		var target_planet := get_node_or_null("WorldRoot/Planets/" + target_name) as Planet
+		var origin_planet: Planet = _craft_planet(origin_name)
+		var target_planet: Planet = _craft_planet(target_name)
 		if origin_planet == null or target_planet == null:
 			continue   # a body the Sun has since swallowed, or a save from another layout
 
@@ -2755,7 +2772,7 @@ func _process(delta: float) -> void:
 			launch_panel.set_game_date(year, month + 1, day + 1)
 			launch_panel.set_orbital_state(_build_orbital_state())
 			launch_panel.set_swarm_state(_build_satellite_stock(), swarm_panels(),
-				_swarm_max())
+				_swarm_max(), swarm_room())
 			# Built once: it now carries every world's whole inventory, and both panels want
 			# the same map.
 			var stock: Dictionary = _build_launch_stock()
@@ -2763,6 +2780,9 @@ func _process(delta: float) -> void:
 			if sidebar and sidebar.automation_panel:
 				sidebar.automation_panel.set_launch_stock(stock)
 			launch_panel.refresh_launches(_compute_launch_display_data())
+		elif sidebar and sidebar.automation_panel and sidebar.automation_panel.visible:
+			# What a standing Supply Run can be told to carry moves as the worlds dig and spend.
+			sidebar.automation_panel.set_launch_stock(_build_launch_stock())
 		_build_ui_dirty = false
 
 ## The calendar as a real number: the integer year plus how far into it the date is.
@@ -5405,13 +5425,19 @@ func _auto_launch(rule: Dictionary, angles: Dictionary) -> void:
 		origin_cap, target_cap, arrival, accel, angles, 0.0, dur_mult)
 	if duration <= 0:
 		return   # invalid combination (e.g. land on the Sun)
+	# A colony ship's vehicles are mostly its founders, so the standing order's group size
+	# multiplies them here exactly as LaunchPanel._mission_rockets does.  Without it a rule
+	# flying a "Broad" group paid for a standard one.
+	var rocket_mult: float = cost_mult
+	if mission == "Colony Ship":
+		rocket_mult *= StockData.mass_mult_of(colony_stock)
 	_on_launch_requested({
 		"mission":      mission,
 		"origin":       origin,
 		"target":       target,
 		"start_offset": 0,
 		"duration":     duration,
-		"rockets":      LaunchPlanner.rockets(m_idx, origin_cap, target_cap, cost_mult),
+		"rockets":      LaunchPlanner.rockets(m_idx, origin_cap, target_cap, rocket_mult),
 		"fuel_id":      fuel_id,
 		"fuel_amount":  LaunchPlanner.propellant_mass(
 			m_idx, origin_cap, target_cap, angles, 0.0, cost_mult, fuel_id),
@@ -6590,7 +6616,15 @@ func _get_catalog_for_display() -> Array:
 				have[res] = _get_stockpile(res, current_planet)   # so it dims like a build cost
 				if float(have[res]) < float(up_cost[res]):
 					afford = false
-			entry["can_upgrade"] = cnt > 0 and afford and nreq == ""
+			# Copies a queued retrofit has already claimed are not there to upgrade, the same
+			# count try_upgrade refuses on.  Counted from the roster alone, one Workshop with its
+			# retrofit queued still offered the button, which then did nothing.
+			var free: int = maxi(0, cnt - _queued_upgrades(current_planet, str(b["name"])))
+			entry["upgrade_free"] = free
+			# Everything but the materials, so the panel can re-check those as stock moves
+			# without asking for the whole catalogue again.
+			entry["upgrade_open"] = free > 0 and nreq == "" and has_colony
+			entry["can_upgrade"] = bool(entry["upgrade_open"]) and afford
 		result.append(entry)
 	return result
 
@@ -7117,12 +7151,16 @@ func _on_launch_requested(params: Dictionary) -> void:
 	# the VEHICLES themselves, which are expended — nothing is recovered from orbit.  A harder
 	# transfer or a worse window costs more fuel; a heavier mission costs more airframes.
 	var fuel_id: String = str(params.get("fuel_id", ""))
-	var fuel_amount: float = float(params.get("fuel_amount", 0.0))
-	if fuel_id == "" or _get_stockpile(fuel_id, origin_name) < fuel_amount:
+	var fuel_amount: float = maxf(0.0, float(params.get("fuel_amount", 0.0)))
+	if fuel_id == "":
 		return
 	# Cargo: a Supply Run carries whatever the player put in the manifest.  The goods are taken
 	# from the origin now and delivered on arrival, and the hold costs extra rockets in
 	# proportion to its mass — otherwise a supply run would move a world for the price of four.
+	#
+	# Only a mission with a hold (MissionData "cargo") takes one.  The launch panel keeps its
+	# manifest across a change of mission, so a Survey could arrive here carrying the Supply
+	# Run's hold, and it was charged and flown.
 	#
 	# Filtered rather than trusted, because a manifest can arrive from a STANDING ORDER written
 	# before this rule existed and saved to disk.  A civilisation-wide pool in the hold is a
@@ -7130,7 +7168,7 @@ func _on_launch_requested(params: Dictionary) -> void:
 	# arrival — and its grams-of-joules mass would price the rockets for it.  Dropping the entry
 	# flies the rest of the hold; refusing the launch outright would strand a rule the player
 	# cannot see the manifest of.
-	var asked: Dictionary = params.get("cargo", {})
+	var asked: Dictionary = params.get("cargo", {}) if bool(mission_def.get("cargo", false)) else {}
 	var manifest: Dictionary = {}
 	for res: String in asked:
 		if MissionData.can_hold(res):
@@ -7139,12 +7177,27 @@ func _on_launch_requested(params: Dictionary) -> void:
 	for res: String in manifest:
 		cargo_mass += float(manifest[res])
 	var cargo_rockets: int = int(ceil(cargo_mass / MissionData.CARGO_PER_ROCKET_G))
+	var rocket_mass: float = float(maxi(0, int(params.get("rockets", 0))) + cargo_rockets) \
+		* MissionData.ROCKET_UNIT_MASS_G
+	# Everything the launch takes from the origin, summed per key and checked as totals.  Checked
+	# one part at a time, a hold full of the propellant (or of Rocket) passed against the whole
+	# stockpile and so did the fuel; the deductions then clamped at zero while the whole hold was
+	# still delivered, and the difference was made out of nothing — every tick, under a rule.
+	var bill: Dictionary = {}
+	if structure != "":
+		var scost: Dictionary = _find_building_def(structure).get("cost", {})
+		for res: String in scost:
+			bill[res] = float(bill.get(res, 0.0)) + float(scost[res])
+	bill[fuel_id] = float(bill.get(fuel_id, 0.0)) + fuel_amount
+	bill["Rocket"] = float(bill.get("Rocket", 0.0)) + rocket_mass
 	for res: String in manifest:
-		if _get_stockpile(res, origin_name) < float(manifest[res]):
-			return                      # the hold cannot be filled; nothing is spent
-	var rocket_mass: float = float(int(params.get("rockets", 0)) + cargo_rockets) * MissionData.ROCKET_UNIT_MASS_G
-	if _get_stockpile("Rocket", origin_name) < rocket_mass:
-		return
+		bill[res] = float(bill.get(res, 0.0)) + float(manifest[res])
+	if sat_payload > 0:
+		var pkey: String = str(mission_def.get("payload", ""))
+		bill[pkey] = float(bill.get(pkey, 0.0)) + float(sat_payload) * MissionData.PAYLOAD_MASS_PER_UNIT
+	for res: String in bill:
+		if _get_stockpile(res, origin_name) < float(bill[res]):
+			return                      # the origin cannot cover it all; nothing is spent
 	# ── Past here nothing can refuse the launch, so this is where everything is paid for ──
 	if structure != "":
 		_charge_structure(structure, origin_name)
@@ -7186,6 +7239,15 @@ func _on_launch_requested(params: Dictionary) -> void:
 	_next_launch_id += 1
 	active_launches.append(launch)
 	launch_panel.refresh_launches(_compute_launch_display_data())
+	# The panel keeps its hold until it hears the launch went up: a refused one leaves the
+	# manifest as the player wrote it.
+	launch_panel.launch_accepted(int(launch["id"]))
+
+	# The swarm slot is committed with the launch, not with its craft, so swarm_room() counts
+	# it whether or not there is a body node to draw a flight from.  Arrival gives it back.
+	var reserved: int = swarm_panels() + _pending_swarm
+	if sat_payload > 0:
+		_pending_swarm += sat_payload
 
 	# Spawn a craft for every launch, including local orbit insertions where the
 	# target is the origin planet itself (it just settles straight into orbit).
@@ -7195,14 +7257,12 @@ func _on_launch_requested(params: Dictionary) -> void:
 	# was pressed and fly its duration from today, arriving the whole offset early — so planning
 	# a launch for a better window did nothing but bill for the window.
 	if target_name != "":
-		var origin_planet := get_node_or_null("WorldRoot/Planets/" + origin_name) as Planet
-		var target_planet := get_node_or_null("WorldRoot/Planets/" + target_name) as Planet
+		var origin_planet: Planet = _craft_planet(origin_name)
+		var target_planet: Planet = _craft_planet(target_name)
 		if origin_planet and target_planet:
 			if sat_payload > 0:
 				# Solar Deployment: the rocket flies to its reserved swarm slot and, on
 				# arrival, becomes the deployed collector there.
-				var reserved: int = swarm_panels() + _pending_swarm
-				_pending_swarm += 1
 				# The spawner leads the slot by the flight time itself; this is only the
 				# fallback for a swarm renderer that is not up yet.
 				_spawn_swarm_satellite(origin_planet, origin_planet.global_position,
@@ -7314,9 +7374,19 @@ func refresh_launch_panel() -> void:
 	_push_colony_stock()
 	launch_panel.refresh_fuels()
 	launch_panel.set_orbital_state(_build_orbital_state())
-	launch_panel.set_swarm_state(_build_satellite_stock(), swarm_panels(), _swarm_max())
+	launch_panel.set_swarm_state(_build_satellite_stock(), swarm_panels(), _swarm_max(),
+		swarm_room())
 	launch_panel.set_launch_stock(_build_launch_stock())
 	launch_panel.refresh_launches(_compute_launch_display_data())
+
+## Called by the sidebar when the Automation view is opened, and on the UI pass while it stays
+## open.  The one push in _ready comes before a new run or a save has filled any inventory, so
+## without this the Supply Run hold picker there offered nothing.
+func refresh_automation_panel() -> void:
+	if sidebar == null or sidebar.automation_panel == null:
+		return
+	sidebar.automation_panel.set_body_kinds(body_kinds())
+	sidebar.automation_panel.set_launch_stock(_build_launch_stock())
 
 # ── Interstellar colonisation ─────────────────────────────────────────────────
 
@@ -10060,6 +10130,16 @@ func trade_context(star: String) -> Dictionary:
 		"values":        TradeData.values(self),
 	}
 
+## Energy a proposal's goods cost to move, both ways.  Mass costs energy to move, and a
+## consignment to our own colony is mostly mass.  Both directions are paid up front: the far end
+## cannot be asked to find the energy, because by the time it hears the request this
+## civilisation may not be in a position to send any.
+##
+## propose_trade charges this and the trade panel gates Send on it, so the panel cannot offer a
+## proposal the send then refuses.
+func trade_freight(star: String, offer: Dictionary, request: Dictionary) -> float:
+	return consignment_energy(star, offer) + consignment_energy(star, request)
+
 ## Send a trade proposal.  Returns "" on success, or why it could not be sent.  The panel checks
 ## the same things first; this is the authority, so nothing is spent unless every check passes.
 func propose_trade(star: String, world: String, offer: Dictionary, request: Dictionary) -> String:
@@ -10094,14 +10174,10 @@ func propose_trade(star: String, world: String, offer: Dictionary, request: Dict
 		if float(have.get(k, 0.0)) < float(clean_offer[k]):
 			return "Not enough %s: %s offered, %s available." % [TradeData.display_name(k),
 				TradeData.format_amount(k, float(clean_offer[k])), TradeData.format_amount(k, float(have.get(k, 0.0)))]
-	# Mass costs energy to move, and a consignment to our own colony is mostly mass. Both
-	# directions are paid up front: the far end cannot be asked to find the energy, because by
-	# the time it hears the request this civilisation may not be in a position to send any.
-	var freight: float = consignment_energy(star, clean_offer) \
-		+ consignment_energy(star, clean_request)
+	var freight: float = trade_freight(star, clean_offer, clean_request)
 	var energy_need: float = MSG_ALLY_ENERGY + freight + float(clean_offer.get("energy", 0.0))
 	if float(ResearchTree.resources.get("energy", 0.0)) < energy_need:
-		return "Not enough energy for the transmission and the energy offered (%s needed)." % Units.format_si(energy_need, "J")
+		return "Not enough energy for the transmission, the freight and the energy offered (%s needed)." % Units.format_si(energy_need, "J")
 
 	# Escrow: the offer leaves the stores now, and the transmission is paid.
 	ResearchTree.resources["energy"] = float(ResearchTree.resources.get("energy", 0.0)) \

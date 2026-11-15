@@ -167,6 +167,7 @@ func load_save_data(saved: Dictionary) -> void:
 	_graph._cached_vmin.clear()
 	_graph._cached_vmax.clear()
 	var raw: Dictionary = saved.get("history", {}) as Dictionary
+	var n_years: int = _graph.history_years.size()
 	for k: Variant in raw.keys():
 		var key: String = str(k)
 		var arr: Array  = []
@@ -177,6 +178,12 @@ func load_save_data(saved: Dictionary) -> void:
 			arr.append(fv)
 			vmin = minf(vmin, fv)
 			vmax = maxf(vmax, fv)
+		# Each series lines up with the years by its LAST point: one written shorter than the
+		# years is filled at the front, one written longer keeps its most recent stretch.
+		if arr.size() > n_years:
+			arr = arr.slice(arr.size() - n_years)
+		elif not arr.is_empty():
+			StatsGraph.pad_series(arr, n_years, float(arr[0]))
 		_graph.history_data[key]  = arr
 		_graph._cached_vmin[key] = vmin if vmin != INF else 0.0
 		_graph._cached_vmax[key] = vmax if vmax != -INF else 0.0

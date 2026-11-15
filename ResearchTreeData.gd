@@ -862,14 +862,18 @@ static func build() -> Array:
 		lane_pos(8, THEORY, X_SPACING, Y_SPACING)
 	))
 
+	# Its prerequisites push it to column 10, where Stellar Power also lands, and the node drawn
+	# underneath could never be clicked — so the Antimatter Synthesis recipe and the antimatter
+	# propellant were out of reach.  It sits a column further right, on a free spot of its own
+	# lane, and is divided by TIER_COST_GROWTH so it still costs what it did.
 	nodes.append(make.call(
 		"antimatter_handling",
 		"Antimatter Handling",
 		"Containment, transfer, and controlled use of antimatter at nontrivial engineering scales.",
 		["high_energy_particle_engineering", "field_stabilized_materials"],
-		{"science": 1252},
+		{"science": 1252 / TIER_COST_GROWTH},
 		28.0,
-		lane_pos(8, ENERGY, X_SPACING, Y_SPACING)
+		lane_pos(11, ENERGY, X_SPACING, Y_SPACING)
 	))
 
 	# MODIFIED — replaced precision_manufacturing with additive_manufacturing
@@ -1340,6 +1344,18 @@ static func build() -> Array:
 				if n.position.x < min_x:
 					n.position.x = min_x
 					any_changed = true
+		# No two nodes on one spot.  The push above can land two on the same lane and column, and
+		# the tree draws one over the other: the one underneath can never be clicked, and nothing
+		# that needs it can ever be researched.  The later of the two moves a column right and,
+		# like a node the push moved, pays for the column it ends up in — so a collision should be
+		# fixed where it is authored, as antimatter_handling's was, and this is the backstop.
+		var taken: Dictionary = {}
+		for n: ResearchNode in nodes:
+			if taken.has(n.position):
+				n.position.x += X_SPACING
+				any_changed = true
+			else:
+				taken[n.position] = true
 
 	# Lift the hand-authored relative costs onto production-matched magnitudes, with a
 	# compounding surcharge for how deep in the tree the node sits.

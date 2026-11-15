@@ -90,6 +90,7 @@ func _refresh_validity() -> void:
 		if first >= 0:
 			mission_option.selected = first
 			_refresh_cargo()
+			_refresh_stock_ui()
 
 	# Targets this mission cannot reach: greyed in the picker, so the hierarchy still shows
 	# everything and says which entries are closed rather than hiding them.
@@ -175,6 +176,7 @@ var _planet_angles: Dictionary = {}
 var _sat_stock: Dictionary = {}   # { planet_lower → satellites in stock }
 var _sat_deployed: int = 0
 var _sat_max: int = 0
+var _sat_room: int = 0            # slots left after what is deployed, in flight and queued
 
 ## Swallow mouse-wheel events so scrolling over this panel doesn't zoom the
 ## solar-system camera behind it.
@@ -298,18 +300,27 @@ func set_current_planet(planet_name: String) -> void:
 	var t: int = _target_ids.find(planet_name)
 	if o < 0 or t < 0:
 		return
+	if o != origin_option.selected:
+		_manifest.clear()        # a hold loaded at one world cannot fly from another
 	origin_option.selected  = o
 	planet_option.selected  = t   # target = same body → local orbit
 	arrival_option.selected = 0   # "Orbit" (not Land)
+	# The same refreshes a pick from the dropdowns gets: a new target can rule out the mission
+	# that was selected, and a new origin holds different goods.
+	_refresh_validity()
+	_refresh_cargo()
 	_update_duration()
 	_update_cost()
 
 ## Push the Dyson-swarm state (per-planet satellite stock + deployed/cap) so a Solar
-## Deployment mission can size and gate its payload.
-func set_swarm_state(stock: Dictionary, deployed: int, max_slots: int) -> void:
+## Deployment mission can size and gate its payload.  `room` is Game.swarm_room(): the slots
+## left once what is in flight and queued is counted too, which is what the launch is sized
+## by.  Left out, it is the cap less what is deployed.
+func set_swarm_state(stock: Dictionary, deployed: int, max_slots: int, room: int = -1) -> void:
 	_sat_stock    = stock
 	_sat_deployed = deployed
 	_sat_max      = max_slots
+	_sat_room     = room if room >= 0 else maxi(0, max_slots - deployed)
 	_update_cost()
 
 ## Satellites stockpiled at the currently-selected origin.
@@ -346,8 +357,10 @@ func _origin_sat_stock() -> int:
 func _payload_batch(mission_idx: int) -> int:
 	var mdef: Dictionary = MissionData.MISSION_TYPES[mission_idx]
 	var per:  int = int(mdef.get("payload_per_launch", 0))
-	var room: int = maxi(0, _sat_max - _sat_deployed)
-	return mini(per, mini(_origin_sat_stock(), room))
+	# The same room Game sizes the launch by.  Counted off the deployed panels alone, a swarm
+	# whose last slots were already spoken for by craft in the air was offered a payload the
+	# launch then refused.
+	return mini(per, mini(_origin_sat_stock(), _sat_room))
 
 func _selected_target_is_sun() -> bool:
 	var p := planet_option.selected
@@ -686,9 +699,10 @@ func _on_cargo_add() -> void:
 	var amt: float = _parse_mass(_cargo_amt.text)
 	if amt <= 0.0:
 		return
-	# Never manifest more than the origin is holding.
+	# Never manifest more than the origin is holding, counting what is already listed: capped
+	# per add, two adds could each take the whole stock.
 	var held: float = float((_launch_stock.get(_origin_id(origin_option.selected), {}) as Dictionary).get(res, 0.0))
-	amt = minf(amt, held)
+	amt = minf(amt, held - float(_manifest.get(res, 0.0)))
 	if amt <= 0.0:
 		return
 	_manifest[res] = float(_manifest.get(res, 0.0)) + amt
@@ -931,7 +945,7 @@ func _launch_energy(idx: int) -> float:
 	if o == "" or t == "":
 		return 0.0
 	return LaunchPlanner.energy_cost(idx, o, t, _planet_angles, _offset_days(),
-		float(_origin_mods().get("cost_mult", 1.0)))
+		float(_origin_mods().get("cost", 1.0)))
 
 func _update_cost() -> void:
 	var idx := mission_option.selected
@@ -939,7 +953,8 @@ func _update_cost() -> void:
 		cost_value.text = "-"
 		return
 	var fuel: Dictionary = _selected_fuel()
-	var rockets: int    = _mission_rockets(idx)
+	# The vehicle count includes the ones the hold needs, which Game charges on top.
+	var rockets: int    = _mission_rockets(idx) + _cargo_rockets(idx)
 	var fuel_amt: float = _mission_fuel(idx)
 	var have_f: float   = float(_origin_stock(str(fuel["id"])))
 	# A launch expends propellant AND the vehicles carrying it -- staging is not recovered.  The
@@ -947,12 +962,15 @@ func _update_cost() -> void:
 	var e_cost: float = _launch_energy(idx)
 	var rk_need: float = float(rockets) * MissionData.ROCKET_UNIT_MASS_G
 	var have_rk: float = float(_origin_stock("Rocket"))
+	# Marked short against the whole bill, not the line alone: propellant or airframes that are
+	# also in the hold have to be there twice over.
+	var bill: Dictionary = _launch_bill(idx)
 	var txt: String = "%s %s (have %s)%s\n%d vehicle%s, %s (have %s)%s\n%s of work to fly" % [
 		Units.format_si(fuel_amt, "g"), str(fuel["name"]), Units.format_si(have_f, "g"),
-		("" if have_f >= fuel_amt else "  ✗"),
+		("" if have_f >= float(bill.get(str(fuel["id"]), 0.0)) else "  ✗"),
 		rockets, ("" if rockets == 1 else "s"),
 		Units.format_si(rk_need, "g"), Units.format_si(have_rk, "g"),
-		("" if have_rk >= rk_need else "  ✗"),
+		("" if have_rk >= float(bill.get("Rocket", 0.0)) else "  ✗"),
 		Units.format_si(e_cost, "J")]
 	# What the vehicles are FOR is said once, by the selector immediately below this block —
 	# repeating the whole line here put the same sentence twice in adjacent paragraphs.
@@ -983,8 +1001,9 @@ func _update_cost() -> void:
 		txt += "\n+ %d Solar Satellite payload (have %d)" % [batch, avail]
 		if not _selected_target_is_sun():
 			txt += "  — target must be the Sun"
-		elif _sat_deployed >= _sat_max:
-			txt += "  — swarm full"
+		elif _sat_room <= 0:
+			txt += "  — swarm full" if _sat_deployed >= _sat_max \
+				else "  — every slot left is already spoken for"
 		elif avail <= 0:
 			txt += "  — none in stock at origin"
 	cost_value.text = txt
@@ -1000,6 +1019,61 @@ func _mission_rockets(mission_idx: int) -> int:
 	if _is_colony_mission(mission_idx):
 		cost *= _colony_mass_mult      # ten million founders are ten times a million to lift
 	return LaunchPlanner.rockets(mission_idx, o, t, cost)
+
+## Extra vehicles the hold needs, which Game adds to the mission's own: one per
+## MissionData.CARGO_PER_ROCKET_G of manifest.  None for a mission without a hold, which flies
+## no manifest whatever this panel has listed.
+func _cargo_rockets(mission_idx: int) -> int:
+	var total: float = 0.0
+	for res: String in _hold(mission_idx):
+		total += float(_manifest[res])
+	return int(ceil(total / MissionData.CARGO_PER_ROCKET_G))
+
+## The manifest this mission would fly: the listed goods for a mission with a hold, nothing for
+## any other.  The list itself is kept across a change of mission so it is not lost to a stray
+## click, but only a Supply Run carries it.
+func _hold(mission_idx: int) -> Dictionary:
+	if mission_idx < 0 or mission_idx >= MissionData.MISSION_TYPES.size() \
+			or not bool((MissionData.MISSION_TYPES[mission_idx] as Dictionary).get("cargo", false)):
+		return {}
+	var out: Dictionary = {}
+	for res: String in _manifest:
+		if MissionData.can_hold(res):
+			out[res] = float(_manifest[res])
+	return out
+
+## Everything this launch takes from the origin, per key: propellant, vehicles (the hold's
+## included), the hold itself, a carrier's structure and a deployment's payload.  Game checks
+## these same totals before it charges anything, so a launch this shows as affordable flies.
+func _launch_bill(mission_idx: int) -> Dictionary:
+	var bill: Dictionary = {}
+	if mission_idx < 0 or mission_idx >= MissionData.MISSION_TYPES.size():
+		return bill
+	var mdef: Dictionary = MissionData.MISSION_TYPES[mission_idx]
+	var fid: String = str(_selected_fuel().get("id", ""))
+	bill[fid] = _mission_fuel(mission_idx)
+	bill["Rocket"] = float(_mission_rockets(mission_idx) + _cargo_rockets(mission_idx)) \
+		* MissionData.ROCKET_UNIT_MASS_G
+	var hold: Dictionary = _hold(mission_idx)
+	for res: String in hold:
+		bill[res] = float(bill.get(res, 0.0)) + float(hold[res])
+	var sname: String = _mission_structure(mission_idx)
+	if sname != "":
+		var cost: Dictionary = BuildingData.find(sname).get("cost", {})
+		for res: String in cost:
+			bill[res] = float(bill.get(res, 0.0)) + float(cost[res])
+	elif mdef.get("sun_only", false):
+		var pkey: String = str(mdef.get("payload", ""))
+		bill[pkey] = float(bill.get(pkey, 0.0)) \
+			+ float(_payload_batch(mission_idx)) * MissionData.PAYLOAD_MASS_PER_UNIT
+	return bill
+
+## Whether the origin holds the whole bill.
+func _bill_covered(bill: Dictionary) -> bool:
+	for res: String in bill:
+		if float(_origin_stock(res)) < float(bill[res]):
+			return false
+	return true
 
 ## Fuel units the mission burns, via LaunchPlanner; consumed as the selected propellant.
 ## Grams of the selected propellant this launch burns — derived from its energy requirement.
@@ -1050,20 +1124,21 @@ func _on_launch_pressed() -> void:
 	var fuel: Dictionary = _selected_fuel()
 	var rockets: int    = _mission_rockets(m_idx)
 	var fuel_amt: float = _mission_fuel(m_idx)
-	# Propellant and the launch vehicles are both expended; either shortfall blocks the launch.
-	if float(_origin_stock(str(fuel["id"]))) < fuel_amt:
-		return
-	if float(_origin_stock("Rocket")) < float(rockets) * MissionData.ROCKET_UNIT_MASS_G:
+	# Propellant, the launch vehicles (the hold's among them) and whatever is carried are all
+	# expended; any shortfall in the summed bill blocks the launch, as it does in Game.
+	if not _bill_covered(_launch_bill(m_idx)):
 		return
 	var start_offset: int = 0
 	if _calendar:
 		start_offset = _calendar.get_offset_days(_cur_year, _cur_month, _cur_day)
+	var hold: Dictionary = _hold(m_idx)
+	_accepted_id = -1
 	launch_requested.emit({
 		"mission":      MissionData.MISSION_TYPES[m_idx]["name"],
 		# Ids, not lowercased display names — a moon's id is nothing like its name.
 		"origin":       _origin_id(o_idx),
 		"target":       _target_id(p_idx),
-		"cargo":        _manifest.duplicate(),
+		"cargo":        hold,
 		"start_offset": start_offset,
 		"duration":     duration,
 		"rockets":      rockets,
@@ -1071,8 +1146,19 @@ func _on_launch_pressed() -> void:
 		"fuel_amount":  fuel_amt,
 		"arrival":      "land" if arrival_option.selected == 1 else "orbit",
 	})
-	_manifest.clear()          # the hold has flown; the next order starts empty
-	_refresh_cargo()
+	# Game answers synchronously through launch_accepted().  Only a hold that actually flew is
+	# emptied: one Game refused stays as the player wrote it, to be fixed rather than retyped.
+	if _accepted_id >= 0 and not hold.is_empty():
+		_manifest.clear()      # the hold has flown; the next order starts empty
+		_refresh_cargo()
+
+## The launch the panel last asked for, as Game accepted it: its id, or -1 while none has been.
+var _accepted_id: int = -1
+
+## Called by Game when a launch has gone up.  Signals carry no answer back, so this is how the
+## panel learns that the request it just emitted was not refused.
+func launch_accepted(launch_id: int) -> void:
+	_accepted_id = launch_id
 
 # ── Launch list ──────────────────────────────────────────────────────────────
 
@@ -1187,6 +1273,17 @@ func _add_launch_row(launch: Dictionary) -> void:
 	row.pressed.connect(func() -> void: _on_row_pressed(id))
 	_rows.append(row)
 
+## What a body id is called, from the names Game handed over with set_bodies: a moon's id
+## capitalised is "Earth Moon 0", and it is called Luna.
+func _body_label(id: String) -> String:
+	var i: int = _target_ids.find(id)
+	if i >= 0 and i < TARGETS.size():
+		return str(TARGETS[i])
+	i = _origin_ids.find(id)
+	if i >= 0 and i < PLANETS.size():
+		return str(PLANETS[i])
+	return id.capitalize()
+
 ## Write one launch into a row that already exists.
 func _fill_launch_row(row: Button, launch: Dictionary) -> void:
 	var info   := row.get_node_or_null("Row/Info")   as Label
@@ -1195,8 +1292,8 @@ func _fill_launch_row(row: Button, launch: Dictionary) -> void:
 	if info == null or dates == null or status == null:
 		return
 
-	var origin: String = (launch.get("origin", "") as String).capitalize()
-	var target: String = (launch.get("target", "") as String).capitalize()
+	var origin: String = _body_label(str(launch.get("origin", "")))
+	var target: String = _body_label(str(launch.get("target", "")))
 	var arrival: String = launch.get("arrival", "orbit")
 
 	if origin == target:

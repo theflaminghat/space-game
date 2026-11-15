@@ -93,7 +93,7 @@ func _ready() -> void:
 	scroll.add_child(_list)
 
 ## Push the selected body's stockpile.  `planet` drives the rebuild-vs-patch decision; `data`
-## is Game.get_planet_data output — { "mined_resources": {compound→g/s}, "compound_inventory":
+## is Game.get_planet_data output — { "mined_resources": {compound→g/day}, "compound_inventory":
 ## {compound→g} }.  `mined_resources` is the master list of what to show (mined ores at any
 ## stock, plus any manufactured good currently held, with a 0 rate).
 func set_inventory(planet: String, data: Dictionary) -> void:
@@ -116,7 +116,7 @@ func set_inventory(planet: String, data: Dictionary) -> void:
 		for compound: String in _val_labels:
 			(_val_labels[compound] as Label).text = Units.format_si(float(inv.get(compound, 0.0)), "g")
 		for compound: String in _rate_labels:
-			(_rate_labels[compound] as Label).text = "+%s/s" % Units.format_si(float(mined.get(compound, 0.0)), "g")
+			(_rate_labels[compound] as Label).text = _rate_text(float(mined.get(compound, 0.0)))
 		for compound: String in _keep_btns:
 			_refresh_keep_button(compound)
 
@@ -371,6 +371,11 @@ func _open_dump_dialog(compound: String) -> void:
 	_refresh_dump_amount()
 	_dump_dialog.popup_centered(DUMP_DIALOG_SIZE)
 
+## A mine rate as shown under a stock.  Per game-day, which is what the rate is: the mining
+## tick adds it times the days elapsed, and the Extraction tab beside this one says "/day".
+static func _rate_text(grams_per_day: float) -> String:
+	return "+%s/day" % Units.format_si(grams_per_day, "g")
+
 ## One row: common name + formula on the left, stored mass over mine rate on the right.
 func _make_row(compound: String, total: float, rate: float) -> HBoxContainer:
 	var row := HBoxContainer.new()
@@ -397,7 +402,7 @@ func _make_row(compound: String, total: float, rate: float) -> HBoxContainer:
 	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(val_lbl)
 	var rate_lbl := Label.new()
-	rate_lbl.text = "+%s/s" % Units.format_si(rate, "g")
+	rate_lbl.text = _rate_text(rate)
 	rate_lbl.add_theme_font_size_override("font_size", 10)
 	rate_lbl.add_theme_color_override("font_color", UIPalette.GOOD)
 	rate_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

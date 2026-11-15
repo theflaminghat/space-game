@@ -534,7 +534,9 @@ static func _research_page(id: String, game: Node) -> String:
 	t += _p("Status: " + _status_text(n))
 	t += _p(_esc(n.description))
 
-	var cost: float = float(n.cost.get("science", 0.0))
+	# What the next pass costs, as the research tree prices it: a repeatable node's base cost is
+	# its first pass, and every pass after that costs more (ResearchNode.cost_shown).
+	var cost: float = float(n.cost_shown().get("science", 0.0))
 	t += _h2("Cost")
 	t += _li("%s of science" % Units.format_si(cost, "FLOP"))
 	if game:

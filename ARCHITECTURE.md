@@ -1152,8 +1152,11 @@ of broken rule. A launch rule now carries `cargo`, the automation panel has a ma
 for it (shown only for a mission with a hold, offering what the chosen *origin* actually
 holds — a rule naming something that world never dug would never fire), and it goes through the
 same `_on_launch_requested` path the manual panel uses. That path charges the cargo's own mass
-in extra rockets and refuses the launch if the origin cannot fill the manifest, so an
-over-ambitious hold simply waits, exactly as a rule that cannot afford its rockets already does.
+in extra rockets and refuses the launch if the origin cannot cover the manifest, the fuel, the
+vehicles and any structure or payload **summed per good** (a hold of the propellant the launch
+burns has to be there twice over), so an over-ambitious hold simply waits, exactly as a rule that
+cannot afford its rockets already does. Only a mission with a hold carries one: a manifest sent
+with any other mission is dropped, not flown.
 
 **And it could only carry four or five things, or in a standing order only energy.** Both
 manifest pickers read one map, `Game._build_launch_stock()`, and that map was a *whitelist* of

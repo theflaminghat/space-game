@@ -47,7 +47,9 @@ const ENERGY_STORAGE_SCALE: float = 1.0e7
 const RESOURCE_DEFS: Dictionary = {
 	# key       label        stored unit   rate unit
 	"science":  {"label": "Science",  "unit": "FLOP",    "rate_unit": "FLOP/s"},
-	"minerals": {"label": "Matter",   "unit": "Grams",   "rate_unit": "Grams/s"},
+	# Matter is mined and produced per game-day (the simulation multiplies by elapsed days), so
+	# its rate is per day; format_rate's one caller is the build panel's mine output.
+	"minerals": {"label": "Matter",   "unit": "Grams",   "rate_unit": "Grams/day"},
 	# NOTE ON THE ENERGY UNIT — read this before pricing anything in energy.
 	#
 	# Production figures ARE real watts: a Coal Plant listed at 6.6e8 is a genuine 660 MW
@@ -175,7 +177,7 @@ static func format_resource(key: String, value: float) -> String:
 
 ## Format a resource production or consumption rate.
 ##   format_rate("energy",   2.0)   → "2 Watts"
-##   format_rate("minerals", 1.5e6) → "1.5 MegaGrams/s"
+##   format_rate("minerals", 1.5e6) → "1.5 MegaGrams/day"
 static func format_rate(key: String, rate: float) -> String:
 	var unit: String = (RESOURCE_DEFS.get(key, {}) as Dictionary).get("rate_unit", key + "/s")
 	return format_si_verbose(rate, unit)

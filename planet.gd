@@ -1190,6 +1190,10 @@ func _infra_material(tex_path: String = "") -> StandardMaterial3D:
 ## local scaled frame like the moons).  Each lane starts empty; _update_infra reveals one
 ## instance per built structure of that type.
 func _create_infra_lanes() -> void:
+	# Once: a slot lookup can build them before this body's first frame (infra_slot_world_pos),
+	# and the first frame's build-out must not then lay a second set over them.
+	if not _infra.is_empty():
+		return
 	# The Sun gets lanes like any other body.  Its collectors are the Dyson swarm (drawn in
 	# init_planets.gd), but everything servicing them — receivers, relays, radiators, stores and
 	# the habitats crewing them — is ordinary orbital infrastructure and is drawn here.
@@ -1377,6 +1381,11 @@ func _update_infra(delta: float) -> void:
 ##
 ## Falls back to the body's own position for a type this body has no lane for.
 func infra_slot_world_pos(type_name: String, index: int, total: int) -> Vector3:
+	# Asked before this body's first frame, the lanes do not exist yet and every slot is the
+	# centre.  A save restoring a carrier in flight asks from inside Game._ready, which aimed it
+	# into the middle of the Sun.  The lanes are laid out the same whenever they are built.
+	if _infra.is_empty() and is_inside_tree():
+		_create_infra_lanes()
 	for lane: Dictionary in _infra:
 		if str(lane["type"]) != type_name:
 			continue

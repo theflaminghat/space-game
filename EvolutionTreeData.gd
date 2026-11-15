@@ -47,14 +47,21 @@ static func baseline() -> Dictionary:
 static func variant_id(planet: String) -> String:
 	return "homo_sapiens_" + planet
 
-## Human-readable epithet for a world (falls back to the raw name).
+## Human-readable epithet for a world (falls back to the raw name).  A moon's id is
+## "<planet>_moon_<n>", which no key here matches, so every moon is looked up as "moon".
 static func epithet_for(planet: String) -> String:
-	return str(PLANET_EPITHET.get(planet, planet))
+	var key: String = "moon" if planet.find("_moon_") > 0 else planet
+	return str(PLANET_EPITHET.get(key, planet))
+
+## What a world is called: a moon by its own name (PlanetData.MOON_NAMES) rather than its id
+## capitalised, which reads "Earth Moon 0".
+static func world_name(planet: String) -> String:
+	return str(PlanetData.MOON_NAMES.get(planet, planet.capitalize()))
 
 ## Build a planet-variant node descending from `parent_id`, placed at `pos`.
 static func planet_variant(planet: String, parent_id: String, pos: Vector2) -> Dictionary:
 	var epithet: String = epithet_for(planet)
-	var world: String = planet.capitalize()
+	var world: String = world_name(planet)
 	return {
 		"name": "H. sapiens %s" % epithet,
 		"subtitle": "%s population" % world,

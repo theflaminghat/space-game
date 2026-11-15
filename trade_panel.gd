@@ -282,14 +282,23 @@ func _refresh() -> void:
 	lines.append("[color=#9ea8bd]Value is embodied energy: what each good costs to produce. Offered goods leave %s's stores when the proposal is sent and return if it is refused; what is received arrives there with the reply. Energy above storage capacity is lost.[/color]" % _world_display())
 
 	# Can it be sent?  The reason it can't is shown with the forecast, not as an error.
-	var energy_need: float = float(_ctx.get("transmit_cost", 0.0)) + float(_offer.get("energy", 0.0))
+	# The freight is Game's own figure (trade_freight), the one propose_trade charges: moving a
+	# tonne ten light-years costs more than the message ever will, and leaving it out offered a
+	# Send that the proposal then refused.
+	var freight: float = float(_game.trade_freight(_star, _offer, _request)) if _game else 0.0
+	var energy_need: float = float(_ctx.get("transmit_cost", 0.0)) + freight \
+		+ float(_offer.get("energy", 0.0))
+	if freight > 0.0:
+		lines.append("Sending costs %s: %s for the transmission and %s to ship what is offered and what is asked for." % [
+			Units.format_si(energy_need - float(_offer.get("energy", 0.0)), "J"),
+			Units.format_si(float(_ctx.get("transmit_cost", 0.0)), "J"), Units.format_si(freight, "J")])
 	var reason: String = ""
 	if bool(_ctx.get("in_transit", false)):
 		reason = "A message to %s is already in transit; a new proposal can be sent once its reply arrives." % _star
 	elif _offer.is_empty() and _request.is_empty():
 		reason = "Add something to either side."
 	elif float(_holdings.get("energy", 0.0)) < energy_need:
-		reason = "Not enough energy for the transmission and the energy offered (%s needed)." % Units.format_si(energy_need, "J")
+		reason = "Not enough energy for the transmission, the freight and the energy offered (%s needed)." % Units.format_si(energy_need, "J")
 	if reason != "":
 		lines.append("[color=#ffd24a]%s[/color]" % reason)
 	_verdict.text = "\n".join(lines)

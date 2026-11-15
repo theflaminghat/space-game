@@ -6,6 +6,9 @@ extends CanvasLayer
 signal closed
 
 const SETTINGS_PATH := "user://settings.cfg"
+## V-Sync on unless the player turned it off: the engine's own default, and what a settings file
+## without the key has always loaded as.
+const DEFAULT_VSYNC: bool = true
 ## Autosave intervals in real seconds (0 = disabled).
 const AUTOSAVE_SECONDS: Array[int] = [0, 300, 600, 1800]
 
@@ -71,9 +74,14 @@ func _build_ui() -> void:
 
 	# ── Display ───────────────────────────────────────────────────────────────
 	var disp := _tab(tabs, "Display")
+	# Each control starts at the value a settings file without that key loads as, so a first
+	# run with no file applies the same thing.  They started unpressed, which on a fresh install
+	# switched V-Sync off and dropped the window out of the fullscreen project.godot opens in.
 	_fullscreen_btn = _check_row(disp, "Fullscreen")
+	_fullscreen_btn.button_pressed = default_fullscreen()
 	_fullscreen_btn.toggled.connect(_on_fullscreen_toggled)
 	_vsync_btn = _check_row(disp, "V-Sync")
+	_vsync_btn.button_pressed = DEFAULT_VSYNC
 	_vsync_btn.toggled.connect(_on_vsync_toggled)
 
 	var aa_row := HBoxContainer.new()
@@ -206,8 +214,8 @@ func _sep() -> HSeparator:
 func _load_and_apply() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) == OK:
-		_fullscreen_btn.set_pressed_no_signal(bool(cfg.get_value("display",  "fullscreen",         false)))
-		_vsync_btn.set_pressed_no_signal(     bool(cfg.get_value("display",  "vsync",              true)))
+		_fullscreen_btn.set_pressed_no_signal(bool(cfg.get_value("display",  "fullscreen",  default_fullscreen())))
+		_vsync_btn.set_pressed_no_signal(     bool(cfg.get_value("display",  "vsync",       DEFAULT_VSYNC)))
 		_aa_option.selected =                  int(cfg.get_value("display",  "aa_idx",             5))
 		_volume_slider.value =             float(cfg.get_value("audio",    "master_volume",       1.0))
 		_speed_option.selected  =           int(cfg.get_value("gameplay", "default_speed_tier", 0))
@@ -231,8 +239,22 @@ func save_settings() -> void:
 
 # ── Applying ──────────────────────────────────────────────────────────────────
 
+## Whether the game opens fullscreen when nothing says otherwise: what project.godot asks for.
+static func default_fullscreen() -> bool:
+	var mode: int = int(ProjectSettings.get_setting("display/window/size/mode",
+		DisplayServer.WINDOW_MODE_WINDOWED))
+	return mode == DisplayServer.WINDOW_MODE_FULLSCREEN \
+		or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
+## Put the saved display settings on the window, changing only what differs.  Every scene that
+## carries this menu applies them as it loads, and a windowed window was resized and re-centred
+## each time — including one the player had just moved or sized themselves.
 func _apply_display() -> void:
-	_on_fullscreen_toggled(_fullscreen_btn.button_pressed)
+	var mode: int = DisplayServer.window_get_mode()
+	var is_full: bool = mode == DisplayServer.WINDOW_MODE_FULLSCREEN \
+		or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+	if _fullscreen_btn.button_pressed != is_full:
+		_on_fullscreen_toggled(_fullscreen_btn.button_pressed)
 	_on_vsync_toggled(_vsync_btn.button_pressed)
 	_apply_aa(_aa_option.selected)
 

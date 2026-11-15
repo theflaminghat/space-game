@@ -66,10 +66,27 @@ func set_planet(planet_name: String, catalog: Array) -> void:
 
 ## Recolour cost line items against the player's current stockpiles without
 ## rebuilding the list.  `have` maps resource/compound name → amount held.
+##
+## The retrofit buttons are re-gated here too.  Whether one can be afforded moves with the stock,
+## not with the roster, and this is the pass that runs while the roster stands still — so they
+## used to stay greyed after the materials arrived, or live after they were spent.
 func refresh_affordability(have: Dictionary) -> void:
 	for item: Dictionary in _cost_items:
 		var enough: bool = float(have.get(item["key"], 0.0)) >= float(item["amount"])
 		(item["label"] as Label).modulate = COST_OK if enough else COST_SHORT
+	for bname: String in _rows:
+		var r: Dictionary = _rows[bname]
+		var ups: Array = r.get("upgrade", [])
+		if ups.is_empty():
+			continue
+		var can_up: bool = bool(r.get("upgrade_open", false))
+		var up_cost: Dictionary = r.get("upgrade_cost", {})
+		for res: String in up_cost:
+			if float(have.get(res, 0.0)) < float(up_cost[res]):
+				can_up = false
+		var free: int = int(r.get("upgrade_free", 0))
+		for i in range(mini(ups.size(), BATCH_SIZES.size())):
+			(ups[i] as Button).disabled = not can_up or free < int(BATCH_SIZES[i])
 
 ## Fast in-place update after a build/demolish: patch counts, construction badges, the demolish
 ## button's disabled state, and affordability — recreating no nodes.  Falls back to a full rebuild
@@ -117,6 +134,10 @@ func apply_counts(catalog: Array) -> void:
 			continue      # its card has not been opened: there is nothing built to patch
 		var r: Dictionary = _rows[bname]
 		(r["count"] as Label).text = str(count)
+		# A level's first copy finishing gives it something to switch off.  The row is made here,
+		# in place: the list's shape does not change, so nothing else would ever make it.
+		if count > 0 and r.get("active_slider", null) == null:
+			_add_active_row(r, building, count)
 		# The slider's ceiling is the standing count, so building or demolishing moves it.
 		var asl: HSlider = r.get("active_slider", null)
 		if asl != null:
@@ -135,6 +156,10 @@ func apply_counts(catalog: Array) -> void:
 		var ups: Array = r["upgrade"]
 		var bld: Array = r["build"]
 		var can_up: bool = bool(building.get("can_upgrade", false))
+		var free: int = int(building.get("upgrade_free", count))
+		r["upgrade_open"] = bool(building.get("upgrade_open", can_up))
+		r["upgrade_cost"] = building.get("upgrade_cost", {})
+		r["upgrade_free"] = free
 		# A capped family runs out of room as it is built, so the "+" buttons have to be patched
 		# here too — everything else leaves them as _populate set them.
 		var cap: int = int(r.get("max_count", 0))
@@ -144,7 +169,7 @@ func apply_counts(catalog: Array) -> void:
 			if i < dem.size():
 				(dem[i] as Button).disabled = count - n < int(r["min_count"])
 			if i < ups.size():
-				(ups[i] as Button).disabled = not can_up or count < n
+				(ups[i] as Button).disabled = not can_up or free < n
 			if cap > 0 and i < bld.size():
 				(bld[i] as Button).disabled = not bool(r.get("available", true)) \
 					or not bool(r.get("buildable", true)) or n > room
@@ -457,56 +482,6 @@ func _add_tier_block(parent: VBoxContainer, building: Dictionary, show_level: bo
 		up_lbl.tooltip_text = "Maintenance power, drawn while the building is switched on"
 		parent.add_child(up_lbl)
 
-	# Active-count slider: how many of the standing copies are actually running.  Idling a
-	# building stops its output AND its running cost, which is the lever when the grid is short.
-	var active_lbl: Label = null
-	var active_slider: HSlider = null
-	var supply_bar: Control = null
-	if count > 0:
-		var act: int = clampi(int(building.get("active", count)), 0, count)
-		var act_row := HBoxContainer.new()
-		act_row.add_theme_constant_override("separation", 6)
-		var act_name := Label.new()
-		act_name.text = "Active"
-		act_name.add_theme_font_size_override("font_size", 10)
-		act_name.custom_minimum_size = Vector2(52, 0)
-		act_name.modulate = UIPalette.TEXT
-		act_row.add_child(act_name)
-		active_slider = HSlider.new()
-		active_slider.min_value = 0
-		active_slider.max_value = count
-		active_slider.step = 1
-		active_slider.value = act
-		active_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		act_row.add_child(active_slider)
-		active_lbl = Label.new()
-		active_lbl.text = "%d / %d" % [act, count]
-		active_lbl.add_theme_font_size_override("font_size", 10)
-		active_lbl.custom_minimum_size = Vector2(72, 0)
-		active_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		active_lbl.modulate = UIPalette.VALUE
-		act_row.add_child(active_lbl)
-		parent.add_child(act_row)
-
-		# The supply split IS the slider's track.  The bar is a child of the slider drawn
-		# BEHIND it (show_behind_parent), and the slider's own track styleboxes are blanked so
-		# the colour shows through — the grabber still draws on top and stays draggable.  So
-		# green/red is not a second readout under the control; it is the control.
-		active_slider.add_theme_stylebox_override("slider", StyleBoxEmpty.new())
-		active_slider.add_theme_stylebox_override("grabber_area", StyleBoxEmpty.new())
-		active_slider.add_theme_stylebox_override("grabber_area_highlight", StyleBoxEmpty.new())
-		var bar := SupplyBar.new()
-		bar.show_behind_parent = true
-		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		bar.set_anchors_preset(Control.PRESET_FULL_RECT)
-		active_slider.add_child(bar)
-		_apply_supply(bar, active_lbl, act, count, float(building.get("supply", 1.0)))
-		supply_bar = bar
-
-		active_slider.value_changed.connect(func(v: float) -> void:
-			_apply_supply(bar, active_lbl, int(v), count, float(building.get("supply", 1.0)))
-			active_changed.emit(current_planet, bname, int(v)))
-
 	# Build / demolish / upgrade, each in 1 / 10 / 100 batches — at single-building scale you
 	# raise infrastructure by the hundred, so one-at-a-time clicking is not a real option.
 	var demolish_btns: Array = []
@@ -570,7 +545,8 @@ func _add_tier_block(parent: VBoxContainer, building: Dictionary, show_level: bo
 			var b := Button.new()
 			b.text = "↑%d" % n
 			b.custom_minimum_size = Vector2(44, 24)
-			b.disabled = not bool(building.get("can_upgrade", false)) or count < n
+			b.disabled = not bool(building.get("can_upgrade", false)) \
+				or int(building.get("upgrade_free", count)) < n
 			b.tooltip_text = tip
 			b.pressed.connect(_on_upgrade_pressed.bind(bname, n))
 			UISound.mark(b, UISound.SELECT)
@@ -578,13 +554,82 @@ func _add_tier_block(parent: VBoxContainer, building: Dictionary, show_level: bo
 			upgrade_btns.append(b)
 		parent.add_child(up_row)
 
-	_rows[bname] = {
+	var r: Dictionary = {
 		"count": count_label, "demolish": demolish_btns, "build": build_btns,
 		"available": available, "min_count": min_count, "upgrade": upgrade_btns,
-		"active_slider": active_slider, "active_label": active_lbl,
-		"supply_bar": supply_bar, "max_count": max_count, "cap_label": cap_label,
-		"buildable": buildable,
+		"active_slider": null, "active_label": null,
+		"supply_bar": null, "max_count": max_count, "cap_label": cap_label,
+		"buildable": buildable, "name": bname, "parent": parent, "build_row": build_row,
+		"upgrade_open": bool(building.get("upgrade_open", building.get("can_upgrade", false))),
+		"upgrade_cost": building.get("upgrade_cost", {}),
+		"upgrade_free": int(building.get("upgrade_free", count)),
 	}
+	_rows[bname] = r
+	if count > 0:
+		_add_active_row(r, building, count)
+
+
+## Active-count slider: how many of the standing copies are actually running.  Idling a building
+## stops its output AND its running cost, which is the lever when the grid is short.
+##
+## Only a level with something standing has one, and it goes directly above the Build row —
+## made with the block when copies already stand, or by apply_counts when the first one does.
+func _add_active_row(r: Dictionary, building: Dictionary, count: int) -> void:
+	var parent: Control = r.get("parent", null)
+	var build_row: Control = r.get("build_row", null)
+	if parent == null or build_row == null:
+		return
+	var bname: String = str(r.get("name", building.get("name", "")))
+	var act: int = clampi(int(building.get("active", count)), 0, count)
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 6)
+	var act_name := Label.new()
+	act_name.text = "Active"
+	act_name.add_theme_font_size_override("font_size", 10)
+	act_name.custom_minimum_size = Vector2(52, 0)
+	act_name.modulate = UIPalette.TEXT
+	act_row.add_child(act_name)
+	var active_slider := HSlider.new()
+	active_slider.min_value = 0
+	active_slider.max_value = count
+	active_slider.step = 1
+	active_slider.value = act
+	active_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act_row.add_child(active_slider)
+	var active_lbl := Label.new()
+	active_lbl.text = "%d / %d" % [act, count]
+	active_lbl.add_theme_font_size_override("font_size", 10)
+	active_lbl.custom_minimum_size = Vector2(72, 0)
+	active_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	active_lbl.modulate = UIPalette.VALUE
+	act_row.add_child(active_lbl)
+	parent.add_child(act_row)
+	parent.move_child(act_row, build_row.get_index())
+
+	# The supply split IS the slider's track.  The bar is a child of the slider drawn
+	# BEHIND it (show_behind_parent), and the slider's own track styleboxes are blanked so
+	# the colour shows through — the grabber still draws on top and stays draggable.  So
+	# green/red is not a second readout under the control; it is the control.
+	active_slider.add_theme_stylebox_override("slider", StyleBoxEmpty.new())
+	active_slider.add_theme_stylebox_override("grabber_area", StyleBoxEmpty.new())
+	active_slider.add_theme_stylebox_override("grabber_area_highlight", StyleBoxEmpty.new())
+	var bar := SupplyBar.new()
+	bar.show_behind_parent = true
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	active_slider.add_child(bar)
+	_apply_supply(bar, active_lbl, act, count, float(building.get("supply", 1.0)))
+
+	# The ceiling is read off the slider rather than captured: apply_counts moves it as copies are
+	# built and demolished, and this closure outlives the count it was made with.
+	active_slider.value_changed.connect(func(v: float) -> void:
+		_apply_supply(bar, active_lbl, int(v), int(active_slider.max_value),
+			float(building.get("supply", 1.0)))
+		active_changed.emit(current_planet, bname, int(v)))
+
+	r["active_slider"] = active_slider
+	r["active_label"] = active_lbl
+	r["supply_bar"] = bar
 
 
 func _detail_label(text: String, col: Color) -> Label:
@@ -598,10 +643,11 @@ func _detail_label(text: String, col: Color) -> Label:
 func _format_cost(cost: Dictionary) -> String:
 	return Units.format_cost(cost)
 
-## Compact per-second output string shown under the building name.
+## Compact output string shown under the building name: compute in FLOP/s and power in watts,
+## which are rates, and mined matter per game-day, which is what the simulation adds each day.
 ##   {"compute": 80.0}            → "80 FLOP/s"
 ##   {"energy": 1800.0}           → "1.8 KiloWatts"
-##   {"minerals": 500.0}          → "500 Grams/s"
+##   {"minerals": 500.0}          → "500 Grams/day"
 ## Returns "" for buildings with no direct production (domes, storage).
 func _format_production(prod: Dictionary) -> String:
 	var parts: Array = []
