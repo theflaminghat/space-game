@@ -270,6 +270,12 @@ func _run() -> void:
 		var r0: float = float(inv["Rocket"])
 		g._auto_launch(rule, g._build_orbital_state())
 		spent[grp] = r0 - float(inv["Rocket"])
+		# One Colony Ship to a world at a time, so this group's ship leaves the air before the
+		# next group is measured on the same route.
+		for l: Dictionary in g.active_launches.duplicate():
+			if str(l.get("mission", "")) == "Colony Ship":
+				g._free_launch_craft(int(l["id"]))
+				g.active_launches.erase(l)
 		check(absf(float(spent[grp]) - float(lp._mission_rockets(ci)) * unit) < 1.0,
 			"a standing rule with a %s group spends what the panel prices: %s vs %s" % [
 				grp, str(spent[grp]), str(float(lp._mission_rockets(ci)) * unit)])

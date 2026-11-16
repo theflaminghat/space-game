@@ -810,6 +810,11 @@ func _describe(rule: Dictionary) -> String:
 	var why: String = _rule_refusal(rule)
 	if why != "":
 		line += "   ⚠ never fires — %s" % why
+	else:
+		# Or one the game's state closes for now: research not done, a world already settled.
+		var held: String = _rule_closed(rule)
+		if held != "":
+			line += "   ⚠ not firing — %s" % held
 	return line
 
 
@@ -826,3 +831,25 @@ func _rule_refusal(rule: Dictionary) -> String:
 		return "no such mission"
 	return MissionData.refusal(m_def, str(_body_kinds.get(str(rule.get("target", "")), "")),
 		str(rule.get("arrival", "orbit")))
+
+
+## What Game will not fly where for now, pushed by Game: { mission name → { target id → why } }
+## (Game.launch_closures, without the ships already in flight — a rule's own ship in the air is
+## the rule at strength, not a reason).
+var _closures: Dictionary = {}
+
+## Take the closures, and redraw the rule list only when they have changed: a standing Colony
+## Ship to a world that has since been settled was refused every tick with nothing to say so.
+func set_launch_closures(closures: Dictionary) -> void:
+	if closures == _closures:
+		return
+	_closures = closures
+	_rebuild_rule_list()
+
+
+## Why a standing launch order is not firing for now, or "" when nothing closes it.
+func _rule_closed(rule: Dictionary) -> String:
+	if str(rule.get("type", "")) != "launch":
+		return ""
+	return str((_closures.get(str(rule.get("mission", "")), {}) as Dictionary) \
+		.get(str(rule.get("target", "")), ""))

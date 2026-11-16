@@ -23,6 +23,9 @@ func _run() -> void:
 	# _can_afford_structure enforces it — without this the launch is refused for a reason that
 	# has nothing to do with what this test is about.
 	rt.force_unlock("precision_orbital_construction")
+	# And solar orbit has to be open to build in: a carrier puts its structure on the Sun's roster,
+	# which is building there, so it is refused until the research that opens the site.
+	rt.force_unlock("space_power_infrastructure")
 
 	# Stock Earth with everything a carrier needs.
 	var inv: Dictionary = g._planet_inv("earth")

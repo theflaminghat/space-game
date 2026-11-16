@@ -75,15 +75,20 @@ func _refresh_validity() -> void:
 		return
 	var kind: String = _target_kind()
 
-	# Missions that cannot fly to this target.
+	# Missions that cannot fly to this target, by its kind or by what Game says is closed there.
+	var tgt: String = _target_id(planet_option.selected)
 	for i in range(MissionData.MISSION_TYPES.size()):
 		if i >= mission_option.item_count:
 			break
 		var ok: bool = MissionData.allows_target(MissionData.MISSION_TYPES[i], kind)
-		mission_option.set_item_disabled(i, not ok)
-		var why: String = MissionData.refusal(MissionData.MISSION_TYPES[i], kind, "orbit")
-		mission_option.set_item_tooltip(i, "" if ok else why.capitalize())
-	# A selection that has just become impossible moves to the first that is not.
+		var why: String = MissionData.refusal(MissionData.MISSION_TYPES[i], kind, "orbit").capitalize()
+		if ok:
+			why = _sentence(_closure_for(str(MissionData.MISSION_TYPES[i]["name"]), tgt))
+		mission_option.set_item_disabled(i, why != "")
+		mission_option.set_item_tooltip(i, why)
+	# A selection that has just become impossible moves to the first that is not.  Only for the
+	# target's kind: a closure is the game's state, and a Colony Ship left selected on a world
+	# just settled can be pointed at the next one without being picked again.
 	if mission_option.selected >= 0 \
 			and not MissionData.allows_target(MissionData.MISSION_TYPES[mission_option.selected], kind):
 		var first: int = MissionData.first_valid_index(kind)
@@ -96,13 +101,49 @@ func _refresh_validity() -> void:
 	# everything and says which entries are closed rather than hiding them.
 	if _target_picker:
 		var valid: Array = []
+		var open: Array = []
 		var m_def: Dictionary = _selected_mission_def()
 		for id: String in _target_ids:
 			if MissionData.allows_target(m_def, str(_body_kinds.get(id, ""))):
 				valid.append(id)
-		_target_picker.set_valid_ids(valid)
+				if _closure_for(str(m_def.get("name", "")), id) == "":
+					open.append(id)
+		# A mission closed everywhere it could fly is closed as a mission, and greyed in the list
+		# above; an empty list here would read to the picker as no restriction at all.
+		_target_picker.set_valid_ids(open if not open.is_empty() else valid)
 
 	_update_arrival_options()
+
+
+## What Game will not fly where, for reasons the bill and the bodies' kinds do not show — research
+## a carrier's structure needs, a build site not yet open, a world settled or being settled:
+## { mission name → { target id → why } } (see Game.launch_closures).
+var _closures: Dictionary = {}
+
+## Pushed by Game.  Greys the closed missions and targets and says why under Cost.
+func set_launch_closures(closures: Dictionary) -> void:
+	_closures = closures
+	_refresh_validity()
+	_update_cost()
+
+
+## Why `mission_name` cannot fly to `target_id`, or "".
+func _closure_for(mission_name: String, target_id: String) -> String:
+	return str((_closures.get(mission_name, {}) as Dictionary).get(target_id, ""))
+
+
+## Why the mission at `mission_idx` cannot fly to the selected target, or "".
+func _closed_why(mission_idx: int) -> String:
+	if mission_idx < 0 or mission_idx >= MissionData.MISSION_TYPES.size():
+		return ""
+	return _closure_for(str(MissionData.MISSION_TYPES[mission_idx]["name"]),
+		_target_id(planet_option.selected))
+
+
+## A phrase with its first letter raised, for a tooltip or a line of its own.  Not capitalize(),
+## which raises every word.
+static func _sentence(s: String) -> String:
+	return s if s == "" else s.left(1).to_upper() + s.substr(1)
 
 
 ## The mission currently selected, or {} when none is.
@@ -983,10 +1024,14 @@ func _update_cost() -> void:
 				int(round((pf - 1.0) * 100.0)), _window_label(pf)]
 	# A carrier flying a finished structure: name it, and say what the origin is short of.
 	var carried: String = _mission_structure(idx)
+	var closed: String = _closed_why(idx)
 	if carried != "":
 		txt += "\n+ 1 %s, built at the origin" % carried
 		if not _selected_target_is_sun():
 			txt += "  — target must be the Sun"
+		elif closed != "":
+			# Not yet researched, or solar orbit not yet open: the materials are beside the point.
+			txt += "  — " + closed
 		else:
 			var missing: Dictionary = _structure_shortfall(idx)
 			if not missing.is_empty():
@@ -1006,6 +1051,9 @@ func _update_cost() -> void:
 				else "  — every slot left is already spoken for"
 		elif avail <= 0:
 			txt += "  — none in stock at origin"
+	# Anything else Game will not fly there — a Colony Ship to a settled world — on its own line.
+	if carried == "" and closed != "":
+		txt += "\n✗ " + _sentence(closed)
 	cost_value.text = txt
 
 ## Rockets (vehicle mass) the mission needs, via LaunchPlanner with the origin's
@@ -1113,6 +1161,8 @@ func _on_launch_pressed() -> void:
 	var duration := _selected_duration_days()
 	if duration <= 0:
 		return   # invalid combination (e.g. land on the same body or on the Sun)
+	if _closed_why(m_idx) != "":
+		return   # Game would refuse it; the Cost block says why
 	# A structure carrier must fly to the Sun with the whole structure paid for at the origin.
 	if _mission_structure(m_idx) != "":
 		if target_name != "Sun" or not _structure_shortfall(m_idx).is_empty():
@@ -1129,8 +1179,11 @@ func _on_launch_pressed() -> void:
 	if not _bill_covered(_launch_bill(m_idx)):
 		return
 	var start_offset: int = 0
+	var start_date: Array = [_cur_year, _cur_month, _cur_day]
 	if _calendar:
 		start_offset = _calendar.get_offset_days(_cur_year, _cur_month, _cur_day)
+		start_date = [_calendar.get_selected_year(), _calendar.get_selected_month(),
+			_calendar.get_selected_day()]
 	var hold: Dictionary = _hold(m_idx)
 	_accepted_id = -1
 	launch_requested.emit({
@@ -1139,6 +1192,9 @@ func _on_launch_pressed() -> void:
 		"origin":       _origin_id(o_idx),
 		"target":       _target_id(p_idx),
 		"cargo":        hold,
+		# The date picked, which Game departs on.  The offset is counted from _cur_*, which is
+		# only as fresh as the last UI pass; Game uses it only when no date is given.
+		"start_date":   start_date,
 		"start_offset": start_offset,
 		"duration":     duration,
 		"rockets":      rockets,
@@ -1275,6 +1331,9 @@ func _add_launch_row(launch: Dictionary) -> void:
 
 ## What a body id is called, from the names Game handed over with set_bodies: a moon's id
 ## capitalised is "Earth Moon 0", and it is called Luna.
+##
+## A world that has gone is no longer in those lists, but a flight to or from it can still be in
+## the air, so the names fall back to the catalogue's.
 func _body_label(id: String) -> String:
 	var i: int = _target_ids.find(id)
 	if i >= 0 and i < TARGETS.size():
@@ -1282,7 +1341,7 @@ func _body_label(id: String) -> String:
 	i = _origin_ids.find(id)
 	if i >= 0 and i < PLANETS.size():
 		return str(PLANETS[i])
-	return id.capitalize()
+	return str(PlanetData.MOON_NAMES.get(id, id.capitalize()))
 
 ## Write one launch into a row that already exists.
 func _fill_launch_row(row: Button, launch: Dictionary) -> void:

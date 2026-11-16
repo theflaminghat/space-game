@@ -2832,6 +2832,7 @@ func _process(delta: float) -> void:
 			launch_panel.set_orbital_state(_build_orbital_state())
 			launch_panel.set_swarm_state(_build_satellite_stock(), swarm_panels(),
 				_swarm_max(), swarm_room())
+			launch_panel.set_launch_closures(launch_closures())
 			# Built once: it now carries every world's whole inventory, and both panels want
 			# the same map.
 			var stock: Dictionary = _build_launch_stock()
@@ -2842,6 +2843,7 @@ func _process(delta: float) -> void:
 		elif sidebar and sidebar.automation_panel and sidebar.automation_panel.visible:
 			# What a standing Supply Run can be told to carry moves as the worlds dig and spend.
 			sidebar.automation_panel.set_launch_stock(_build_launch_stock())
+			sidebar.automation_panel.set_launch_closures(launch_closures(false))
 		_build_ui_dirty = false
 
 ## The calendar as a real number: the integer year plus how far into it the date is.
@@ -2980,8 +2982,10 @@ func _process_launch_arrivals() -> void:
 						# The settlers are drawn from the origin world, so what they ARE is
 						# decided there; the standing order only says how many go and what they
 						# were selected for.  Recorded before the threshold below, which depends
-						# on it.
-						var st: Dictionary = _settle_stock(target, _colony_parent[target])
+						# on it.  The order is the one the ship took aboard at launch; a flight
+						# saved before launches carried one founds under the order standing now.
+						var st: Dictionary = _settle_stock(target, _colony_parent[target],
+							launch.get("colony_stock", null))
 						_split_thresholds[target] = _stock_split_threshold(target, st)
 						_establish_colony_base(target)
 						print("[Game] Colony established on %s from %s as %s (split in ~%d yrs)" % [
@@ -4119,14 +4123,17 @@ func _on_colony_stock_changed(founders_id: String, traits: Array) -> void:
 ## and what they were selected for.  Selecting against the origin costs variation — see
 ## StockData.found — which is what makes the choice available in 1945, before any lineage has
 ## had the half-million years it takes to diverge on its own.
-func founding_stock(origin: String) -> Dictionary:
-	var order: Dictionary = StockData.normalise(colony_stock)
+##
+## `booked` is the order a ship took aboard when it launched (see _on_launch_requested); without
+## one, the order standing now.
+func founding_stock(origin: String, booked: Variant = null) -> Dictionary:
+	var order: Dictionary = StockData.normalise(colony_stock if booked == null else booked)
 	return StockData.found(str(order["founders"]), order["traits"] as Array, stock_of(origin))
 
 
 ## Record the stock of a world just settled from `origin`, and hand it back.
-func _settle_stock(world: String, origin: String) -> Dictionary:
-	var st: Dictionary = founding_stock(origin)
+func _settle_stock(world: String, origin: String, booked: Variant = null) -> Dictionary:
+	var st: Dictionary = founding_stock(origin, booked)
 	_world_stock[world] = st
 	return st
 
@@ -7512,6 +7519,74 @@ func _compute_launch_display_data() -> Array:
 		result.append(entry)
 	return result
 
+## Targets a Colony Ship is on its way to now: { target id → true }.
+func _colony_ships_in_flight() -> Dictionary:
+	var out: Dictionary = {}
+	for l in active_launches:
+		if str(l.get("status", "")) == "active" and str(l.get("mission", "")) == "Colony Ship":
+			out[str(l.get("target", ""))] = true
+	return out
+
+## Why `mission_def` cannot fly to `target` now for a reason neither its bill nor the two bodies'
+## kinds show, or "" when nothing of the kind is in the way.  A short phrase, for the panels.
+##
+## The request path refuses on this and launch_closures() hands the same answers to both panels,
+## so what the board greys is what Game refuses.  Each of these used to go through unannounced: a
+## carrier whose structure was not researched yet showed its bill covered and did nothing when
+## pressed, and a Colony Ship to a settled world was charged, flew, and founded nothing.
+##
+## `settling` is _colony_ships_in_flight(), passed in so a caller asking about every target walks
+## the flights once.  Left empty, a ship in the air closes nothing — which is what a standing
+## rule is told, since its own ship in flight is that rule at strength.
+func _launch_closed(mission_def: Dictionary, target: String, settling: Dictionary = {}) -> String:
+	var structure: String = str(mission_def.get("structure", ""))
+	if structure != "":
+		var req: String = _unmet_requirement(_find_building_def(structure))
+		if req != "":
+			return "needs %s" % _research_title(req)
+		# A carrier puts its structure on the target's roster, which is building there, and solar
+		# orbit opens to building with SOLAR_ORBIT_RESEARCH.  Flown before that, a vault stood at
+		# the Sun where nothing else could yet be built.
+		if not _is_body_buildable(target):
+			return "building in solar orbit needs %s" % _research_title(SOLAR_ORBIT_RESEARCH) \
+				if target == "sun" else "%s cannot be built on" % _body_display_name(target)
+	if str(mission_def.get("name", "")) == "Colony Ship":
+		# The arrival founds nothing at home or on a world already settled (see
+		# _process_launch_arrivals), so a ship sent there was every vehicle spent for nothing.
+		# Home in particular: the panel offers origin == target as a local orbit insertion, and
+		# a Colony Ship flown that way once put HOME_WORLD into colonized_planets as well.
+		if target == HOME_WORLD:
+			return "%s is the home world" % _body_display_name(target)
+		if colonized_planets.has(target):
+			return "%s is already settled" % _body_display_name(target)
+		if settling.has(target):
+			return "a Colony Ship is already on its way to %s" % _body_display_name(target)
+	return ""
+
+## A research node's name as the tree shows it.
+func _research_title(id: String) -> String:
+	var node: ResearchNode = ResearchTree.get_research_node(id)
+	return node.display_name if node != null else id.replace("_", " ").capitalize()
+
+## { mission name → { target id → why it is closed } } for every target each mission's kind rules
+## allow, listing only the closed ones (see _launch_closed).  `count_flights` false leaves out a
+## Colony Ship already on its way, for the automation panel's rules.
+func launch_closures(count_flights: bool = true) -> Dictionary:
+	var settling: Dictionary = _colony_ships_in_flight() if count_flights else {}
+	var kinds: Dictionary = body_kinds()
+	var out: Dictionary = {}
+	for m: Dictionary in MissionData.MISSION_TYPES:
+		var closed: Dictionary = {}
+		for id: String in kinds:
+			if not MissionData.allows_target(m, str(kinds[id])):
+				continue
+			var why: String = _launch_closed(m, id, settling)
+			if why != "":
+				closed[id] = why
+		if not closed.is_empty():
+			out[str(m["name"])] = closed
+	return out
+
 func _on_launch_requested(params: Dictionary) -> void:
 	var m_name: String = params.get("mission", "")
 	var mission_def: Dictionary = {}
@@ -7536,11 +7611,10 @@ func _on_launch_requested(params: Dictionary) -> void:
 	if not MissionData.allows_arrival(mission_def, body_kind(target_name), arrival):
 		return
 
-	# You cannot colonise the world you already live on.  The panel offers Earth as a target
-	# and treats origin == target as a local orbit insertion, which is right for every other
-	# mission and nonsense for this one: it used to put HOME_WORLD into colonized_planets,
-	# where it was counted as a colony on top of being counted as home.
-	if str(mission_def.get("name", "")) == "Colony Ship" and target_name == HOME_WORLD:
+	# What neither the bill nor the bodies' kinds decide: the research a carrier's structure
+	# needs, a build site not yet open, a world already settled or already being settled.
+	var settling: Dictionary = _colony_ships_in_flight() if m_name == "Colony Ship" else {}
+	if _launch_closed(mission_def, target_name, settling) != "":
 		return
 
 	# Solar Deployment ferries a batch of manufactured Solar Satellites to the Sun.
@@ -7638,7 +7712,15 @@ func _on_launch_requested(params: Dictionary) -> void:
 		_deduct_stockpile(mission_def.get("payload", ""),
 			float(sat_payload) * MissionData.PAYLOAD_MASS_PER_UNIT, origin_name)
 
-	var start_offset: int = params.get("start_offset", 0)
+	var start_offset: int = int(params.get("start_offset", 0))
+	# The panel books a DATE (1-indexed, as it shows it).  An offset counted from the date it was
+	# last pushed was up to a UI pass behind, which at the fast day-mode rungs is a hundred
+	# game-days, and added to today it put the departure that far past the window the fuel and
+	# the flight time were priced for.  A date already gone by is flown now.
+	var booked: Variant = params.get("start_date", null)
+	if booked is Array and (booked as Array).size() == 3:
+		start_offset = maxi(0, _to_abs_day(int(booked[0]), int(booked[1]) - 1, int(booked[2]) - 1)
+			- _to_abs_day(year, month, day))
 	# The panel already folded the origin's duration discount into params.duration,
 	# so use it directly — re-applying here would shorten the trip twice and make
 	# the actual arrival disagree with the time shown at launch.
@@ -7663,6 +7745,13 @@ func _on_launch_requested(params: Dictionary) -> void:
 		"cargo":       manifest,          # delivered to the target on arrival
 		"status":      "active",
 	}
+	# The founders board now, so the group that lands is the order standing at launch — the one
+	# the vehicles above were priced for.  Read again on arrival, an order changed while the ship
+	# was in the air landed a group up to a hundred times the size of the one paid for.
+	if m_name == "Colony Ship":
+		var order: Dictionary = StockData.normalise(colony_stock)
+		launch["colony_stock"] = {"founders": str(order["founders"]),
+			"traits": (order["traits"] as Array).duplicate()}
 	_next_launch_id += 1
 	active_launches.append(launch)
 	launch_panel.refresh_launches(_compute_launch_display_data())
@@ -7675,6 +7764,15 @@ func _on_launch_requested(params: Dictionary) -> void:
 	var reserved: int = swarm_panels() + _pending_swarm
 	if sat_payload > 0:
 		_pending_swarm += sat_payload
+
+	# The UI pass that keeps the board current does not run while the game is paused, so a launch
+	# made then left the panel showing the stock, swarm room and closures from before it, and the
+	# next press was priced against goods already spent and refused without a word.
+	if launch_panel.visible:
+		launch_panel.set_launch_closures(launch_closures())
+		launch_panel.set_swarm_state(_build_satellite_stock(), swarm_panels(), _swarm_max(),
+			swarm_room())
+		launch_panel.set_launch_stock(_build_launch_stock())
 
 	# Spawn a craft for every launch, including local orbit insertions where the
 	# target is the origin planet itself (it just settles straight into orbit).
@@ -7824,6 +7922,7 @@ func refresh_launch_panel() -> void:
 	launch_panel.set_orbital_state(_build_orbital_state())
 	launch_panel.set_swarm_state(_build_satellite_stock(), swarm_panels(), _swarm_max(),
 		swarm_room())
+	launch_panel.set_launch_closures(launch_closures())
 	launch_panel.set_launch_stock(_build_launch_stock())
 	launch_panel.refresh_launches(_compute_launch_display_data())
 
@@ -7835,6 +7934,7 @@ func refresh_automation_panel() -> void:
 		return
 	sidebar.automation_panel.set_body_kinds(body_kinds())
 	sidebar.automation_panel.set_launch_stock(_build_launch_stock())
+	sidebar.automation_panel.set_launch_closures(launch_closures(false))
 
 # ── Interstellar colonisation ─────────────────────────────────────────────────
 
