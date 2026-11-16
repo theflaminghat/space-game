@@ -1589,7 +1589,10 @@ that star, rather than two lists that happen to agree today.
 **A hidden object is also unclickable.** Filtering the draw alone leaves a star that can be
 selected out of apparently empty space, with the launch panel then open on a target that is not on
 screen. `_try_select()` and `_cluster_pickable()` apply the same filter, and turning off a layer
-or a class drops a selection that falls in it.
+or a class drops a selection that falls in it. "Hidden" is everything the draw leaves out, not
+only the filter: stars are picked (`_nearest_drawn_star()`, for left and right clicks alike) from
+the star pass's own view cache — filter and `STAR_RENDER_MAX_LY` — under the same zoom-band test,
+and a cluster or landmark faded out of the band is not clickable either.
 
 Three things the filter has to be careful about:
 

@@ -2216,6 +2216,41 @@ var _sv_far: PackedByteArray = PackedByteArray()
 var _sv_key: Array = []
 var _sv_ref: Vector3 = Vector3(INF, INF, INF)
 
+## The list the star pass walks.  Nothing drawn, nothing walked: with the layer off there is no
+## star to draw at all; and while nothing anywhere is marked every star is Uninhabited, so that
+## one checkbox answers for the whole catalogue without six thousand lookups to confirm it.
+func _drawn_star_list() -> Array:
+	if not layer_shown("stars") \
+			or (not _marked_stars and not star_class_shown(STAR_CLASS_EMPTY)):
+		return []
+	return all_stars()
+
+## The nearest star to `mouse` that the star pass in _draw actually puts on the map, within
+## `max_px`; its catalogue index, or -1, with the pixel distance appended to `out`.
+##
+## Picked from the same view cache and the same zoom-band test as the draw, because a click has
+## to land only on something visible: the layer and class filters and STAR_RENDER_MAX_LY are
+## applied by _ensure_star_view_cache, and the band fades out everything but the selection,
+## holdings, alien systems and the near neighbourhood.  Testing the filter alone let a click
+## select Deneb, 2 600 ly out and never drawn, or a star a thousand light-years from a frame
+## set on the Galactic Centre, where the map draws none.
+func _nearest_drawn_star(mouse: Vector2, b: Basis, center: Vector2, px_per_unit: float,
+		max_px: float, out: Array) -> int:
+	_ensure_star_view_cache(_drawn_star_list(), _cluster_pt_tol(px_per_unit))
+	var best: int = -1
+	var best_d: float = max_px
+	for k in range(_sv_idx.size()):
+		var si: int = _sv_idx[k]
+		if not (si == _selected or _sv_imp[k] == 1 or _sv_d[k] < STAR_ALWAYS_LY
+				or _detail_alpha(_sv_dr[k]) > 0.0):
+			continue
+		var dd: float = _project(_sv_lp[k], b, center, px_per_unit).distance_to(mouse)
+		if dd < best_d:
+			best_d = dd
+			best = si
+	out.append(best_d)
+	return best
+
 ## Rebuild the view-independent half if anything it depends on has moved.
 ##
 ## `tol` is the frame-origin movement tolerance, and it is the one the CALLER is using, not a
@@ -2326,6 +2361,10 @@ var _berserker_btn: Button  = null
 var _dialog_backdrop: ColorRect      = null   # dims the map + eats clicks while the dialog is up
 var _action_dialog:  PanelContainer  = null
 var _dlg_kind:       String          = ""     # "colonize" | "probe" | "vnprobe" | "berserker" | "missile" | "laser"
+## The star or cluster the open dialog was opened on, by name.  The dialog fires at THIS, not at
+## whatever is selected when Confirm is pressed: a timeline card can move the selection while the
+## dialog is up, and its title would then name one star while the launch went to another.
+var _dlg_target:     String          = ""
 var _dlg_title:      Label           = null
 var _dlg_speed_row:  HBoxContainer    = null
 var _dlg_accel_row:  HBoxContainer    = null
@@ -2793,6 +2832,7 @@ func _open_action_dialog(kind: String) -> void:
 	if star == "" or _colonized.has(star):
 		return
 	_dlg_kind = kind
+	_dlg_target = star
 	var is_laser := kind == "laser"
 	var wants_count := kind == "berserker" or kind == "missile"
 	_dlg_speed_row.visible  = not is_laser
@@ -2822,6 +2862,20 @@ func _close_action_dialog() -> void:
 	if _dialog_backdrop:
 		_dialog_backdrop.hide()
 	_dlg_kind = ""
+	_dlg_target = ""
+
+## Whether the dialog's target can still be fired at: still on the map — a star in the catalogue
+## or a cluster in the loaded patch — and not a colony of ours, which the dialog never opens on.
+func _dlg_target_valid() -> bool:
+	return _dlg_target != "" and not _colonized.has(_dlg_target) and _target_pos(_dlg_target, [])
+
+## Distance (ly) of the dialog's target from where Sol is, which is what Game prices the launch
+## on — the same measure as _selected_dist, for the star the dialog is aimed at.
+func _dlg_dist() -> float:
+	var out: Array = []
+	if not _target_pos(_dlg_target, out):
+		return 0.0
+	return ((out[0] as Vector3) - SolarSystem.sol_position()).length()
 
 ## Clicking the dimmed area outside the dialog cancels it.
 func _on_backdrop_input(event: InputEvent) -> void:
@@ -2832,7 +2886,9 @@ func _on_backdrop_input(event: InputEvent) -> void:
 func _update_dialog_info() -> void:
 	if _dlg_info == null or _dlg_kind == "":
 		return
-	var dist := _selected_dist()
+	if _dlg_kind == "vnprobe":
+		_gate_vn_missions()
+	var dist := _dlg_dist()
 	if _dlg_speed_val:
 		_dlg_speed_val.text = _fmt_speed(_selected_gamma())
 	if _dlg_accel_val:
@@ -2903,10 +2959,29 @@ func _selected_doctrine() -> String:
 	var i: int = (_dlg_doctrine_row.get_meta("opt") as OptionButton).selected
 	return str((DoctrineData.DOCTRINES[maxi(i, 0)] as Dictionary)["id"])
 
-## Commit the configured action: emit the matching request (weapons carry the salvo count).
+## Offer only the missions Game will fly to the dialog's target.  At a system holding a known
+## civilisation a mission that claims it is refused (Game._on_vn_probe_requested), while a
+## surveyor or a relay is not — so those stay open and the claiming ones are greyed, and a
+## claiming mission left selected from an earlier dialog gives way to the default.
+func _gate_vn_missions() -> void:
+	if _dlg_mission_row == null:
+		return
+	var opt: OptionButton = _dlg_mission_row.get_meta("opt")
+	var inhabited: bool = _intel.has(_dlg_target)
+	for i in range(DoctrineData.PROBE_MISSIONS.size()):
+		var mid: String = str((DoctrineData.PROBE_MISSIONS[i] as Dictionary)["id"])
+		opt.set_item_disabled(i, inhabited and DoctrineData.mission_claims(mid))
+	if opt.is_item_disabled(maxi(opt.selected, 0)):
+		for i in range(DoctrineData.PROBE_MISSIONS.size()):
+			if str((DoctrineData.PROBE_MISSIONS[i] as Dictionary)["id"]) == DoctrineData.DEFAULT_MISSION:
+				opt.select(i)
+				break
+
+## Commit the configured action at the star the dialog was opened on (weapons carry the salvo
+## count).  A target that has since left the map or become ours is not fired at.
 func _on_dialog_confirm() -> void:
-	var star := selected_star()
-	if star == "":
+	var star := _dlg_target
+	if not _dlg_target_valid():
 		_close_action_dialog()
 		return
 	var g := _selected_gamma()
@@ -3152,8 +3227,8 @@ func _resolve_selection() -> void:
 		_on_selection_lost.call_deferred()
 
 ## The selected object has gone: the panel, any dialog open on it and Game all stop describing it.
+## (_update_launch_ui closes a dialog whose own target has gone, which this usually is.)
 func _on_selection_lost() -> void:
-	_close_action_dialog()
 	_update_launch_ui()
 	queue_redraw()
 	star_selected.emit(selected_star())
@@ -3277,11 +3352,13 @@ func set_weapon_caps(can_laser: bool, can_berserker: bool, can_missile: bool) ->
 ## Crafted von Neumann Probes on hand, so the Seed button can gate on having one.
 var _vn_stock: int = 0
 
+## The button's state is _update_launch_ui's to decide, from the stock AND the target: setting it
+## here from the stock alone re-enabled it at our own colonies on every refresh.
 func set_vn_stock(n: int) -> void:
+	if n == _vn_stock:
+		return
 	_vn_stock = n
-	if _vn_btn:
-		_vn_btn.disabled = n <= 0
-		_vn_btn.tooltip_text = ("Send a crafted von Neumann Probe (%d in stock)." % n) if n > 0 			else "No von Neumann Probes built. Assemble one in the Production panel."
+	_update_launch_ui()
 
 func set_arsenal(missiles: int, berserkers: int) -> void:
 	_missile_stock = missiles
@@ -3345,6 +3422,13 @@ func _selected_accel() -> float:
 func _update_launch_ui() -> void:
 	if _launch_ui == null:
 		return
+	# An open dialog is about its own target, not the selection, so it is kept current — or
+	# closed, once that target has left the map or become ours — whatever is selected now.
+	if _dialog_backdrop and _dialog_backdrop.visible:
+		if _dlg_target_valid():
+			_update_dialog_info()
+		else:
+			_close_action_dialog()
 	var star := selected_star()
 	if star == "":
 		_launch_ui.hide()
@@ -3361,6 +3445,12 @@ func _update_launch_ui() -> void:
 		_target_text = "A human colony orbits this star.\n%s" % _colony_infra_block(star)
 		_launch_btn.disabled = true
 		_launch_btn.text = "Colonised"
+		# Game seeds no probe at a star that is already ours, so the button is shut here too
+		# rather than left as the previous selection had it.
+		if _vn_btn:
+			_vn_btn.disabled = true
+			_vn_btn.text = "Seed von Neumann probe…"
+			_vn_btn.tooltip_text = "%s is already a colony." % star
 		_show_lineage_block(true)
 		_update_weapon_buttons(dist, true)
 		return
@@ -3390,18 +3480,18 @@ func _update_launch_ui() -> void:
 		_launch_btn.text = "Launch colony ship…"
 		_launch_btn.tooltip_text = ""
 	if _vn_btn:
-		if inhabited:
-			_vn_btn.disabled = true
-			_vn_btn.text = "Inhabited — cannot be seeded"
-			_vn_btn.tooltip_text = "Seeding a self-replicating probe into an inhabited system would not be colonisation."
+		# Open at an inhabited system too: the mission is chosen in the dialog, and Game refuses
+		# only a mission that claims the system — a recon or relay probe still flies.  The
+		# dialog greys the claiming missions there (_gate_vn_missions).
+		_vn_btn.disabled = _vn_stock <= 0
+		_vn_btn.text = "Seed von Neumann probe…"
+		if _vn_stock <= 0:
+			_vn_btn.tooltip_text = "No von Neumann Probes built. Assemble one in the Production panel."
+		elif inhabited:
+			_vn_btn.tooltip_text = "Send a crafted von Neumann Probe (%d in stock). %s holds a civilisation: a colonisation probe is refused, recon and relay are not." % [_vn_stock, star]
 		else:
-			_vn_btn.disabled = _vn_stock <= 0
-			_vn_btn.text = "Seed von Neumann probe…"
-			_vn_btn.tooltip_text = ("Send a crafted von Neumann Probe (%d in stock)." % _vn_stock) if _vn_stock > 0 else "No von Neumann Probes built. Assemble one in the Production panel."
+			_vn_btn.tooltip_text = "Send a crafted von Neumann Probe (%d in stock)." % _vn_stock
 	_update_weapon_buttons(dist, false)
-	# Keep an open dialog's cost readout current if energy/stock changed underneath it.
-	if _dialog_backdrop and _dialog_backdrop.visible:
-		_update_dialog_info()
 
 ## Game's answer about the selected world's lineage — see Game.lineage_ui_state.
 func set_lineage_state(state: Dictionary) -> void:
@@ -3615,6 +3705,8 @@ func _fmt_years(y: float) -> String:
 func focus_star(star_name: String) -> bool:
 	if star_name == "":
 		return false
+	# The view is aimed from where Sol is, which is where the next frame will be drawn around.
+	_sync_sol_frame()
 	var target := Vector3.ZERO
 	var idx: int = _star_index(star_name)
 	if idx >= 0:
@@ -4194,10 +4286,20 @@ func _draw_laser_pulse(from: Vector2, to: Vector2, progress: float, power: float
 	var dir := d / total
 	var perp := Vector2(-dir.y, dir.x)
 	var head := from + dir * (total * clampf(progress, 0.0, 1.0))
-	draw_line(from, head, Color(1.0, 1.0, 1.0, 0.18), 1.0)
+	# The trail clipped to the panel, as the colony and probe tracks are.
+	var span: Array = []
+	if _clip_segment(from, head, 16.0, span):
+		draw_line(from.lerp(head, float(span[0])), from.lerp(head, float(span[1])),
+			Color(1.0, 1.0, 1.0, 0.18), 1.0)
 	# Rectangular pulse aligned to the beam; length/width scale with channelled energy.
 	var half_len := (8.0 + power * 4.0) * 0.5
 	var half_wid := (2.0 + power * 1.2) * 0.5
+	# The pulse is two polygons at the head, drawn only when the head is near the panel.  At a
+	# deep zoom a target a few hundred light-years toward the viewer puts the head tens of
+	# thousands of pixels out, where Godot's triangulation of even a quad fails in a good share of
+	# orientations and logs an error on every frame.
+	if not _on_panel(head, half_len + 24.0):
+		return
 	var rect := PackedVector2Array([
 		head + dir * half_len + perp * half_wid,
 		head + dir * half_len - perp * half_wid,
@@ -4223,14 +4325,22 @@ func _draw_berserker_swarm(from: Vector2, to: Vector2, progress: float, count: i
 		return
 	var dir := d / total
 	var period := 12.0
-	var s := fmod(_dash_phase, period) - period
-	while s < total:
-		var a := maxf(s, 0.0)
-		var bend := minf(s + 6.0, total)
-		if bend > a:
-			draw_line(from + dir * a, from + dir * bend, Color(1.0, 0.35, 0.30, 0.5), 1.5)
-		s += period
+	# Only the stretch on the panel is walked, from the same dash origin, exactly as
+	# _draw_travel_dashes does — a track tens of thousands of pixels long is otherwise thousands
+	# of draw calls for dashes nobody can see.
+	var span: Array = []
+	if _clip_segment(from, to, 16.0, span):
+		var vis1: float = float(span[1]) * total
+		var s := _dash_start(fmod(_dash_phase, period) - period, period, float(span[0]) * total)
+		while s < total and s < vis1:
+			var a := maxf(s, 0.0)
+			var bend := minf(s + 6.0, total)
+			if bend > a:
+				draw_line(from + dir * a, from + dir * bend, Color(1.0, 0.35, 0.30, 0.5), 1.5)
+			s += period
 	var head := from + dir * (total * clampf(progress, 0.0, 1.0))
+	if not _on_panel(head, 24.0):
+		return
 	draw_circle(head, 6.0, Color(1.0, 0.30, 0.30, 0.25))
 	draw_circle(head, 3.5, Color(1.0, 0.45, 0.35, 0.95))
 	_draw_salvo_count(head, dir, count, Color(1.0, 0.55, 0.45))
@@ -4243,10 +4353,16 @@ func _draw_incoming_missile(from: Vector2, to: Vector2, progress: float, count: 
 	if total < 1.0:
 		return
 	var dir := d / total
-	# Faint full trajectory so the player can trace where it's coming from.
-	draw_line(from, to, Color(1.0, 0.25, 0.22, 0.28), 1.0, true)
+	# Faint full trajectory so the player can trace where it's coming from — the part of it on
+	# the panel, as the other tracks are clipped.
+	var span: Array = []
+	if _clip_segment(from, to, 16.0, span):
+		draw_line(from + d * float(span[0]), from + d * float(span[1]),
+			Color(1.0, 0.25, 0.22, 0.28), 1.0, true)
 	var p := clampf(progress, 0.0, 1.0)
 	var head := from + dir * (total * p)
+	if not _on_panel(head, 40.0):
+		return
 	# Bright leading streak (the missile), tapering back along its path.
 	var tail := head - dir * minf(26.0, total * p)
 	draw_line(tail, head, Color(1.0, 0.35, 0.28, 0.95), 2.5, true)
@@ -4570,6 +4686,10 @@ func _depth(p: Vector3, b: Basis) -> float:
 
 func _draw() -> void:
 	_salvo_label_pos.clear()
+	# The frame first, before any pass caches a position against it.  Synced at the end, a frame
+	# drawn after Sol moved — a load, or a jump while paused — was built around where Sol had
+	# been, with nothing queued to redraw it, while a click already picked around where Sol is.
+	_sync_sol_frame()
 	# Every pass below compares indices against the selection, so it is made current first.
 	_resolve_selection()
 	var full := Rect2(Vector2.ZERO, size)
@@ -4788,13 +4908,7 @@ func _draw() -> void:
 	# only the few hundred stars that get a drawn BODY go into `vis` to be depth-sorted.  That is
 	# a sort of a couple of hundred entries instead of six thousand, and a couple of hundred
 	# per-frame Array allocations instead of six thousand.
-	var star_list: Array = all_stars()
-	# Nothing drawn, nothing walked.  With the layer off there is no star to draw at all; and
-	# while nothing anywhere is marked every star is Uninhabited, so that one checkbox answers
-	# for the whole catalogue without six thousand lookups to confirm it.
-	if not layer_shown("stars") \
-			or (not _marked_stars and not star_class_shown(STAR_CLASS_EMPTY)):
-		star_list = []
+	var star_list: Array = _drawn_star_list()
 	var star_n: int = star_list.size()
 	var vis: Array = []
 	var pt_seg := PackedVector2Array()      # the point cloud: two vertices per star
@@ -5117,7 +5231,6 @@ func _draw() -> void:
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.55, 0.72, 0.66))
 	# Current reference frame — the object at the map's centre (Sol unless recentred).  A
 	# crosshair marks the frame origin (always the centre), labelled with the frame's name.
-	_sync_sol_frame()
 	var frame_col := Color(0.7, 0.85, 0.7) if _ref_name == "Sol" else Color(0.95, 0.85, 0.55)
 	draw_string(_font, Vector2(14, 90),
 		"Frame: %s%s" % [_ref_name, "" if _ref_name == "Sol" else "  ·  right-click empty space to reset"],
@@ -5332,28 +5445,33 @@ func _gui_input(event: InputEvent) -> void:
 ## cluster landmark, or galaxy (including the Galactic Centre) — else reset to Sol (empty space).
 ## Positions re-lay-out around the new origin.
 func _try_set_frame(mouse: Vector2) -> void:
+	_sync_sol_frame()
 	var center: Vector2 = size * 0.5
 	var b := _view_basis()
 	var px_per_unit := _fit_scale(center)
 	var best_pos: Vector3 = Vector3.ZERO
 	var best_name: String = ""
 	var best_d: float = INF
-	# Stars (tight tolerance — they're dense).
-	for i in range(all_stars().size()):
-		var dd := _project(_rel(all_stars()[i]["pos"]), b, center, px_per_unit).distance_to(mouse)
-		if dd < PICK_PX and dd < best_d:
-			best_d = dd
-			best_pos = all_stars()[i]["pos"]
-			best_name = str(all_stars()[i]["name"])
-	# Nebulae / clusters (labelled markers — looser tolerance).
+	# Stars (tight tolerance — they're dense), and only the ones drawn: see _nearest_drawn_star.
+	var hit: Array = []
+	var si: int = _nearest_drawn_star(mouse, b, center, px_per_unit, PICK_PX, hit)
+	if si >= 0:
+		best_d = float(hit[0])
+		best_pos = all_stars()[si]["pos"]
+		best_name = str(all_stars()[si]["name"])
+	# Nebulae / clusters (labelled markers — looser tolerance), while the band draws them.
 	for m: Dictionary in _landmarks:
-		var dm := _project(_rel(m["pos"]), b, center, px_per_unit).distance_to(mouse)
+		var mlp: Vector3 = _rel(m["pos"])
+		if _detail_alpha(mlp.length()) <= 0.0:
+			continue
+		var dm := _project(mlp, b, center, px_per_unit).distance_to(mouse)
 		if dm < FRAME_PICK_PX and dm < best_d:
 			best_d = dm
 			best_pos = m["pos"]
 			best_name = str(m["name"])
-	# Galaxies, including the Galactic Centre (Sgr A*) — at their current (expansion-adjusted) spot.
-	for g: Dictionary in _galaxies:
+	# Galaxies, including the Galactic Centre (Sgr A*) — at their current (expansion-adjusted)
+	# spot, while their layer is shown.
+	for g: Dictionary in (_galaxies if layer_shown("galaxies") else [] as Array):
 		var eff_d: float = float(g["base_dist"])
 		if not bool(g["bound"]):
 			eff_d *= _cosmic_scale
@@ -5398,27 +5516,17 @@ func set_thruster_state(has_mirrors: bool, drift_ly: float, aim: String) -> void
 
 ## Pick the nearest projected star to the click (within PICK_PX); clicking empty space clears it.
 func _try_select(mouse: Vector2) -> void:
+	# In the frame the map is drawn in: see the top of _draw.
+	_sync_sol_frame()
 	var center: Vector2 = size * 0.5
 	var b := _view_basis()
 	var px_per_unit := _fit_scale(center)
-	var best: int = -1
-	var best_d: float = PICK_PX
-	# A hidden star is not clickable.  The filter has to reach the pick as well as the draw, or
-	# clicking apparently empty space selects something that is not on screen — and the launch
-	# panel then opens on a target the player cannot see.
-	var pick_list: Array = all_stars() if layer_shown("stars") else ([] as Array)
-	for i in range(pick_list.size()):
-		var sp: Dictionary = pick_list[i]
-		if _marked_stars:
-			var pnm: String = str(sp["name"])
-			if not _star_shown(_colonized.has(pnm), str(_factions.get(pnm, ""))):
-				continue
-		elif not star_class_shown(STAR_CLASS_EMPTY):
-			break
-		var dd := _project(_rel(sp["pos"]), b, center, px_per_unit).distance_to(mouse)
-		if dd < best_d:
-			best_d = dd
-			best = i
+	# A hidden star is not clickable.  The filter, the render cutoff and the zoom band all have to
+	# reach the pick as well as the draw, or clicking apparently empty space selects something
+	# that is not on screen — and the launch panel then opens on a target the player cannot see.
+	var hit: Array = []
+	var best: int = _nearest_drawn_star(mouse, b, center, px_per_unit, PICK_PX, hit)
+	var best_d: float = float(hit[0])
 	# Clusters are picked from the same click.  Past STAR_RENDER_MAX_LY there are no stars to
 	# compete with, so a generous radius just makes them easy to hit.
 	var best_c: int = -1
@@ -5427,7 +5535,11 @@ func _try_select(mouse: Vector2) -> void:
 	for ci in range(clusters.size()):
 		if not _cluster_pickable(ci):
 			continue
-		var cd := _project(_rel(clusters[ci]["pos"]), b, center, px_per_unit).distance_to(mouse)
+		var clp: Vector3 = _rel(clusters[ci]["pos"])
+		# Faded out of the zoom band, a cluster is not drawn, so it is not there to click either.
+		if ci != _selected_cluster and _detail_alpha(clp.length()) <= 0.0:
+			continue
+		var cd := _project(clp, b, center, px_per_unit).distance_to(mouse)
 		if cd < best_cd:
 			best_cd = cd
 			best_c = ci
