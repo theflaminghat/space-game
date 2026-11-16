@@ -725,7 +725,7 @@ holds `Game.gd` to it in both directions, and round-trips every plain field thro
 
 Forward compatibility is per-field defaults: a file written before a field existed simply has no
 entry and gets the default. `tests/fixtures/` holds four genuine saves from earlier in development
-(29 to 64 keys against today's 72, none with a version stamp) and `audit_oldsaves.gd` loads and
+(29 to 64 keys against today's 109, none with a version stamp) and `audit_oldsaves.gd` loads and
 runs each one. `save_version` is stamped on every new save and nothing reads it yet — it exists so
 that the day a field has to *change* meaning rather than merely appear, there is something to
 branch on, which defaults alone can never express.
