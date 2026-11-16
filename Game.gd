@@ -4749,7 +4749,7 @@ func _secede_colony(star: String) -> void:
 	var parent: Dictionary = {"race_name": AllegianceData.HUMAN_RACE,
 		"name": "Earth", "alignment": "peaceful"}
 	var splinter: Dictionary = Polities.splinter_of(parent, _star_pos(star),
-		galaxy_seed, _factions.size() + 1, _hostile_share())
+		galaxy_seed, _next_polity_serial(), _hostile_share())
 	_factions[str(splinter["id"])] = splinter
 	_attach_star_to_polity(star, str(splinter["id"]))
 	_alien_since[star] = float(year)   # its signature begins here, en route to Sol like any other
@@ -8069,9 +8069,60 @@ func _star_lookup(star_name: String) -> Dictionary:
 		_star_index_patch = pv
 	if _star_index.has(star_name):
 		return _star_index[star_name]
+	# The home field and its newborns, wherever Sol has got to.  all_stars() keeps only the part
+	# of the field within range of where Sol is NOW, so once a Shkadov drift had carried Sol away
+	# a colony at one of those stars dropped out of the index above and read as sitting at the
+	# origin: no distance, trades answered at once, no allegiance drift, and the swarm
+	# replicating from the Sun's old place.  The full list holds every one of them for good.
+	var full: Array = StarMapPanel.all_stars_full()
+	if not is_same(full, _full_index_of):
+		_full_index_of = full
+		_full_index.clear()
+		for s: Dictionary in full:
+			_full_index[str(s["name"])] = s
+	if _full_index.has(star_name):
+		return _full_index[star_name]
 	# A star the chunk generator made is not in the index — it is derived on demand from its own
 	# name, so a colony or a message can name one wherever it is.
-	return StarChunks.star_by_name(star_name, galaxy_seed, float(year))
+	var chunk: Dictionary = StarChunks.star_by_name(star_name, galaxy_seed, float(year))
+	if not chunk.is_empty():
+		return chunk
+	return _evicted_cluster(star_name)
+
+
+## Name index over StarMapPanel.all_stars_full(), and the list it was built from.  That list is
+## replaced, never edited, whenever a star forms or the run changes, so the identity test is
+## the whole staleness check.
+var _full_index: Dictionary = {}
+var _full_index_of: Array = []
+## Clusters from tiles the streamed patch has since dropped, by tile, for the galaxy seed below.
+var _far_cluster_tiles: Dictionary = {}
+var _far_cluster_seed: int = 0
+
+## A cluster in a tile the patch no longer holds, found by its name.
+##
+## The patch follows Sol, so a long drift evicts the tiles behind it — with the probes still
+## flying to their clusters and the footholds already in them.  Unresolved, such a cluster read
+## as nothing at the origin, and a probe landing in it was founded as a star colony there.  The
+## name carries its tile, and a tile regenerates identically, so it is generated once and kept.
+func _evicted_cluster(star_name: String) -> Dictionary:
+	if not star_name.begins_with("Cluster "):
+		return {}
+	var colon: int = star_name.find(":")
+	var dash: int = star_name.rfind("-")
+	if colon < 0 or dash <= colon + 1:
+		return {}
+	var t := Vector2i(star_name.substr(8, colon - 8).to_int(),
+		star_name.substr(colon + 1, dash - colon - 1).to_int())
+	if _far_cluster_seed != galaxy_seed:
+		_far_cluster_tiles.clear()
+		_far_cluster_seed = galaxy_seed
+	if not _far_cluster_tiles.has(t):
+		_far_cluster_tiles[t] = StarMapPanel.tile_clusters(t)
+	for c: Dictionary in (_far_cluster_tiles[t] as Array):
+		if str(c["name"]) == star_name:
+			return c
+	return {}
 
 ## Distance from Sol to a star, in light-years — measured from where Sol IS, not where it began.
 ## Every flight, message and trade round-trip is priced through here, so a solar system under
@@ -8120,6 +8171,8 @@ func _on_colonize_requested(star_name: String, gamma_max: float, accel: float) -
 		"lost":       not _flight_survives(dist, peak_gamma, star_name, year, "colony"),
 		"accel_time_frac": float(plan.get("accel_time_frac", 0.5)),
 		"accel_dist_frac": float(plan.get("accel_dist_frac", 0.5)),
+		# Who is aboard is settled at launch, like the fate above; see the arrival.
+		"stock":      StockData.normalise(colony_stock),
 	})
 	# Describe the cruise speed as %c while meaningful, otherwise as a Lorentz factor.
 	var speed_desc: String = ("%d%% c" % int(round(peak_beta * 100.0))) if peak_gamma < 100.0 \
@@ -8159,6 +8212,9 @@ func _check_interstellar_arrivals() -> void:
 					_announce_flight_lost(target, bool(m.get("vn", false)))
 				continue
 			if target != "" and not _col_star_set.has(target):
+				# A civilisation the chunk generator put here is registered before anything asks
+				# whether the system is lived in — see _settle_generated_civ.
+				_settle_generated_civ(_star_lookup(target))
 				_reveal_alignment(target)   # first contact: the system's alignment is now known
 				var tpos: Vector3 = _star_pos(target)
 				var vn: bool = bool(m.get("vn", false))
@@ -8198,15 +8254,19 @@ func _check_interstellar_arrivals() -> void:
 					if not seeded:
 						cluster_colonized[target] = 0.0
 					_region_colonize(tpos)     # its stars also feed the statistical galaxy
+					var craft: String = "probe" if vn else "colony ship"
 					if seeded:
-						_announce("Probe arrival — %s" % target,
-							"Another probe reaches %s, which is already settling itself. Nothing here needed a second landing." % target,
+						_announce("Arrival — %s" % target,
+							"Another %s reaches %s, which is already settling itself. Nothing here needed a second landing." % [craft, target],
 							"cluster_extra_%s_%d" % [target, year])
 					else:
 						_announce("Foothold in %s" % target,
-							"A probe has landed in %s. The cluster is settled from that one foothold from here on, spreading star to star on its own." % target,
+							"A %s has landed in %s. The cluster is settled from that one foothold from here on, spreading star to star on its own." % [craft, target],
 							"cluster_%s" % target)
-					newly_vn.append(target)
+					# Only a probe builds the next generation.  A crewed ship settles; it does not
+					# start a self-replicating lineage in the cluster it lands in.
+					if vn:
+						newly_vn.append(target)
 					continue
 
 				# A COLONISING expedition arrives and finds the system already lived in.  Nothing
@@ -8225,8 +8285,9 @@ func _check_interstellar_arrivals() -> void:
 					continue
 				# Only distance decides whether an arrival becomes a world of its own.  Inside the
 				# detailed radius it does, every time; beyond it the galaxy is modelled in
-				# aggregate and the arrival folds into its region.
-				if tpos.length() > DETAILED_RADIUS_LY:
+				# aggregate and the arrival folds into its region.  The radius is about where Sol
+				# IS, not where it began.
+				if tpos.distance_to(SolarSystem.sol_position()) > DETAILED_RADIUS_LY:
 					# Far colony — folded into the statistical region; no individual world, and no
 					# individual replication (the region spreads statistically from here on).
 					# Silent — the autonomous swarm's per-region events would flood the timeline;
@@ -8240,8 +8301,20 @@ func _check_interstellar_arrivals() -> void:
 					# geography follows the shape of the expansion instead of a menu.  The
 					# origin of a probe launched from Sol is "", which reads as Earth's stock.
 					var vn_origin: String = str(m.get("origin", ""))
-					var st: Dictionary = _settle_stock(target,
-						vn_origin if vn_origin != "" else HOME_WORLD)
+					var from_world: String = vn_origin if vn_origin != "" else HOME_WORLD
+					var st: Dictionary
+					# A crewed ship's founders were chosen when it left, and are what it carries;
+					# a standing order changed during the flight is for the next ship.  A probe,
+					# and a ship from a save written before launches recorded them, take the
+					# order as it stands.
+					var order: Variant = m.get("stock")
+					if order is Dictionary:
+						var o: Dictionary = StockData.normalise(order)
+						st = StockData.found(str(o["founders"]), o["traits"] as Array,
+							stock_of(from_world))
+						_world_stock[target] = st
+					else:
+						st = _settle_stock(target, from_world)
 					world_pop[target] = maxf(float(world_pop.get(target, 0.0)),
 						StockData.pop_of(st))
 					if not vn:
@@ -8575,21 +8648,41 @@ func _nearest_uncolonised(origin: Vector3, max_n: int, max_ly: float,
 			worst = float((cand[max_n - 1] as Array)[0]) * float((cand[max_n - 1] as Array)[0])
 	# Then the sky as resolved from Sol: the real catalogue and the home field.
 	#
-	# Every star in that list lies within observation_range() of Sol, so the closest any of them
-	# could possibly be to this colony is (its distance to Sol - that reach).  Once the local
-	# survey above has found something nearer than that, the whole list is out of contention and
-	# six thousand distance tests can be skipped outright — which is most of a frontier colony's
-	# life, since it spends it far from home.
+	# All but a few of the stars in that list lie within _star_grid_reach of the point the index
+	# was built about, so the closest any of them could possibly be to this colony is (its
+	# distance to that point - that reach).  Once the local survey above has found something
+	# nearer than that, the whole list is out of contention and six thousand distance tests can
+	# be skipped outright — which is most of a frontier colony's life, since it spends it far
+	# from home.
+	#
+	# The few are the real catalogue's distant stars, which are never range-filtered — Deneb is
+	# 2 600 ly out — and are weighed one by one here instead.  A bound that took every star to
+	# be within the telescopes' range of Sol never weighed Deneb from a colony beside it; one
+	# stretched to cover Deneb sent most of the swarm through the grid for nothing.  Marked in
+	# `local` so the grid does not weigh them twice.
+	var all_: Array = StarMapPanel.all_stars()
+	_rebuild_star_grid(all_)
+	for fi: int in _star_grid_far:
+		var fs: Dictionary = all_[fi]
+		var fnm: String = str(fs["name"])
+		if local.has(fnm):
+			continue
+		local[fnm] = true
+		var fp: Vector3 = fs["pos"]
+		var fd2: float = origin.distance_squared_to(fp)
+		if fd2 > max_ly2 or fd2 <= 0.0001 or fd2 >= worst:
+			continue
+		if _consider_target(cand, fs, fp, sqrt(fd2), max_n, taken, enroute, allow_inhabited,
+				done_at) and cand.size() >= max_n:
+			worst = float((cand[max_n - 1] as Array)[0]) * float((cand[max_n - 1] as Array)[0])
 	var nearest_possible: float = maxf(0.0,
-		origin.distance_to(SolarSystem.sol_position()) - StarMapPanel.observation_range())
+		origin.distance_to(_star_grid_ref) - _star_grid_reach)
 	if worst == INF or nearest_possible * nearest_possible < worst:
 		# Walked through a spatial index rather than end to end.  A colony NEAR Sol cannot use
 		# the cheap distance rejection above — the whole resolved list is plausibly close to it —
 		# so every replication was scanning all six thousand entries, which at tens of
 		# replications a year is a third of a second per tick.  The grid visits only the cells
 		# that could hold something nearer than what is already held.
-		var all_: Array = StarMapPanel.all_stars()
-		_rebuild_star_grid(all_)
 		var home: Vector3i = _grid_cell(origin)
 		for ring in range(STAR_GRID_MAX_RING):
 			# Once the buffer is full, a ring whose nearest possible point is further than the
@@ -8707,6 +8800,11 @@ var _star_grid: Dictionary = {}
 var _star_grid_size: int = -1
 ## The catalogue revision the index above was built over; -1 means "never built".
 var _star_grid_version: int = -1
+## Where Sol was when the index was built; how far from there its furthest star lies, the few
+## beyond the telescopes' range aside; and those few, as indices.
+var _star_grid_ref: Vector3 = Vector3.ZERO
+var _star_grid_reach: float = 0.0
+var _star_grid_far: Array[int] = []
 
 
 func _grid_cell(p: Vector3) -> Vector3i:
@@ -8753,11 +8851,22 @@ func _rebuild_star_grid(all_: Array) -> void:
 	if ver == _star_grid_version and all_.size() == _star_grid_size:
 		return
 	_star_grid.clear()
+	_star_grid_ref = SolarSystem.sol_position()
+	_star_grid_reach = 0.0
+	_star_grid_far.clear()
+	# The field is cut about where the sky was last rebuilt, which trails Sol by up to a sky step.
+	var cut: float = StarMapPanel.observation_range() + StarMapPanel.SKY_STEP_LY
 	for i in range(all_.size()):
-		var c: Vector3i = _grid_cell((all_[i] as Dictionary)["pos"])
+		var p: Vector3 = (all_[i] as Dictionary)["pos"]
+		var c: Vector3i = _grid_cell(p)
 		if not _star_grid.has(c):
 			_star_grid[c] = []
 		(_star_grid[c] as Array).append(i)
+		var r: float = p.distance_to(_star_grid_ref)
+		if r > cut:
+			_star_grid_far.append(i)
+		else:
+			_star_grid_reach = maxf(_star_grid_reach, r)
 	_star_grid_size = all_.size()
 	_star_grid_version = ver
 
@@ -8779,7 +8888,9 @@ func _consider_target(cand: Array, s: Dictionary, spos: Vector3, d: float, max_n
 		return false
 	# A replicating swarm surveys before it commits, so a COLONISING lineage never wastes a probe
 	# on a system that is already someone's home — and never starts a war on its own initiative.
-	# A surveyor or relay lineage is welcome to look.
+	# A surveyor or relay lineage is welcome to look.  A civilisation the chunk generator put
+	# here counts, whether or not Sol has come near enough to register it yet.
+	_settle_generated_civ(s)
 	if _star_occupied(nm) and not allow_inhabited:
 		return false
 	# Whoever got there first.  The rival front holds this volume, so a probe sent into it is a
@@ -8791,8 +8902,9 @@ func _consider_target(cand: Array, s: Dictionary, spos: Vector3, d: float, max_n
 		return false
 	# A far star folds into a region, and a region only needs seeding ONCE — after that it
 	# spreads on its own, and sending more probes at its neighbours would be sending them
-	# nowhere.  Stars inside the detailed radius are always worth a probe: each is a world.
-	if spos.length() > DETAILED_RADIUS_LY and _region_taken(spos):
+	# nowhere.  Stars inside the detailed radius (of Sol now) are always worth a probe: each is
+	# a world.
+	if spos.distance_to(SolarSystem.sol_position()) > DETAILED_RADIUS_LY and _region_taken(spos):
 		return false
 	_keep_nearest(cand, d, nm, max_n)
 	return true
@@ -8956,7 +9068,10 @@ func _refresh_tile_presence() -> void:
 	_tile_presence_year = year
 	_tile_presence.clear()
 	for w: String in _inhabited_worlds():
-		var wp: Vector3 = Vector3.ZERO if PLANET_TYPES.has(w) else _star_pos(w)
+		# Everything that is not a colony star is in this system — Earth, the colony worlds and
+		# moons, the habitats in solar orbit — and is wherever Sol has been carried, not where
+		# the run began.
+		var wp: Vector3 = _star_pos(w) if _col_star_set.has(w) else SolarSystem.sol_position()
 		var wid: String = _region_id(wp)
 		# One settled system barely dents a region of billions, so a detailed colony registers
 		# as a visible floor rather than a true fraction — the point is that it is INHABITED.
@@ -8991,7 +9106,8 @@ func galaxy_region_info(id: String) -> Dictionary:
 	var detailed: int = 0          # individually-simulated colonies inside this tile
 	var det_pop: float = 0.0
 	for w: String in _inhabited_worlds():
-		var wp: Vector3 = _star_pos(w) if not PLANET_TYPES.has(w) else Vector3.ZERO
+		# In-system worlds are where Sol is; see _refresh_tile_presence.
+		var wp: Vector3 = _star_pos(w) if _col_star_set.has(w) else SolarSystem.sol_position()
 		if _region_id(wp) == id:
 			detailed += 1
 			det_pop += float(world_pop.get(w, 0.0))
@@ -9123,6 +9239,13 @@ func _colonize_star(star_name: String) -> void:
 	grant_achievement("foothold")
 	colonized_stars.append(star_name)
 	_col_star_set[star_name] = true
+	# A star settled again is a new colony.  The loyalty the lost one had drifted to, its
+	# secession and the news of it belonged to that colony: kept, a resettled seceder began "in
+	# open secession" and could never go again, because _secede_colony acts once per star.
+	colony_loyalty.erase(star_name)
+	_seceded.erase(star_name)
+	_colony_news.erase(star_name)
+	_unheard_secessions.erase(star_name)
 	# Checked here, once per colony, rather than by scanning the holdings: at sixteen thousand
 	# colonies a rescan per refresh would be sixteen thousand chunk lookups for a bool that
 	# stops changing the first time it is true.
@@ -9198,9 +9321,12 @@ func _update_regions() -> void:
 		var colonizable: float = float(reg["colonizable"])
 		if colonized <= 0.0 or colonizable < 1.0:
 			continue   # empty or a void cell (no stars to colonise) — no growth, no spread
-		# Colonise more of the region's own stars over time (saturating growth).
-		if colonized < colonizable:
-			reg["colonized"] = minf(colonizable, colonized + colonizable * REGION_SATURATE_RATE * dyears)
+		# Colonise more of the region's own stars over time (saturating growth) — up to what the
+		# rival front has not already taken.  Whoever reaches a volume first holds it, both ways:
+		# FrontData.claimed_after stops the front at our share, and this stops us at its.
+		var cap: float = colonizable * (1.0 - front_share(id))
+		if colonized < cap:
+			reg["colonized"] = minf(cap, colonized + colonizable * REGION_SATURATE_RATE * dyears)
 		# Population grows logistically toward the capacity the colonised stars support.
 		var frac: float = clampf(float(reg["colonized"]) / colonizable, 0.0, 1.0)
 		var k: float = colonizable * COLONY_HABITAT_K * frac
@@ -9218,6 +9344,9 @@ func _update_regions() -> void:
 		var nbid: String = _region_neighbour_id(str(push[0]), int(push[1]))
 		# Don't spread into the void — only seed a neighbour that actually holds stars.
 		if StarMapPanel.galactic_density(_region_center(nbid)) < 1.0e-3:
+			continue
+		# Nor into a cell the front has taken: it is closed to the regions as it is to probes.
+		if FrontData.denies(front_share(nbid)):
 			continue
 		var nb: Dictionary = _get_region(nbid)
 		if float(nb["colonized"]) < 1.0:
@@ -9729,6 +9858,7 @@ func _seed_star_factions() -> void:
 	star_factions = {}
 	star_polity = {}
 	_factions = {}
+	_polity_serial = 0
 	_races = {}
 	_known_alignments = {}
 	_alien_since = {}
@@ -9747,9 +9877,13 @@ func _seed_star_factions() -> void:
 	var total: int = setup_neighbours_total
 	var hostile: int = setup_neighbours_hostile
 	# The setup screen's figures count CIVILISATIONS, and a civilisation is a polity rather than
-	# a star: one government may hold several systems.  So polities are counted here, not stars —
-	# a second star belonging to a neighbour already seeded joins it and shares its temperament,
-	# because a state cannot be at once peaceful and hostile.
+	# a star: one government may hold several systems.  So polities are counted here, not stars,
+	# and each starts from ONE home system — a drawn star whose polity is already seeded is
+	# passed over, not settled.  Settling it made a crowded sky mostly alien: polity cells are
+	# 800 ly, the home cell spans only about ten, and finding the tenth took thousands of draws,
+	# every one of which became an inhabited system.  A government grows from its home by
+	# _spread_aliens like any other.  The list is walked once, so a cell holding fewer polities
+	# than the setup asked for ends with all of them rather than looping.
 	var seeded_polities: Dictionary = {}
 	var armed: int = 0
 	for nm: String in names:
@@ -9757,16 +9891,13 @@ func _seed_star_factions() -> void:
 			break
 		var pos: Vector3 = _star_pos(nm)
 		var pid: String = str(Polities.faction_at(pos, galaxy_seed, _hostile_share())["id"])
-		var known: bool = seeded_polities.has(pid)
+		if seeded_polities.has(pid):
+			continue
 		# A new neighbour is armed while the setup's quota of hostiles is unfilled.
-		var force: int = -1
-		if not known:
-			force = 1 if armed < hostile else 0
-		var faction: Dictionary = _settle_alien_star(nm, pos, force)
-		if not known:
-			seeded_polities[pid] = true
-			if str(faction["alignment"]) == "aggressive":
-				armed += 1
+		var faction: Dictionary = _settle_alien_star(nm, pos, 1 if armed < hostile else 0)
+		seeded_polities[pid] = true
+		if str(faction["alignment"]) == "aggressive":
+			armed += 1
 		# Founded in the past, so its signal is already crossing to us — some may be
 		# detectable early with good optics, others still en route.
 		_alien_since[nm] = float(year) - _star_distance_ly(nm) - _roll_range("alien_epoch", 0.0, 800.0, nm.hash())
@@ -9818,14 +9949,46 @@ func faction_of(star_name: String) -> Dictionary:
 ## it has been seen — this only registers it; _detected_aliens still decides what is shown.
 func _seed_generated_factions() -> void:
 	for s: Dictionary in StarMapPanel.all_stars():
-		if not bool(s.get("civ", false)):
-			continue
-		var nm: String = str(s["name"])
-		if star_factions.has(nm):
-			continue
-		_settle_alien_star(nm, s["pos"] as Vector3)
-		# Founded long enough ago that its light is already on the way, as the original six are.
-		_alien_since[nm] = float(year) - _star_distance_ly(nm) - _roll_range("alien_epoch", 0.0, 800.0, nm.hash())
+		_settle_generated_civ(s)
+
+
+## Register the civilisation the chunk generator put at `s`, if there is one and it is not yet.
+##
+## Not only when Sol comes near enough to resolve it: the swarm reaches such stars long before
+## that, and a civilisation it had not been told about was settled over — the star then became
+## ours AND theirs once Sol drew near, and if they were hostile it fired on us from our own colony.
+## So targeting and arrival register it too.  A star that is ours already is passed over, and so
+## is one star_polity remembers: a civilisation our weapons destroyed does not come back.
+func _settle_generated_civ(s: Dictionary) -> void:
+	if not bool(s.get("civ", false)):
+		return
+	var nm: String = str(s["name"])
+	if star_factions.has(nm) or star_polity.has(nm) or _col_star_set.has(nm):
+		return
+	var pos: Vector3 = s["pos"]
+	_settle_alien_star(nm, pos)
+	# Founded long enough ago that its light is already on the way, as the original six are.
+	_alien_since[nm] = float(year) - pos.distance_to(SolarSystem.sol_position()) \
+		- _roll_range("alien_epoch", 0.0, 800.0, nm.hash())
+
+
+## The next serial for a breakaway polity's id.  One counter for every way a state splits off —
+## an alien government outgrowing its light-lag, a colony of ours declaring — because two
+## counters derived from _factions.size() handed out the same id in the same cell, and the
+## second state overwrote the first.  Saved; a save from before it starts past every serial its
+## ids already carry.
+var _polity_serial: int = -1
+
+func _next_polity_serial() -> int:
+	if _polity_serial < 0:
+		var top: int = _factions.size()
+		for fid: String in _factions:
+			var at: int = fid.rfind("_s")
+			if at >= 0:
+				top = maxi(top, fid.substr(at + 2).to_int())
+		_polity_serial = top + 1
+	_polity_serial += 1
+	return _polity_serial - 1
 
 
 ## 3-D map position of a star (game units), or ZERO if unknown.
@@ -10067,7 +10230,7 @@ func _spread_aliens(dyears: float) -> void:
 				# Too big to govern across the light-lag: the colony declares for itself.
 				var parent: Dictionary = _factions[pid]
 				var splinter: Dictionary = Polities.splinter_of(parent, _star_pos(tgt),
-					galaxy_seed, _factions.size(), _hostile_share())
+					galaxy_seed, _next_polity_serial(), _hostile_share())
 				_factions[str(splinter["id"])] = splinter
 				_attach_star_to_polity(tgt, str(splinter["id"]))
 				holdings[str(splinter["id"])] = 1
@@ -10679,6 +10842,7 @@ func _check_probe_arrivals() -> void:
 				_announce_flight_lost(t, true)
 				continue       # no intel: the system is exactly as unknown as before
 			_infra_probed[t] = true
+			_settle_generated_civ(_star_lookup(t))   # see _settle_generated_civ
 			if star_factions.has(t):
 				_detected_aliens[t] = true
 				_reveal_alignment(t)

@@ -232,6 +232,9 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "star_polity",      "kind": DICT_STR, "default": null},
 	{"key": "factions",         "prop": "_factions", "kind": RAW_DICT, "default": null},
 	{"key": "races",            "prop": "_races", "kind": RAW_DICT, "default": null},
+	# The serial the next breakaway polity's id takes.  -1 in a save from before it, which
+	# Game._next_polity_serial reads as "start past every serial the ids already carry".
+	{"key": "polity_serial",    "prop": "_polity_serial", "kind": INT, "default": -1},
 	{"key": "known_alignments", "prop": "_known_alignments", "kind": DICT_TRUE, "default": null},
 	{"key": "alien_since",      "prop": "_alien_since", "custom": true},   # derived when absent
 	{"key": "detected_aliens",  "prop": "_detected_aliens", "kind": DICT_TRUE, "default": null},

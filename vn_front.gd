@@ -23,7 +23,8 @@ class_name FrontData
 ## it. Whoever reaches a volume first now holds it, both ways:
 ##
 ##   the front cannot take a cell's share the player already holds
-##   the player's probes will not fly into a cell the front has taken
+##   the player's probes will not fly into a cell the front has taken, and the player's regions
+##   neither spread into one nor grow into the share it holds
 ##
 ## Which turns the swarm's greedy nearest-star targeting from an invisible heuristic into a
 ## decision: the nearest star is no longer the right answer when the contested boundary is
@@ -86,7 +87,9 @@ static func detected(dist_ly: float, started_year: float, now_year: float) -> bo
 ## what is left after the player's share.
 ##
 ## Saturating, and capped by `room`: the front cannot take a share of a cell somebody else got
-## to first. That is the whole first-come-first-served rule, in one max and one min.
+## to first. Nor does it give up what it got to first: a share already above the room is kept,
+## not cut down to it, or the player's regions growing into a cell the front held would take it
+## from the front, which is the rule the wrong way round.
 ##
 ## The exact solution of d(share)/dt = CLAIM_RATE × (cap − share), so one call over a long span
 ## lands where many short ones would. A single linear step does not: from empty it reaches the
@@ -94,7 +97,7 @@ static func detected(dist_ly: float, started_year: float, now_year: float) -> bo
 ## start's cells two rings in came out full rather than three-quarters held.
 static func claimed_after(share: float, room: float, dt: float) -> float:
 	var cap: float = clampf(room, 0.0, 1.0)
-	var cur: float = clampf(share, 0.0, cap)
+	var cur: float = clampf(share, 0.0, 1.0)
 	if dt <= 0.0 or cur >= cap:
 		return cur
 	return cap - (cap - cur) * exp(-CLAIM_RATE * dt)

@@ -407,6 +407,9 @@ dictionaries.
 - `Game`'s `_star_lookup` name index is keyed on `StarMapPanel.catalogue_version()` and
   `patch_version()`, not on the star count: at the `MAX_RESOLVED` cap the catalogue changes
   members without changing size, and the patch changes without `all_stars()` changing at all.
+  A name it misses falls back to `all_stars_full()` (the home field and its newborns, out of
+  range or not), then the chunk generator, then the cluster's own tile regenerated through
+  `tile_clusters()` — so a colony or a flight keeps its position after Sol has left it behind.
 
 **Tiles are generated in parallel.** `_generate_tile()` is a pure function of the tile and the
 galaxy seed — its own `RandomNumberGenerator`, constants, and the galactic basis — so the tiles a
@@ -1330,8 +1333,8 @@ from Earth, so the swarm saturated the observation range and stopped: 434 ly aga
 range, held for fourteen thousand years. The two sources must not double-count the home cell,
 which the procedural field owns, so generated stars inside it are skipped.
 
-Beyond `DETAILED_RADIUS_LY` (2500 ly) arrivals stop becoming individual worlds and fold into
-statistical regions instead, which then spread on their own.
+Beyond `DETAILED_RADIUS_LY` (2500 ly) of where Sol is now, arrivals stop becoming individual
+worlds and fold into statistical regions instead, which then spread on their own.
 
 **There is no cap on how many probes may be in flight.** There was — `VN_MAX_INFLIGHT`, twelve —
 and it was the whole throughput of the swarm however large it grew, so expansion ran flat (in
@@ -2810,7 +2813,10 @@ diffuses (`_update_regions`), and this is that automaton with one seed at the ga
 so a volume could be entirely somebody else's and the swarm would still fly into it. Now
 whoever reaches a volume first holds it, both ways:
 
-- the front's share of a cell is capped by `1 − _player_share(id)`
+- the front's share of a cell is capped by `1 − _player_share(id)`, and a share it already
+  holds is never cut back to that cap
+- our regions grow only to `(1 − front_share(id)) × colonizable`, and do not spread into a
+  cell past `DENIED_SHARE`
 - `front_denies_pos()` rejects stars **and clusters** in cells past `DENIED_SHARE`
 
 Which turns the swarm's greedy nearest-star rule from an invisible heuristic into a decision:

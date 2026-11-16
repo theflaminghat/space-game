@@ -1208,6 +1208,11 @@ static func loaded_tiles() -> Array:
 	return _loaded_patch.duplicate()
 
 
+## One tile's clusters, whether or not the patch holds it — for names that outlive the patch.
+static func tile_clusters(t: Vector2i) -> Array:
+	return _tile_cache[t] if _tile_cache.has(t) else _generate_tile(t)
+
+
 ## Make sure the patch centred on `centre` is the one in memory.
 static func _ensure_patch(centre_in: Vector2i) -> void:
 	# The hint starts unset, so the first call falls back to the tile holding the origin — where
