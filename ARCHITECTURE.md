@@ -767,7 +767,8 @@ All thirteen maps together cost **139 MB** of texture memory. They were previous
 *uncompressed* (12 of 13 at `compress/mode=0`, i.e. RGBA8 at 4 bytes a pixel), which cost 129 MB —
 so quadrupling the pixels cost 9 MB, because the compression more than paid for it. BC7 error on
 this content is under 1/255 mean even on the gas giants, where block artefacts would show worst.
-The five later moon maps (Callisto, Titan, Rhea, Iapetus, Dione) add about 53 MB.
+The five later moon maps (Callisto, Titan, Rhea, Iapetus, Dione) add about 53 MB, and the
+Uranian and Neptunian moons (Titania, Oberon, Miranda, Triton, Proteus) another 53 MB.
 
 There used to be a runtime LOD swap (`body_texture_hires.gd`) that re-rasterised the *selected*
 body at twice its imported size on a worker thread, to avoid paying for every body at 2× at once.
