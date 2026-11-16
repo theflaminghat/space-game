@@ -9,6 +9,10 @@ class_name RecipeData
 ##                  (groups the recipe in the Production panel's category dropdown)
 ##   inputs      – Dictionary { resource_or_compound → grams-per-second at rate 1× }
 ##   outputs     – Dictionary { resource_or_compound → grams-per-second at rate 1× }
+##                  Real compounds only, never the abstract "minerals": the Matter pool is the
+##                  sum of the inventories, and a gram of it with no compound behind it is mass
+##                  from nowhere.  For the same reason no recipe puts out more grams than it
+##                  takes in, except agriculture, whose crops take the rest from air and rain.
 ##   requires    – research node id that must be completed (empty = always available)
 ##   description – short flavour text
 ##
@@ -291,15 +295,6 @@ const RECIPES: Array = [
 
 	# ── Refined materials ─────────────────────────────────────────────────────────
 
-	# Phosphate: wet-process digestion of P2O5 ore.
-	{
-		"name":        "Phosphate Processing",
-		"category":    "chemicals",
-		"description": "Acid digestion of phosphate rock into concentrated phosphoric acid.",
-		"requires":    "industrial_mechanization",
-		"inputs":  {"P2O5": 5.0, "H2O": 3.0, "energy": 20.0},
-		"outputs": {"minerals": 3.0},
-	},
 	# Concrete: Portland-cement clinker kiln.
 	{
 		"name":        "Concrete Production",
@@ -366,7 +361,8 @@ const RECIPES: Array = [
 	# per logic transition, adiabatic logic recovers the charge and approaches the Landauer bound
 	# of kT ln 2, and reversible logic erases nothing so that bound does not apply to it.  Fewer
 	# joules per chip and more dies off the same wafer at each step, which a finer and less
-	# dissipative process genuinely does buy.
+	# dissipative process genuinely does buy.  The yield is in GRAMS, so the ladder tops out at
+	# the wafer's own mass: the reversible process wastes none of its 7 g, and makes no more.
 	{
 		"name":        "Microchip Fabrication",
 		"category":    "electronics",
@@ -389,7 +385,7 @@ const RECIPES: Array = [
 		"description": "Fabrication of invertible logic that erases no bits, so the Landauer bound does not apply to it at all. Dissipation is set by how hard the machine is driven rather than by thermodynamics, and the wafer yields more logic again.",
 		"requires":    "reversible_computing",
 		"inputs":  {"Si": 5.0, "Cu": 1.0, "Plastic": 1.0, "energy": 600.0},
-		"outputs": {"ReversibleChip": 16.0},
+		"outputs": {"ReversibleChip": 7.0},
 	},
 	# Steel: carburise molten iron with coal to make the primary structural alloy.
 	{
@@ -624,22 +620,6 @@ const RECIPES: Array = [
 		"requires":    "space_habitation_systems",
 		"inputs":  {"H2O": 8.0, "energy": 15.0},
 		"outputs": {"H2O": 7.5},
-	},
-	{
-		"name":        "Fertiliser Synthesis",
-		"category":    "biologics",
-		"description": "Combine phosphate and lime into concentrated hydroponics fertiliser.",
-		"requires":    "synthetic_biology",
-		"inputs":  {"P2O5": 3.0, "CaO": 2.0, "H2O": 4.0, "energy": 30.0},
-		"outputs": {"minerals": 3.0},
-	},
-	{
-		"name":        "Bone Mineral Synthesis",
-		"category":    "biologics",
-		"description": "Synthetic hydroxyapatite (Ca₅(PO₄)₃OH) for skeletal augments and implants.",
-		"requires":    "advanced_biomedical_engineering",
-		"inputs":  {"CaO": 3.0, "P2O5": 2.0, "H2O": 1.0, "energy": 40.0},
-		"outputs": {"minerals": 2.0},
 	},
 
 	# ── Advanced craftables ───────────────────────────────────────────────────────

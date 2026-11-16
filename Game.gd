@@ -1072,6 +1072,9 @@ var _grid_ratio: float = 1.0
 var _bld_beam_send: float = 0.0
 var _bld_beam_recv: float = 0.0
 var _off_world_energy: float = 0.0
+## The always-on part of _off_world_energy, from the last rebuild.  _consume_fuel adds this
+## tick's fed fuel-burning output to it, so the link is offered what the plants make now.
+var _off_world_base_energy: float = 0.0
 ## Power offered to the network vs. what it could actually carry (W) -- surfaced to the player
 ## so a starved swarm reads as a missing link rather than as broken collectors.
 var _link_offered: float = 0.0
@@ -1929,6 +1932,10 @@ func _refresh_planet_tabs() -> void:
 		_push_evolution_population()
 	if _inventory_page and _inventory_page.visible:
 		_inventory_page.set_inventory(current_planet, get_planet_data(current_planet))
+	# The throttled refresh in _process does not run while the game is paused, so a tab switch
+	# is the only thing that brings this page up to date then.
+	if _extraction_page and _extraction_page.visible:
+		_extraction_page.set_extraction(current_planet, extraction_data(current_planet))
 	if production_panel and production_panel.visible:
 		production_panel.set_planet(current_planet)
 		production_panel.set_mc_state(_last_mc_state)
@@ -2113,10 +2120,15 @@ func _pop_cap_mult() -> float:
 ## What a world's mines are ACTUALLY yielding: the production cache already counts only the
 ## switched-on copies.  Shared by get_planet_data and extraction_data so the two pages can
 ## never disagree about how much ground is being turned.
+##
+## Times _grid_ratio, as _accumulate_compounds is: a browned-out grid runs the hoists at the
+## share of their draw it can carry, and a readout without it advertised full output while
+## nothing was being dug.
 func _planet_mine_rate(planet: String) -> float:
 	if _prod_dirty:
 		_recompute_production_cache()
-	return float((_cached_planet_stats.get(planet, {}) as Dictionary).get("mine", 0.0)) * (1.0 + ResearchTree.get_boost("matter_production")) * _policy_minerals_mult()
+	return float((_cached_planet_stats.get(planet, {}) as Dictionary).get("mine", 0.0)) \
+		* (1.0 + ResearchTree.get_boost("matter_production")) * _policy_minerals_mult() * _grid_ratio
 
 ## What a world's grid is ACTUALLY putting out right now: always-on generation from the copies
 ## that are switched on, plus however much of its fuel-burning fleet is being fed, times the
@@ -3899,6 +3911,7 @@ func _recompute_production_cache() -> void:
 			if p != HOME_WORLD:
 				off_live += pe
 	_live_fossil_energy = live
+	_off_world_base_energy = off_energy
 	_off_world_energy = off_energy + off_live
 	_bld_compute  = compute
 	_bld_minerals = minerals
@@ -5355,17 +5368,9 @@ func _on_years_advanced_fast(_years_advanced: int) -> void:
 	_check_extinction_events()
 	if not game_over:
 		_process_launch_arrivals()   # in-system flights land on this clock too
-		# Automation runs on BOTH clocks.
-		#
-		# It was only on the day one, so every standing order stopped the moment the game
-		# switched to fast mode — which is also the moment the planets stop being drawn as
-		# bodies and become blurs, so the two looked connected and neither was intended.
-		# Flights already out went on landing here (above), which is what made it look like
-		# the rules had simply run out of things to do rather than stopped being asked.
-		#
-		# One launch per tick either way: the executor is written to retry, so a fast tick
-		# crossing a million years still only starts what the fleet is short of.
-		_process_automation()
+		# Automation is not run here.  _process's per-frame game-day block runs it on both
+		# clocks, this one included; a second call here ran every build rule twice and could
+		# start two launches on a frame that crossed a year.
 		_check_population_splits()
 		# The one thing in this function that DOES scale with the gap: selection is a rate, and
 		# a fast-mode frame can cross a million years of it.
@@ -6015,6 +6020,7 @@ func _deduct_stockpile(key: String, amount: float, planet: String) -> void:
 ## every world that has one.  Runs after extraction and manufacturing have both deposited, so
 ## a limit holds regardless of which of them delivered the surplus.
 func _enforce_keep_limits() -> void:
+	_fold_moon_keep_limits()
 	for planet: String in keep_limits:
 		var limits: Dictionary = keep_limits[planet]
 		if limits.is_empty():
@@ -6028,18 +6034,42 @@ func _enforce_keep_limits() -> void:
 			if held > lim:
 				_deduct_stockpile(compound, held - lim, planet)
 
+## Limits saved under a moon's own id, from before they were keyed by stores, moved onto its
+## planet's key.  Where both name a compound the lower wins, which is what enforcing the two
+## side by side on the one inventory already did.  A handful of keys; nothing to do on almost
+## every tick.
+func _fold_moon_keep_limits() -> void:
+	for body: String in keep_limits.keys():
+		var key: String = _inv_key(body)
+		if key == body:
+			continue
+		var into: Dictionary = keep_limits.get(key, {})
+		var from: Dictionary = keep_limits[body]
+		for compound: String in from:
+			var lim: float = float(from[compound])
+			into[compound] = minf(lim, float(into[compound])) if into.has(compound) else lim
+		keep_limits.erase(body)
+		if not into.is_empty():
+			keep_limits[key] = into
+
 ## The player set (or cleared) a standing storage limit in the Inventory tab.  A negative limit
 ## clears the order; the excess is discarded immediately rather than waiting for the next tick.
+##
+## Keyed by the STORES the tab shows (_inv_key), not by the body: a moon's Inventory tab is its
+## planet's inventory.  Kept under the moon's id, a limit set on Luna held Earth's water to it
+## while Earth's own tab read "Keep all", and stayed after Luna itself was gone.
 func _on_inventory_keep(compound: String, limit: float) -> void:
-	var limits: Dictionary = keep_limits.get(current_planet, {})
+	_fold_moon_keep_limits()
+	var key: String = _inv_key(current_planet)
+	var limits: Dictionary = keep_limits.get(key, {})
 	if limit < 0.0:
 		limits.erase(compound)
 	else:
 		limits[compound] = limit
 	if limits.is_empty():
-		keep_limits.erase(current_planet)
+		keep_limits.erase(key)
 	else:
-		keep_limits[current_planet] = limits
+		keep_limits[key] = limits
 	_enforce_keep_limits()
 	if _inventory_page:
 		_inventory_page.set_inventory(current_planet, get_planet_data(current_planet))
@@ -6660,8 +6690,11 @@ func extraction_data(planet_name: String) -> Dictionary:
 		})
 	return {"rows": rows, "mine_rate": mine_rate, "focused": not focus.is_empty()}
 
-## Store a world's extraction allocation (weights are normalised by the panel).
+## Store a world's extraction allocation (weights are normalised by the panel).  An allocation
+## for no world is refused: it would be saved under "" and steer nothing.
 func set_extraction_focus(planet_name: String, weights: Dictionary) -> void:
+	if planet_name == "":
+		return
 	if weights.is_empty():
 		extraction_focus.erase(planet_name)
 	else:
@@ -6674,14 +6707,20 @@ func set_extraction_focus(planet_name: String, weights: Dictionary) -> void:
 ## stands on.  A world that can only cover part of its demand runs its whole fuel fleet at that
 ## fraction (and burns only that fraction), so power fades as the seams run dry rather than
 ## cutting out.  Sets _fuel_factor per planet and the live fuel-burning output for _combine_production.
+##
+## The off-world share of that output is what the link is offered (_combine_production), so it is
+## refreshed here too.  Left to the last rebuild, which may be many ticks old, the link carried
+## plants that had run dry and turned away fuel delivered since.
 func _consume_fuel(delta_days: float) -> void:
 	if _prod_dirty:
 		_recompute_production_cache()
 	if _cached_planet_fuel.is_empty():
 		_fuel_factor = {}
 		_live_fossil_energy = 0.0
+		_off_world_energy = _off_world_base_energy
 		return
 	var live: float = 0.0
+	var off_live: float = 0.0
 	var factors: Dictionary = {}
 	for planet_name: String in _cached_planet_fuel:
 		var demand: Dictionary = _cached_planet_fuel[planet_name]
@@ -6704,9 +6743,12 @@ func _consume_fuel(delta_days: float) -> void:
 				f = minf(f, float(ratio.get(fuel, 1.0)))
 			pfac[b_name] = f
 			live += float(rec["energy"]) * f
+			if planet_name != HOME_WORLD:
+				off_live += float(rec["energy"]) * f
 		factors[planet_name] = pfac
 	_fuel_factor = factors
 	_live_fossil_energy = live
+	_off_world_energy = _off_world_base_energy + off_live
 
 func _accumulate_emissions(delta_days: float) -> void:
 	# Per-planet emission rate (grams/game-day) from combustion plants.
@@ -6846,7 +6888,8 @@ func get_planet_data(planet_name: String) -> Dictionary:
 	var cap_mult: float = _capacity_scale(planet_name)
 	d["natural_capacity"]    = _natural_capacity(planet_name) * cap_mult
 	d["artificial_capacity"] = _artificial_capacity(planet_name) * cap_mult
-	d["keep_limits"] = (keep_limits.get(planet_name, {}) as Dictionary).duplicate()
+	_fold_moon_keep_limits()
+	d["keep_limits"] = (keep_limits.get(_inv_key(planet_name), {}) as Dictionary).duplicate()
 	d["food_stored"] = stored_food
 	d["food_demand"] = eat_rate
 	d["food_days"]   = (stored_food / eat_rate) if eat_rate > 0.0 else -1.0
@@ -6879,7 +6922,9 @@ func get_planet_data(planet_name: String) -> Dictionary:
 	# this the panel only showed the tiny building compute, missing the population.
 	var flops_per_person: float = evolution_ui.get_unlocked_compute_per_individual() \
 		if evolution_ui else 1.0e17
-	d["compute"] = d["compute"] + float(d["population"]) * flops_per_person
+	# A brownout curtails the minds and the machines alike, as it does the global figure in
+	# _combine_production.
+	d["compute"] = (d["compute"] + float(d["population"]) * flops_per_person) * _grid_ratio
 
 	var buildings_list: Array = []
 	for b_name in counts:
@@ -7023,7 +7068,8 @@ func _get_catalog_for_display() -> Array:
 			.get(b["name"], 1.0)), 0.0, 1.0)
 		entry["in_progress"] = _queued_count(current_planet, b["name"])
 		# How many more of it this world will take — BUILD_ROOM_UNLIMITED for everything with
-		# no "max_count", so the panel's batch buttons can compare against it unconditionally.
+		# no "max_count" and no swarm slot to fill, so the panel's batch buttons can compare
+		# against it unconditionally.
 		entry["build_room"] = build_room(current_planet, str(b["name"]))
 		# Current stockpile (on this planet) of each cost resource so the panel can
 		# dim the ones the player can't yet afford here.
@@ -7109,7 +7155,8 @@ func _fits_body(building: Dictionary, planet_name: String) -> bool:
 	var allowed: Array = building.get("allowed_types", [])
 	return allowed.is_empty() or allowed.has(str(PLANET_TYPES.get(planet_name, "rocky")))   # moons → rocky
 
-## Stand-in for "no cap at all", which is every structure in the catalogue but one.  Returned
+## Stand-in for "no cap at all", which is every structure in the catalogue but the Shkadov
+## Mirror and the swarm's arrays.  Returned
 ## as a number rather than handled with a special case so every caller can just compare against
 ## how many it wants to build; it is far larger than any batch the panel offers.
 const BUILD_ROOM_UNLIMITED: int = 1 << 24
@@ -7124,11 +7171,19 @@ const BUILD_ROOM_UNLIMITED: int = 1 << 24
 ## A queued RETROFIT is deliberately NOT counted: an upgrade consumes the structure it replaces
 ## rather than adding one (see _complete_build), so the copy it will eat is already in the tally
 ## and counting the job as well would read the family as over its cap while it is being levelled.
+##
+## A swarm array is bounded by the swarm's lanes as well: as many as the slots left will hold,
+## the same swarm_room() try_build refuses on.  Without it the catalogue offered the Build
+## buttons on a full swarm and every press did nothing.
 func build_room(planet_name: String, building_name: String) -> int:
 	var def: Dictionary = _find_building_def(building_name)
+	var room: int = BUILD_ROOM_UNLIMITED
+	var panels: int = int(def.get("swarm_panels", 0))
+	if panels > 0:
+		room = swarm_room() / panels
 	var cap: int = int(def.get("max_count", 0))
 	if cap <= 0:
-		return BUILD_ROOM_UNLIMITED
+		return room
 	var base: String = str(def.get("base_name", building_name))
 	var spoken_for: int = 0
 	for tier: String in BuildingData.tiers(base):
@@ -7138,7 +7193,7 @@ func build_room(planet_name: String, building_name: String) -> int:
 			continue
 		if str(_find_building_def(str(job.get("building", ""))).get("base_name", "")) == base:
 			spoken_for += 1
-	return maxi(0, cap - spoken_for)
+	return mini(room, maxi(0, cap - spoken_for))
 
 ## Attempt to build one `building_name` on `planet_name`.  Returns true on success,
 ## false if it's invalid, research-locked, or unaffordable (the automation executor

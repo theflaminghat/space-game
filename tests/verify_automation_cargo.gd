@@ -35,15 +35,9 @@ func _run() -> void:
 	# ── Automation runs on BOTH clocks ──
 	# The whole point of a standing order is unattended operation, which is exactly what fast
 	# mode is for; a rule that stops when the clock speeds up is a rule that never runs when it
-	# is wanted.
-	var src: String = FileAccess.get_file_as_string("res://Game.gd")
-	var fast_at: int = src.find("func _on_years_advanced_fast")
-	check(fast_at > 0, "the fast-mode entry point is there")
-	var fast_body: String = src.substr(fast_at, 3000)
-	check(fast_body.find("_process_automation()") >= 0,
-		"and it drives automation, not only the day clock")
-
-	# Measured, not only read: a rule that can afford itself launches on a fast tick.
+	# is wanted.  It is driven from _process's per-frame game-day block, which runs on the fast
+	# clock too, so a real fast frame is what is driven here.  (The year hook used to call it as
+	# well, which ran every rule twice on a frame that crossed a year.)
 	g._automation_rules = [{
 		"id": 1, "type": "launch", "mission": "Research Probe", "origin": "earth",
 		"target": "mars", "fuel": str((MissionData.FUELS[0] as Dictionary)["id"]),
@@ -52,25 +46,40 @@ func _run() -> void:
 	g._add_stockpile("Rocket", 1.0e14, "earth")
 	for f in MissionData.FUELS:
 		g._add_stockpile(str((f as Dictionary)["id"]), 1.0e14, "earth")
-	var before: int = g.active_launches.size()
-	g._on_years_advanced_fast(1)
-	check(g.active_launches.size() > before,
-		"a fast tick starts what the fleet is short of: %d -> %d" % [
-			before, g.active_launches.size()])
-	# And it is blurred-planet territory, which is the state this was reported in.
-	# Set and checked with no frames in between: _update_timescale re-derives seconds_per_day
-	# from the player's chosen multiplier every year, so a rate poked in by hand does not
-	# survive a tick, and the first version of this check was reading the restored value.
+	# Blurred-planet territory, which is the state this was reported in.  Set through the
+	# player's multiplier as well: _update_timescale re-derives seconds_per_day from it every
+	# year, so a rate poked in by hand alone does not survive the frame.
 	ss.paused = false
 	ss.ui_paused = false
+	g._user_speed_mult = 1000.0
 	ss.seconds_per_day = ss.TIMESCALE_BASE / 1000.0
+	check(ss.seconds_per_day < g.FAST_THRESHOLD, "this is the fast clock")
 	check(not ss.orbits_resolvable(),
 		"at this rate the planets are drawn as blurs (x%.0f)" % ss.speed_multiplier())
-	var mid: int = g.active_launches.size()
+	var before: int = g.active_launches.size()
+	g.time_accum = 0.0
+	g._process(ss.seconds_per_day * 365.25 * 1.5)
+	check(g.active_launches.size() > before,
+		"a fast frame starts what the fleet is short of: %d -> %d" % [
+			before, g.active_launches.size()])
+	# Counted by id: the next frame crosses another year, and the first probe's flight to Mars
+	# is shorter than that, so it lands in the same frame the next one leaves.
+	var seen: Dictionary = {}
+	for l: Dictionary in g.active_launches:
+		seen[int(l.get("id", -1))] = true
 	g._automation_rules[0]["keep"] = 6
-	g._on_years_advanced_fast(1)
-	check(g.active_launches.size() > mid,
-		"and automation still fires there: %d -> %d" % [mid, g.active_launches.size()])
+	# The year just crossed may have raised an event card, which pauses the game.
+	ss.paused = false
+	ss.ui_paused = false
+	paused = false
+	g.time_accum = 0.0
+	g._process(ss.seconds_per_day * 365.25 * 1.5)
+	var started: int = 0
+	for l: Dictionary in g.active_launches:
+		if not seen.has(int(l.get("id", -1))):
+			started += 1
+	check(started > 0, "and automation still fires there: %d started" % started)
+	g._user_speed_mult = 1.0
 	ss.seconds_per_day = ss.TIMESCALE_BASE
 
 	# ── A rule carries what it was told to carry ──

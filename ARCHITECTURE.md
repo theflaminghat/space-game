@@ -529,7 +529,9 @@ wrong number rather than a slower rebuild would not be worth having. Two backsto
   staleness is the light keeps its tally and redoes the per-kind pass, so that rebuild costs per
   kind, not per structure: 1.2 ms on the sandbox's 37 671 structures, against 8.4 ms for a
   recount. The swarm's power is rated in the same rebuild (`_bld_swarm`), and the grid and the
-  link both read that one figure.
+  link both read that one figure. The off-world fuel-burning plants are not: how well they are
+  fed changes with no rebuild, so `_consume_fuel` re-derives their share of `_off_world_energy`
+  every tick, and the link is offered what they make now.
 
 **A sum over a roster goes through `_planet_tally()`, never through the roster.** It hands back
 the cache's per-kind counts when the cache is clean and counts the list itself when it is dirty,
@@ -630,8 +632,10 @@ buildings gone from the build panel until it finished. `cancel_research()` retur
 upgrade to `UNLOCKED` rather than `AVAILABLE` for the same reason, and
 `_refresh_single_availability()` never reconsiders a node that is known.
 
-`tier` on a node is unrelated: that is DEPTH along the prerequisite chain, and it is what the
-cost surcharge is keyed on. The two axes share no vocabulary in the code deliberately.
+`tier` on a node is unrelated: that is DEPTH along the prerequisite chain — the longest path
+from a root, settled in topological order by `load_tree()` — and the encyclopedia's "tier N" is
+what reads it. The cost surcharge is keyed on the same depth as laid out (the node's column,
+`position.x`, in `ResearchTreeData`). The two axes share no vocabulary in the code deliberately.
 
 Levels are saved. A save written before they existed carries no `level`, and every node it
 records as unlocked was taken exactly once — so `load_state()` reads the state as the level, and
@@ -882,7 +886,9 @@ direction — and the player's own emissions become a counterweight.
 The Shkadov thruster is **one structure** — `"max_count": 1` in `buildings.gd`, enforced by
 `Game.build_room()` and counted across the **whole family**, because the tiers are separate
 catalogue entries and a cap read per entry would let the player stand three mirrors by building
-one of each size. It is the only capped structure in the game; everything else returns
+one of each size. It is the only capped structure in the game. The swarm's arrays are bounded
+too, by the lanes rather than a cap: `build_room()` gives them `swarm_room()` divided by the
+panels one array is, the same room `try_build` refuses on. Everything else returns
 `BUILD_ROOM_UNLIMITED`. A queued **retrofit** is deliberately not counted, because an upgrade
 consumes the structure it replaces rather than adding one.
 
@@ -1182,8 +1188,10 @@ therefore stopped the moment the game switched to fast mode — which is also th
 planets stop being drawn as bodies and become blurs, so the two looked connected and neither was
 intended. Flights already out went on landing (`_process_launch_arrivals` *was* in the fast
 path), so it read as the rules having run out of things to do rather than having stopped being
-asked. It is now driven from both. One launch per tick either way: the executor retries, so a
-fast tick crossing a million years still only starts what the fleet is short of.
+asked. It is now driven from `_process`'s per-frame game-day block, which runs on both clocks,
+and from nowhere else: a second call from `_on_years_advanced_fast` ran every rule twice on a
+fast frame that crossed a year. One launch per tick either way: the executor retries, so a fast
+tick crossing a million years still only starts what the fleet is short of.
 
 **A standing Supply Run flew empty for ever.** The rule had no manifest and `_auto_launch` had
 nothing to pass — the same launch, the same cost, nothing delivered, which is the quietest kind

@@ -237,16 +237,23 @@ func _run() -> void:
 		page.set_planet_info(d1)
 		check(page._disasm_label != null and page._disasm_label.visible,
 			"and shows the line while a world is being lifted")
-		var f1: float = page._last_fraction
-		# Take a real bite, then push again: the composition list must rebuild.
+		var row_key: String = ""
+		for k: String in page._comp_mass_labels:
+			row_key = k
+			break
+		check(row_key != "", "the composition is listed")
+		var t1: String = str((page._comp_mass_labels[row_key] as Label).text) if row_key != "" else ""
+		# Take a real bite, then push again: the masses listed must follow it.
 		var vcomp: Dictionary = g._body_composition("venus")
 		for layer: String in vcomp:
 			for compound: String in (vcomp[layer] as Dictionary):
 				g._record_removed("venus", layer, compound,
 					float((vcomp[layer] as Dictionary)[compound]) * 0.5)
 		page.set_planet_info(g.get_planet_data("venus"))
-		check(page._last_fraction < f1 - 0.1,
-			"and the list follows the world down: %.3f -> %.3f" % [f1, page._last_fraction])
+		var lbl: Label = page._comp_mass_labels.get(row_key, null)
+		var t2: String = str(lbl.text) if lbl != null else ""
+		check(t2 != "" and t2 != t1,
+			"and the list follows the world down: %s %s -> %s" % [row_key, t1, t2])
 
 	print("FAILS: %d" % fails)
 	quit()

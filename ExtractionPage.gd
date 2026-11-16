@@ -144,8 +144,8 @@ func _rebuild(rows: Array) -> void:
 ## One compound was dragged: give it what it asked for and take the difference proportionally
 ## out of everything else, so the allocation still sums to 100%.
 func _on_slider_changed(value: float, compound: String) -> void:
-	if _rebalancing:
-		return
+	if _rebalancing or _planet == "":
+		return     # no world is bound, so there is nobody to send an allocation for
 	var want: float = clampf(value / 100.0, 0.0, 1.0)
 	var others: float = 0.0
 	for c: String in _weights:
@@ -197,8 +197,14 @@ func _refresh_labels() -> void:
 			% Units.format_si(_mine_rate, "g")
 
 ## Drop the allocation and go back to taking whatever the ground gives.
+##
+## The page lets go of the world BEFORE it says so.  Game answers the signal by pushing the
+## world's picture straight back, and only a page bound to no world rebuilds from that; the
+## other way round the push found the same world bound, kept the old sliders, and a paused game
+## never pushed again.
 func _on_reset_pressed() -> void:
-	if _planet == "":
+	var planet: String = _planet
+	if planet == "":
 		return
-	focus_changed.emit(_planet, {})
 	_planet = ""   # force a rebuild from crustal abundance on the next push
+	focus_changed.emit(planet, {})

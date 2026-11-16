@@ -160,17 +160,19 @@ func apply_counts(catalog: Array) -> void:
 		r["upgrade_open"] = bool(building.get("upgrade_open", can_up))
 		r["upgrade_cost"] = building.get("upgrade_cost", {})
 		r["upgrade_free"] = free
-		# A capped family runs out of room as it is built, so the "+" buttons have to be patched
-		# here too — everything else leaves them as _populate set them.
+		# A capped family runs out of room as it is built, and a swarm array as the swarm fills,
+		# launched satellites included, so the "+" buttons have to be patched here too —
+		# everything else leaves them as _populate set them.
 		var cap: int = int(r.get("max_count", 0))
 		var room: int = int(building.get("build_room", 1 << 24))
+		var bounded: bool = cap > 0 or int(building.get("swarm_panels", 0)) > 0
 		for i in range(BATCH_SIZES.size()):
 			var n: int = int(BATCH_SIZES[i])
 			if i < dem.size():
 				(dem[i] as Button).disabled = count - n < int(r["min_count"])
 			if i < ups.size():
 				(ups[i] as Button).disabled = not can_up or free < n
-			if cap > 0 and i < bld.size():
+			if bounded and i < bld.size():
 				(bld[i] as Button).disabled = not bool(r.get("available", true)) \
 					or not bool(r.get("buildable", true)) or n > room
 		var cap_lbl: Label = r.get("cap_label", null)
@@ -394,7 +396,7 @@ func _add_tier_block(parent: VBoxContainer, building: Dictionary, show_level: bo
 	var min_count: int  = building.get("min_count", 0)
 	var max_count: int  = building.get("max_count", 0)
 	# How many more of this family the world will take — Game.BUILD_ROOM_UNLIMITED for anything
-	# with no cap, which is everything but the Shkadov Mirror.
+	# with no cap, which is everything but the Shkadov Mirror and the swarm's arrays.
 	var room:      int  = int(building.get("build_room", 1 << 24))
 	var dimmed:    bool = not available and count == 0
 

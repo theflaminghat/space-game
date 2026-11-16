@@ -21,10 +21,11 @@ var _construction_label: Label = null
 # Composition section (replaces the Tree node at runtime).
 var _composition_scroll:    ScrollContainer = null
 var _disasm_label:          Label           = null
-## How much of the body was left when the composition list was last built, so a world being
-## taken apart rebuilds it as it shrinks rather than showing what it used to be made of.
-var _last_fraction:         float           = 1.0
 var _composition_container: VBoxContainer   = null
+## "layer|formula" → the mass label of that row, so each push patches the masses in place.
+## Mines and disassembly eat the layers continuously; a list rebuilt only when the body changed
+## went on showing what the crust held when the tab was opened.
+var _comp_mass_labels:      Dictionary      = {}
 
 # ── Change-detection state ────────────────────────────────────────────────────
 ## Planet name the panel was last fully built for.  When this changes the composition
@@ -383,15 +384,14 @@ func set_planet_info(data: Dictionary) -> void:
 			_construction_label.modulate = UIPalette.WARN
 			_construction_label.show()
 
-	# What a body is made of USED to be static, so this rebuilt only when the planet changed.
-	# Disassembly makes it move, so the fraction left is part of the test — otherwise a world
-	# being eaten shows the composition it had when the player opened the tab.
+	# Rebuilt when the body or the set of compounds changes; otherwise every mass is patched in
+	# place, on the same throttled pass as the rest of the page.  Patching keeps the layers the
+	# player has opened open.
 	var dis: Dictionary = data.get("disassembly", {}) as Dictionary
-	var frac: float = float(dis.get("fraction", 1.0))
-	if planet_name != _last_planet or absf(frac - _last_fraction) > 0.0005:
+	var comp: Dictionary = data.get("composition_g", {})
+	if planet_name != _last_planet or not _patch_composition(comp):
 		_last_planet = planet_name
-		_last_fraction = frac
-		_rebuild_composition(data.get("composition_g", {}))
+		_rebuild_composition(comp)
 	_set_disassembly(dis)
 	# Visibility is managed by the parent TabContainer / Game (this is a tab page now).
 
@@ -425,7 +425,7 @@ func _set_disassembly(dis: Dictionary) -> void:
 
 func clear_planet_info() -> void:
 	_last_planet = ""
-	_last_fraction = 1.0
+	_comp_mass_labels.clear()
 	if _disasm_label:
 		_disasm_label.hide()
 	planet_name_label.text = "No Planet Selected"
@@ -444,7 +444,27 @@ func clear_planet_info() -> void:
 	hide()
 
 
+## Write `composition`'s masses into the rows already built.  False when the rows do not match
+## it compound for compound, in which case nothing is written and the caller rebuilds.
+func _patch_composition(composition: Dictionary) -> bool:
+	var n: int = 0
+	for layer_key: String in LAYER_ORDER:
+		var compounds: Dictionary = composition.get(layer_key, {}) as Dictionary
+		for formula: String in compounds:
+			if not _comp_mass_labels.has(layer_key + "|" + formula):
+				return false
+			n += 1
+	if n != _comp_mass_labels.size():
+		return false
+	for layer_key: String in LAYER_ORDER:
+		var compounds: Dictionary = composition.get(layer_key, {}) as Dictionary
+		for formula: String in compounds:
+			(_comp_mass_labels[layer_key + "|" + formula] as Label).text = \
+				Units.format_si(float(compounds[formula]), "g")
+	return true
+
 func _rebuild_composition(composition: Dictionary) -> void:
+	_comp_mass_labels.clear()
 	for child in _composition_container.get_children():
 		child.queue_free()
 
@@ -491,7 +511,9 @@ func _rebuild_composition(composition: Dictionary) -> void:
 		for pair: Array in pairs:
 			var formula: String = pair[0] as String
 			var mass: float     = pair[1] as float
-			content.add_child(_compound_row(formula, Units.format_si(mass, "g"), "", Color.WHITE))
+			var row: HBoxContainer = _compound_row(formula, Units.format_si(mass, "g"), "", Color.WHITE)
+			_comp_mass_labels[layer_key + "|" + formula] = row.get_child(1).get_child(0)
+			content.add_child(row)
 			content.add_child(_thin_sep())
 
 

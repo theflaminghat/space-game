@@ -21,15 +21,21 @@ const PLANETS: Array = [
 	"Jupiter", "Saturn", "Uranus", "Neptune",
 ]
 ## Slider operates in log₁₀ space so each position is an equal *ratio* step.
-## LOG_MIN = -3  →  0.001×   |   LOG_MAX = 12  →  1 000 000 000 000×
-## LOG_STEP = 0.05  →  each tick ≈ ×1.12  (20 ticks per decade, 300 across the range).
-## The ceiling tracks Units.MASS_SCALE: one Mine yields 10 000 t/day, so a line that can
-## actually consume a mining operation has to reach millions of tonnes per day.
+## LOG_MIN = -3  →  0.001×   |   LOG_MAX = 20  →  1e20×
+## LOG_STEP = 0.05  →  each tick ≈ ×1.12  (20 ticks per decade).
 ## A rate of 1× is exactly one gram of product per game-day (see RecipeData.scale), so the
-## multiplier reads directly as output mass — 5 000× is 5 kg/day.  Twelve decades is a lot of
-## travel for a slider, so the readout beside it is editable: type an exact figure instead.
+## multiplier reads directly as output mass — 5 000× is 5 kg/day.
+##
+## The ceiling is set by FOOD, the largest flows in the game.  The 1945 harvest alone is a
+## 3.6e12 g/day wheat line, and a world's people eat 2 kg a day each with no cap on how many it
+## can house: 1e20 g/day feeds fifty million billion.  A world's capacity would be the natural
+## bound, but it moves with staffing every tick, and re-ranging a slider under a job clamps the
+## job's rate.  A rate past either end is kept as typed and widens that row's slider instead.
+##
+## Twenty-three decades is a lot of travel for a slider, so the readout beside it is editable:
+## type an exact figure instead.  What is typed is what the job runs at — the slider only follows.
 const LOG_MIN:  float = -3.0
-const LOG_MAX:  float =  12.0
+const LOG_MAX:  float =  20.0
 const LOG_STEP: float =  0.05
 
 # ── Internal state ───────────────────────────────────────────────────────────────
@@ -47,8 +53,11 @@ var _recipe_menu:    MenuButton    = null   # dropdown with one submenu per cate
 var _selected_recipe_name: String  = ""     # source of truth for the current pick
 var _cat_submenus:   Array         = []      # category PopupMenu nodes, freed on rebuild
 var _rate_slider:    HSlider      = null
+## The new-job form's exact rate.  The slider's position is quantised to its step, so a typed
+## figure is held here rather than read back off the slider.
+var _form_rate:      float        = 1.0
 ## Editable rate readout — typing an exact multiplier is the practical way to hit a precise
-## figure now that the slider spans twelve decades.
+## figure now that the slider spans twenty-three decades.
 var _rate_label:     LineEdit     = null
 var _add_button:     Button       = null
 var _job_list:       VBoxContainer = null
@@ -78,14 +87,24 @@ var _mc_state:       Dictionary   = {}
 static func _log_to_rate(log_val: float) -> float:
 	return pow(10.0, log_val)
 
-## Actual multiplier → slider position (log₁₀), clamped to valid range.
-static func _rate_to_log(rate: float) -> float:
-	return clampf(log(maxf(rate, 1e-6)) / log(10.0), LOG_MIN, LOG_MAX)
+## Put `slider` at `rate` without emitting value_changed, widening its range first if the rate
+## lies past either end.  The caller has already stored the exact rate; the slider is only
+## brought to where it is, so a figure off the scale is never cut back to the scale's end.
+static func _place_slider(slider: HSlider, rate: float) -> void:
+	var lv: float = log(maxf(rate, 1e-12)) / log(10.0)
+	if lv > slider.max_value:
+		slider.max_value = ceilf(lv)
+	if lv < slider.min_value:
+		slider.min_value = floorf(lv)
+	slider.set_value_no_signal(lv)
 
 ## The rate box is an editable field, so it holds the RAW multiplier and nothing else — no SI
 ## prefix, no "×".  What it shows is exactly what you could type back in: "0.001", "1", "2500",
 ## "1000000000".  Trailing zeros are trimmed so the field stays readable at any magnitude.
 static func _fmt_rate(rate: float) -> String:
+	# Past what "%d" can print, or below what four decimals can; _parse_rate reads either back.
+	if rate >= 1.0e15 or rate < 1.0e-3:
+		return String.num_scientific(rate)
 	if rate >= 1.0 and rate == floorf(rate):
 		return "%d" % int(rate)                 # whole numbers print without a decimal point
 	var s: String = "%.4f" % rate
@@ -169,7 +188,9 @@ func set_planet(planet: String) -> void:
 		return
 	_active_planet = p
 	if _title_label:
-		_title_label.text = "Manufacturing — %s" % p.capitalize()
+		# A moon by its own name, the rule Game._body_display_name applies: its id capitalised
+		# read "Earth Moon 0".
+		_title_label.text = "Manufacturing — %s" % str(PlanetData.MOON_NAMES.get(p, p.capitalize()))
 	_rebuild_job_list()
 	_update_mc_label()
 
@@ -281,9 +302,10 @@ func _build_ui() -> void:
 	_rate_label.text_submitted.connect(func(txt: String) -> void:
 		var v: float = _parse_rate(txt)
 		if v > 0.0:
-			_rate_slider.value = _rate_to_log(v)   # emits value_changed → refreshes the preview
-		else:
-			_rate_label.text = _fmt_rate(_log_to_rate(_rate_slider.value))
+			_form_rate = v
+			_place_slider(_rate_slider, v)
+			_update_io_preview()
+		_rate_label.text = _fmt_rate(_form_rate)
 		_rate_label.release_focus())
 	rate_row.add_child(_rate_label)
 	form.add_child(rate_row)
@@ -470,7 +492,7 @@ func _update_io_preview() -> void:
 		_inputs_label.text  = "—"
 		_outputs_label.text = "—"
 		return
-	var rate: float = _log_to_rate(_rate_slider.value) if _rate_slider else 1.0
+	var rate: float = _form_rate
 	# Preview the NORMALISED flow so it matches what the job will actually move (1× = 1 g/day).
 	rate *= RecipeData.scale(recipe)
 	_inputs_label.text  = _fmt_flow(recipe.get("inputs",  {}), rate)
@@ -615,7 +637,7 @@ func _add_job_row(job: Dictionary) -> void:
 	slider.min_value = LOG_MIN
 	slider.max_value = LOG_MAX
 	slider.step      = LOG_STEP
-	slider.value     = _rate_to_log(rate)   # store position in log₁₀ space
+	_place_slider(slider, rate)   # position in log₁₀ space; the job keeps its exact rate
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider_row.add_child(slider)
 
@@ -628,9 +650,13 @@ func _add_job_row(job: Dictionary) -> void:
 	rate_lbl.text_submitted.connect(func(txt: String) -> void:
 		var v: float = _parse_rate(txt)
 		if v > 0.0:
-			slider.value = _rate_to_log(v)   # emits value_changed → updates job + flow labels
+			# The typed figure is the job's rate, exactly.  Routed through the slider it came back
+			# rounded to a slider step, or cut to the slider's end; and a figure past the end of a
+			# slider already there changed nothing at all while the field went on showing it.
+			_place_slider(slider, v)
+			_set_job_rate(job_id, v)
 		else:
-			rate_lbl.text = _fmt_rate(_log_to_rate(slider.value))
+			rate_lbl.text = _fmt_rate(_job_rate(job_id))
 		rate_lbl.release_focus())
 	slider_row.add_child(rate_lbl)
 	_job_rate_labels[job_id] = rate_lbl
@@ -665,28 +691,40 @@ func _add_job_row(job: Dictionary) -> void:
 
 	# Wire slider — convert log position → real rate, then update everything.
 	slider.value_changed.connect(func(log_val: float) -> void:
-		var actual_rate := _log_to_rate(log_val)
-		# Update stored rate
-		for j: Dictionary in _jobs:
-			if int(j.get("id", -1)) == job_id:
-				j["rate"] = actual_rate
-				break
-		# Update readout and flow labels
-		rate_lbl.text = _fmt_rate(actual_rate)
-		if _job_work_labels.has(job_id):
-			(_job_work_labels[job_id] as Label).text = _fmt_work(recipe, actual_rate)
-		if not recipe.is_empty():
-			if _job_out_labels.has(job_id):
-				(_job_out_labels[job_id] as Label).text = "→ " + _fmt_flow(recipe.get("outputs", {}), actual_rate * norm)
-			if _job_in_labels.has(job_id):
-				(_job_in_labels[job_id] as Label).text = "← " + _fmt_flow(recipe.get("inputs", {}), actual_rate * norm)
-		production_changed.emit(_jobs.duplicate(true))
-	)
+		_set_job_rate(job_id, _log_to_rate(log_val)))
 
 	# No separator node between cards: the list's children have to be cards and nothing else,
 	# so a live drag can reorder them with move_child() and have the indices line up.  The gap
 	# is the container's own separation, and each card's handle bar draws its own edge.
 	_job_list.add_child(card)
+
+## A job's stored rate (1.0 when the id is unknown).
+func _job_rate(job_id: int) -> float:
+	for j: Dictionary in _jobs:
+		if int(j.get("id", -1)) == job_id:
+			return float(j.get("rate", 1.0))
+	return 1.0
+
+## Store a job's rate and bring its readout and flow labels to match.  The one place a rate is
+## written, so the slider and the typed field cannot leave the job and the field disagreeing.
+func _set_job_rate(job_id: int, rate: float) -> void:
+	var recipe: Dictionary = {}
+	for j: Dictionary in _jobs:
+		if int(j.get("id", -1)) == job_id:
+			j["rate"] = rate
+			recipe = _find_recipe(str(j.get("recipe", "")))
+			break
+	if _job_rate_labels.has(job_id):
+		(_job_rate_labels[job_id] as LineEdit).text = _fmt_rate(rate)
+	if _job_work_labels.has(job_id):
+		(_job_work_labels[job_id] as Label).text = _fmt_work(recipe, rate)
+	if not recipe.is_empty():
+		var norm: float = RecipeData.scale(recipe)
+		if _job_out_labels.has(job_id):
+			(_job_out_labels[job_id] as Label).text = "→ " + _fmt_flow(recipe.get("outputs", {}), rate * norm)
+		if _job_in_labels.has(job_id):
+			(_job_in_labels[job_id] as Label).text = "← " + _fmt_flow(recipe.get("inputs", {}), rate * norm)
+	production_changed.emit(_jobs.duplicate(true))
 
 func _find_recipe(recipe_name: String) -> Dictionary:
 	for r in RecipeData.RECIPES:
@@ -704,7 +742,8 @@ func _on_recipe_picked(recipe_idx: int) -> void:
 		_update_io_preview()
 
 func _on_rate_changed(value: float) -> void:
-	_rate_label.text = _fmt_rate(_log_to_rate(value))
+	_form_rate = _log_to_rate(value)
+	_rate_label.text = _fmt_rate(_form_rate)
 	_update_io_preview()
 
 func _on_add_pressed() -> void:
@@ -720,7 +759,7 @@ func _on_add_pressed() -> void:
 		"id":     _next_id,
 		"recipe": recipe["name"],
 		"planet": _active_planet,
-		"rate":   _log_to_rate(_rate_slider.value),
+		"rate":   _form_rate,
 	}
 	_next_id += 1
 	_jobs.append(job)

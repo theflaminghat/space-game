@@ -28,6 +28,26 @@ const PLANET_EPITHET: Dictionary = {
 	"uranus":  "uranian",
 	"neptune": "neptunian",
 	"asteroid_belt": "belter",
+	# Solar orbit: the habitats that ring the Sun itself.
+	"sun":     "helian",
+	# The named moons, by id (PlanetData.MOON_NAMES).
+	"earth_moon_0":   "selenian",
+	"mars_moon_0":    "phobian",
+	"mars_moon_1":    "deimian",
+	"jupiter_moon_0": "ionian",
+	"jupiter_moon_1": "europan",
+	"jupiter_moon_2": "ganymedean",
+	"jupiter_moon_3": "callistoan",
+	"saturn_moon_0":  "titanian",
+	"saturn_moon_1":  "rhean",
+	"saturn_moon_2":  "iapetian",
+	"saturn_moon_3":  "dionean",
+	"uranus_moon_0":  "titanean",
+	"uranus_moon_1":  "oberonian",
+	"uranus_moon_2":  "mirandan",
+	"neptune_moon_0": "tritonian",
+	"neptune_moon_1": "protean",
+	# Any other moon.
 	"moon":    "selenian",
 }
 
@@ -47,9 +67,11 @@ static func baseline() -> Dictionary:
 static func variant_id(planet: String) -> String:
 	return "homo_sapiens_" + planet
 
-## Human-readable epithet for a world (falls back to the raw name).  A moon's id is
-## "<planet>_moon_<n>", which no key here matches, so every moon is looked up as "moon".
+## Human-readable epithet for a world (falls back to the raw name).  A named moon has its own;
+## a moon with no entry is looked up as "moon".
 static func epithet_for(planet: String) -> String:
+	if PLANET_EPITHET.has(planet):
+		return str(PLANET_EPITHET[planet])
 	var key: String = "moon" if planet.find("_moon_") > 0 else planet
 	return str(PLANET_EPITHET.get(key, planet))
 

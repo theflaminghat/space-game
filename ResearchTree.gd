@@ -82,17 +82,25 @@ func load_tree(node_list: Array) -> void:
 		root.state = ResearchNode.State.AVAILABLE
 		root.tier = 0
 
-	var visited: Dictionary = {}
-	var queue: Array = roots.duplicate()
-	while not queue.is_empty():
-		var current: ResearchNode = queue.pop_front()
-		if visited.has(current.id):
-			continue
-		visited[current.id] = true
+	# Tier is the LONGEST path from a root, so each node is settled only once every prerequisite
+	# has been (a topological order).  A breadth-first walk that skipped visited nodes settled a
+	# node at its first, shallowest parent and never passed a later, deeper parent's raise on to
+	# its children: about half the tree read a tier too low in the encyclopedia.
+	var pending: Dictionary = {}      # id → prerequisites not yet settled
+	for node in nodes.values():
+		pending[node.id] = 0
+	for node in nodes.values():
+		for child_id in node.unlocks:
+			pending[child_id] = int(pending[child_id]) + 1
+	var frontier: Array = nodes.values().filter(func(n): return int(pending[n.id]) == 0)
+	while not frontier.is_empty():
+		var current: ResearchNode = frontier.pop_back()
 		for child_id in current.unlocks:
 			var child: ResearchNode = nodes[child_id]
 			child.tier = max(child.tier, current.tier + 1)
-			queue.append(child)
+			pending[child_id] = int(pending[child_id]) - 1
+			if int(pending[child_id]) == 0:
+				frontier.append(child)
 
 	_refresh_all_availability()
 	_recompute_boosts()
