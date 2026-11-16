@@ -571,8 +571,8 @@ static func set_galaxy_seed(v: int) -> void:
 ## million then kept every star formed in between, the later telescopes' reach and Sol where it
 ## had been later on — 7 972 stars against 6 536, and unborn stars to aim at.  The standing field
 ## and the future pool are pure functions of the seed, so the field only loses its newborns and
-## the pool is re-entered from the start; Game admits what has formed by the loaded year on its
-## next tick, and pushes the range and Sol's position back up the same way.
+## the pool is re-entered from the start; Game.load_game admits what had formed by the loaded
+## year, and puts the range and Sol's position back, before the loaded run is shown.
 static func _reset_run_sky() -> void:
 	if not _proc_stars.is_empty() and _born_count > 0:
 		_proc_stars = _proc_stars.filter(func(s: Dictionary) -> bool: return not s.has("born"))

@@ -729,6 +729,19 @@ func compute_anchor_year() -> float:
 	var k: float = round((float(SolarSystem.current_year) - base) / period_years)
 	return base + k * period_years
 
+## Put the body where the calendar says it is (Game._sync_bodies_to_date): the orbit at the
+## fractional year `y`, and for the star, its look for SolarSystem.current_year.
+##
+## The star's look matters to more than the picture: everything in solar orbit hangs off its
+## scale, and on a fresh scene that scale was set in _ready from the year the autoload still
+## held from the last run.  A carrier respawned by a load before the first frame repainted it
+## aimed at a berth around a Sun sixteen times the size.
+func sync_to_date(y: float) -> void:
+	if type == Type.STAR:
+		_sun_last_year = SolarSystem.current_year
+		_update_sun_appearance(_sun_last_year)
+	_snap_to_year(y)
+
 
 func _process(delta: float) -> void:
 	# Build orbit line once on the first frame — the scene tree is fully settled

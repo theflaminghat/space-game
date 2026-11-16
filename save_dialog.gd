@@ -37,7 +37,15 @@ static func slot_path(slot: String) -> String:
 	return SAVE_DIR + clean + ".json"
 
 
-## Every save already on disk, by name, sorted.
+## Whether a name is the sandbox slot, which StartMenu regenerates every time it opens and so is
+## no place to keep a run.  Case-blind, because on a case-insensitive filesystem "Sandbox_1945"
+## is the same file.
+static func is_reserved(slot: String) -> bool:
+	return sanitise(slot).to_lower() == SandboxSave.SLOT_NAME.to_lower()
+
+
+## Every save already on disk that can be saved over, by name, sorted.  The sandbox slot is left
+## out (is_reserved).
 static func existing_slots() -> Array:
 	var out: Array = []
 	var dir := DirAccess.open(SAVE_DIR)
@@ -48,7 +56,7 @@ static func existing_slots() -> Array:
 		var f: String = dir.get_next()
 		if f == "":
 			break
-		if not dir.current_is_dir() and f.ends_with(".json"):
+		if not dir.current_is_dir() and f.ends_with(".json") and not is_reserved(f.get_basename()):
 			out.append(f.get_basename())
 	dir.list_dir_end()
 	out.sort()
@@ -161,9 +169,13 @@ func close() -> void:
 ## Whether the name is usable, and whether using it would replace something.
 func _refresh_state() -> void:
 	var clean: String = sanitise(_name_edit.text)
-	_save_btn.disabled = clean == ""
+	_save_btn.disabled = clean == "" or is_reserved(clean)
 	if clean == "":
 		_status.text = "Enter a name."
+		_status.modulate = UIPalette.WARN
+		return
+	if is_reserved(clean):
+		_status.text = "\"%s\" is the generated sandbox and is rewritten at every start." % clean
 		_status.modulate = UIPalette.WARN
 		return
 	if FileAccess.file_exists(slot_path(clean)):

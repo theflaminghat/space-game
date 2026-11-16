@@ -342,9 +342,16 @@ func _run() -> void:
 	check(absf(SM.observation_range() - reach0) < 1.0e-3,
 		"the telescopes' later reach is gone: %s ly" % str(SM.observation_range()))
 	check(SM.loaded_tile() == home_t, "the patch is back about the origin")
+	# The load itself puts back the stars formed by then, so the next tick has none to admit: had
+	# it admitted them, it would have reported every one as newly formed.
+	var formed: int = 0
+	for s: Dictionary in SM.all_stars_full():
+		if s.has("born"):
+			formed += 1
+	check(formed == early.size(),
+		"the load admits exactly the stars formed by then: %d vs %d" % [formed, early.size()])
 	var readmitted: Array = SM.advance_star_formation(float(g.year))
-	check(readmitted.size() == early.size(),
-		"the next tick admits exactly the stars formed by then: %d vs %d" % [readmitted.size(), early.size()])
+	check(readmitted.is_empty(), "and the next tick admits none again: %d" % readmitted.size())
 	var unborn: int = 0
 	for s: Dictionary in SM.all_stars_full():
 		if float(s.get("born", 0.0)) > float(g.year):

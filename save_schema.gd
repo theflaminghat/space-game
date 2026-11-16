@@ -95,6 +95,10 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "setup_neighbours_total",   "kind": INT, "default": 6},
 	{"key": "setup_neighbours_hostile", "kind": INT, "default": 3},
 	{"key": "contact_doctrine", "custom": true},   # also pushed to the automation panel
+	# The setup screen's choices themselves, option id -> index, put back into GameSession on
+	# load so a restart after the run ends begins on its terms.  Custom because they live in
+	# GameSession, not here; an older save has none and restarts on the defaults.
+	{"key": "setup_choices",    "custom": true},
 
 	# ── Research, resources, industry ──
 	{"key": "research",           "custom": true},   # ResearchTree owns its own format
@@ -206,6 +210,11 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "comm_relays",           "kind": DICT_TRUE, "default": null},
 	{"key": "vn_orders",             "prop": "_vn_orders", "kind": DICT_DICT, "default": null},
 	{"key": "vn_seeds",              "custom": true},  # stored as keys; older saves fall back
+	# The swarm's work queues: lineages waiting to launch (only the part not yet worked through)
+	# and systems waiting for the nearest colony.  Custom because the first is written from a
+	# cursor and both are typed arrays; an older save has neither and starts them empty.
+	{"key": "vn_pending",            "custom": true},
+	{"key": "vn_freed",              "custom": true},
 	{"key": "vn_milestone_idx",      "prop": "_vn_milestone_idx", "kind": INT, "default": 0},
 
 	# ── The frontier ──

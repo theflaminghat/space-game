@@ -1357,15 +1357,46 @@ func _input(event: InputEvent) -> void:
 ## to the planet the player is currently viewing so that body keeps its exact
 ## position (no camera jump); the rest fall into their relative places for that year.
 func _prepare_snap_year() -> void:
+	# While orbits are drawn the bodies are at today's date, so a snap taken later (the speed
+	# raised past the blur while paused) holds them there rather than at the year's first day.
 	if SolarSystem.solar_system_active:
-		SolarSystem.snap_year = float(year)
+		SolarSystem.snap_year = year_continuous()
 		return
 	# Anchor to the planet being viewed.  Until the player picks one, current_planet
 	# is "" but the camera still defaults to Earth (camera_pivot.gd), so fall back to
 	# Earth here too — otherwise the homeworld jumps on the first post-cutoff pause.
 	var anchor: String = current_planet if current_planet != "" else "earth"
-	var p := get_node_or_null("WorldRoot/Planets/" + anchor) as Planet
+	# A moon rides on its planet and is not a Planet itself, so the planet is the anchor: holding
+	# the planet still holds the moon still.  Looked up as a planet, a moon found nothing and the
+	# snap fell back to the bare year, which moved the very body the camera was on.
+	if _is_moon(anchor):
+		anchor = _moon_parent(anchor)
+	var p := _body_node(anchor) as Planet
 	SolarSystem.snap_year = p.compute_anchor_year() if p else float(year)
+
+## Put every body where the calendar says it is: each Keplerian orbit at today's fractional date,
+## and the Sun drawn for the clock as it now stands.
+##
+## Between these calls an orbit is advanced only by frames.  It starts at the 1945 epoch when the
+## scene loads and stands still through fast mode, so without this a reloaded save, or a run
+## slowed back down, had its planets at the angles of some other date — and the launch-window
+## cost, flight time and automation launch rules all read those angles (_build_orbital_state).
+## Called once the clock is set, on a new run and a load, and whenever orbits are drawn again.
+func _sync_bodies_to_date() -> void:
+	var planets := get_node_or_null("WorldRoot/Planets")
+	if planets == null:
+		return
+	var y: float = year_continuous()
+	SolarSystem.snap_year = y   # and a frozen snap before the next pause holds them at it
+	for n: Node in planets.get_children():
+		if n is Planet:
+			(n as Planet).sync_to_date(y)
+
+## Orbits drawn again after fast mode take up the calendar's date rather than the spot each body
+## froze at, or was last snapped to for a pause.
+func _on_orbits_toggled() -> void:
+	if SolarSystem.solar_system_active:
+		_sync_bodies_to_date()
 
 func start_new_game() -> void:
 	# A new run is not the slot the last one was loaded from or saved to.  GameSession is an
@@ -1389,6 +1420,11 @@ func start_new_game() -> void:
 	galaxy_seed = randi()
 	StarMapPanel.set_galaxy_seed(galaxy_seed)
 	_star_index_size = -1   # a new seed keeps the catalogue size, so force the name index to rebuild
+	# A fresh run gets an untouched Sol, back where it began, before anything measures from it.
+	# The star is an autoload and still holds the last run's drift here: reset at the end of this
+	# function, it let _seed_star_factions date every neighbour from the old Sun's position, and
+	# after a long thrust their signals were thousands of years from reaching us.
+	SolarSystem.reset_star()
 	ResearchTree.load_tree(ResearchTreeData.build())
 	ResearchTree.resources = {
 		"science": 0.0,
@@ -1579,13 +1615,15 @@ func start_new_game() -> void:
 	_automation_rules = []
 	if sidebar and sidebar.automation_panel:
 		sidebar.automation_panel.load_rules([])
+		# The dropdown opens on its first entry, which is not the setup's doctrine, and picking the
+		# entry it already shows fires nothing — so the panel is told, as a load tells it.
+		sidebar.automation_panel.set_doctrine(contact_doctrine)
 	policies = PoliticsData.default_state()
 	_pop_cap_mult_cache = -1.0
 	game_over              = false
 	has_left_solar_system  = false
 	_speed_tiers_unlocked  = 0
 	set_speed_tier(settings_menu.get_default_speed_tier() if settings_menu else 0)
-	SolarSystem.reset_star()       # a fresh run gets an untouched Sol
 	_autosave_accum        = 0.0
 	_last_snapshot_year    = 1945
 	_people_ever_lived     = PEOPLE_EVER_LIVED_1945
@@ -1606,6 +1644,7 @@ func start_new_game() -> void:
 	SolarSystem.paused     = true
 	SolarSystem.set_solar_system_active(true)
 	_update_timescale()
+	_sync_bodies_to_date()
 	if game_over_screen:
 		game_over_screen.visible = false
 	if evolution_ui:
@@ -1695,6 +1734,7 @@ func _ready() -> void:
 	_setup_body_picker()
 	_setup_planet_tabs()
 	_restyle_menu_panels()
+	SolarSystem.active_changed.connect(_on_orbits_toggled)   # orbits resume at the calendar's date
 
 	if GameSession.should_load_on_start and GameSession.current_save_path != "":
 		var path: String = GameSession.current_save_path
@@ -5334,7 +5374,8 @@ func trigger_game_over(cause: String, description: String) -> void:
 ## start_new_game doesn't know about — planets the Sun had swallowed stayed hidden, the star
 ## lookup kept the previous galaxy's positions, panels kept their old state.  A fresh scene has
 ## none of that; the autoloads (research tree, star catalogue) are reset by start_new_game.
-## The setup-screen choices in GameSession carry over, so the new run uses the same terms.
+## The setup-screen choices in GameSession carry over, so the new run uses the same terms; a load
+## puts the loaded run's choices there, so that holds for a run that was loaded too.
 func _on_restart_requested() -> void:
 	SolarSystem.paused = false
 	SolarSystem.ui_paused = false
@@ -9610,14 +9651,21 @@ func refresh_star_map() -> void:
 	sidebar.star_map.set_arsenal(int(_player_item_count("Missile")), int(_player_item_count("Berserker")))
 	sidebar.star_map.set_vn_stock(int(_player_item_count("VNProbe")))
 	sidebar.star_map.set_year(float(year))
-	# Reveal procedural stars only within the player's observation reach: a naked-eye baseline,
-	# extended by telescope power (once Radio Astronomy is researched) and by the colony frontier
-	# (you can resolve stars around your colonies).  The range is monotonic — never un-sees a star.
-	#
-	# Scaled to the HOME CELL, which is about a thousand light-years across and now holds every
-	# individually-placed star there is.  The old 4 000 ly baseline was set against a catalogue
-	# spread over the whole disk; against this one it would hand the player the entire
-	# neighbourhood before the first telescope was built.
+	_push_observation_range()
+	sidebar.star_map.set_front(front_map_cells())
+	sidebar.star_map.set_held_regions(held_region_map_cells())
+	sidebar.star_map.set_colony_intel(_player_colony_intel())
+	sidebar.star_map.set_interstellar_unlocked(ResearchTree.is_unlocked("relativistic_navigation"))
+
+## Reveal procedural stars only within the player's observation reach: a naked-eye baseline,
+## extended by telescope power (once Radio Astronomy is researched) and by the colony frontier
+## (you can resolve stars around your colonies).  The range is monotonic — never un-sees a star.
+##
+## Scaled to the HOME CELL, which is about a thousand light-years across and now holds every
+## individually-placed star there is.  The old 4 000 ly baseline was set against a catalogue
+## spread over the whole disk; against this one it would hand the player the entire
+## neighbourhood before the first telescope was built.
+func _push_observation_range() -> void:
 	var obs_range: float = 200.0
 	obs_range = maxf(obs_range, _telescope_power() * 250.0)
 	for cs in colonized_stars:
@@ -9626,10 +9674,6 @@ func refresh_star_map() -> void:
 		var scopes: int = int(_colony_infra_at(str(cs))["telescopes"])
 		obs_range = maxf(obs_range, maxf(cd * 2.0, cd + float(scopes) * COLONY_TELESCOPE_REACH_LY))
 	StarMapPanel.set_observation_range(obs_range)
-	sidebar.star_map.set_front(front_map_cells())
-	sidebar.star_map.set_held_regions(held_region_map_cells())
-	sidebar.star_map.set_colony_intel(_player_colony_intel())
-	sidebar.star_map.set_interstellar_unlocked(ResearchTree.is_unlocked("relativistic_navigation"))
 
 ## What the star map should show: only DETECTED alien systems.  A detected system whose
 ## alignment the player hasn't confirmed by contact shows "unknown" (yellow); confirmed ones
@@ -11740,6 +11784,12 @@ func save_game(path: String = "") -> bool:
 	data["next_launch_id"]     = _next_launch_id
 	# Stored as a list of names: the values are all `true` and carry nothing.
 	data["vn_seeds"]           = _vn_seeds.keys()
+	# The swarm's two work queues.  Only the part of _vn_pending not yet worked through: the
+	# consumed head is history, and _vn_head does not survive a load.
+	data["vn_pending"]         = _vn_pending.slice(_vn_head)
+	data["vn_freed"]           = _vn_freed.duplicate()
+	# The setup screen's choices, so a restart after a load begins on the loaded run's terms.
+	data["setup_choices"]      = GameSession.setup.duplicate()
 	data["regions"]            = _regions
 	data["star_factions"]      = star_factions
 	data["alien_since"]        = _alien_since
@@ -11798,6 +11848,10 @@ func _rename_saved_buildings() -> void:
 		for job_v in (build_queue[pname] as Array):
 			if job_v is Dictionary and (job_v as Dictionary).has("building"):
 				job_v["building"] = BuildingData.renamed_building(str(job_v["building"]))
+			# What a retrofit consumes is named too: left under the old name, completion found
+			# nothing of that name in the renamed roster, removed nothing, and both tiers stood.
+			if job_v is Dictionary and (job_v as Dictionary).has("upgrade_from"):
+				job_v["upgrade_from"] = BuildingData.renamed_building(str(job_v["upgrade_from"]))
 
 ## Returns whether a save was actually loaded.  Every refusal comes before anything is touched,
 ## so false means the game is exactly as it was — which for _ready is a scene with no run in it.
@@ -11847,12 +11901,25 @@ func load_game(path: String = "") -> bool:
 	# to "the year we have just loaded" when an older save has no entry for them.
 	SaveSchema.decode(data, self, SolarSystem)
 	_invalidate_pop_parts()   # world_pop has just been replaced wholesale
+	# The setup screen's choices go back to GameSession with the run, because a restart after it
+	# ends begins on them (_on_restart_requested).  Left alone, they were whatever the setup screen
+	# last chose in this session.  A save from before they were kept restarts on the defaults.
+	GameSession.setup = {}
+	if data.get("setup_choices") is Dictionary:
+		for id: Variant in (data["setup_choices"] as Dictionary):
+			GameSession.setup[str(id)] = int((data["setup_choices"] as Dictionary)[id])
 
 	_refresh_launch_endpoints()       # the launch panels stop offering worlds that are gone
 	# The sky and the cluster patch go where the save's Sol is now, rather than waiting for the
 	# first year tick: set_galaxy_seed above ran before Sol's drift was decoded, so it built them
 	# about the origin, and a loaded run opens paused.
 	StarMapPanel.set_sol_frame(SolarSystem.sol_position(), float(year))
+	# And the stars that had formed by the save's year, which set_galaxy_seed has just dropped
+	# with the rest of the last run's sky.  Admitted here, not on the first year tick: until then a
+	# colony at a newborn star had no position, and that tick reported every one of them as newly
+	# formed, so the swarm was woken at thousands of systems it had settled or passed long ago.
+	# What the run itself still owed those stars is in the saved vn_freed.
+	StarMapPanel.advance_star_formation(float(year))
 
 	# A save written while Earth was one of its own colonies heals here.  The list is the
 	# civilisation's OTHER worlds — _home_worlds puts Earth at the front of it — so Earth
@@ -11947,9 +12014,11 @@ func load_game(path: String = "") -> bool:
 		if _migrated_arrays > 0:
 			solar_satellites_deployed = clampi(
 				solar_satellites_deployed + _migrated_arrays * 24, 0, _swarm_max())
-		# Guarantee Earth keeps at least one Biomass Burner (soft-lock guard).
+		# Guarantee Earth keeps at least one Biomass Burner (soft-lock guard) — while there is an
+		# Earth.  One the Sun has swallowed or that has been taken apart holds nothing, and a
+		# burner put there powered a world that is not there.
 		var _earth: Array = planet_buildings.get("earth", [])
-		if not _earth.has("Biomass Burner"):
+		if not _earth.has("Biomass Burner") and not _world_gone(HOME_WORLD):
 			_earth.append("Biomass Burner")
 			planet_buildings["earth"] = _earth
 
@@ -11984,6 +12053,17 @@ func load_game(path: String = "") -> bool:
 		# _vn_replicate simply finds them nothing to do.
 		for k: String in _vn_orders:
 			_vn_seeds[k] = true
+	# The work queues: lineages waiting to send their next generation, and systems freed by our
+	# weapons or newly formed that wait for the nearest colony.  Nothing rebuilds either.
+	# _vn_resume brings back a few seeds a pass, and a freed system lies inside settled space
+	# whose colonies left _vn_seeds when they ran out of targets, so one dropped here was never
+	# taken.  An older save has neither, and starts with both empty.
+	if data.get("vn_pending") is Array:
+		for k in data["vn_pending"]:
+			_vn_pending.append(str(k))
+	if data.get("vn_freed") is Array:
+		for k in data["vn_freed"]:
+			_vn_freed.append(str(k))
 	if sidebar and sidebar.automation_panel:
 		sidebar.automation_panel.set_doctrine(contact_doctrine)
 	_heat_alerted = false
@@ -12029,7 +12109,8 @@ func load_game(path: String = "") -> bool:
 			world_pop[str(cp)] = COLONY_SEED_POP
 		for cs in colonized_stars:
 			world_pop[str(cs)] = COLONY_SEED_POP
-	if not world_pop.has("earth"):
+	# Earth always has someone on it — unless there is no Earth.
+	if not world_pop.has("earth") and not _world_gone(HOME_WORLD):
 		world_pop["earth"] = MIN_POPULATION
 	stats["current_population"] = _total_population()
 	_regions = {}
@@ -12241,6 +12322,29 @@ func load_game(path: String = "") -> bool:
 	if sidebar and sidebar.automation_panel:
 		sidebar.automation_panel.load_rules(_automation_rules)
 
+	# A world that is gone holds nothing.  Engulfment used to take a world's people and colony
+	# status and leave its roster, build queue and switched-on counts, so a save from then holds a
+	# dead Mercury whose farms and data centres produce for the rest of the run.  Such a world is
+	# cleared here as it would be cleared now — after every holding has been loaded, so all of it
+	# goes.
+	var held: Dictionary = {}
+	for d: Dictionary in [planet_buildings, build_queue, active_buildings, world_pop]:
+		for b in d:
+			held[str(b)] = true
+	for cp in colonized_planets:
+		held[str(cp)] = true
+	for job in _production_jobs:
+		if job is Dictionary:
+			held[str((job as Dictionary).get("planet", ""))] = true
+	var dead_cleared: bool = false
+	for b: String in held:
+		if b != "" and _world_gone(b):
+			_clear_world_holdings(b)
+			dead_cleared = true
+	if dead_cleared:
+		_invalidate_pop_parts()
+		stats["current_population"] = _total_population()
+
 	# Asteroid-impact schedule (old saves: schedule a fresh one from the current year).
 	_next_impact_year = int(data.get("next_impact_year",
 		year + _roll_int("impact_schedule", IMPACT_GAP_MIN, IMPACT_GAP_MAX, year)))
@@ -12263,13 +12367,6 @@ func load_game(path: String = "") -> bool:
 	# the star's shade and mirror coverage among them, which left a loaded thruster inert and its
 	# aiming button hidden.
 	_recompute_production_cache()
-	_respawn_launch_craft()
-	# Pre-compute storage caps from loaded buildings so the first _process tick
-	# doesn't clamp resources below what the player's infrastructure supports.
-	_cached_storage_caps = _compute_storage_caps()
-	# The map's settled-tile cache is keyed on the year alone, and a load can land on the year it
-	# was last built for with a different galaxy behind it.
-	_tile_presence_year = -1
 	# The rungs the loaded year has reached are where the run starts, not something it has just
 	# earned.  _ready counted them at the scene's default year, so without this a far-future save
 	# announced its top speed as new on every load.
@@ -12278,7 +12375,23 @@ func load_game(path: String = "") -> bool:
 	# start_new_game, clamped to the rungs this year has reached — so "fastest unlocked" resumes a
 	# deep-time save at its fastest rather than at 1×, and the other settings resume at theirs.
 	set_speed_tier(settings_menu.get_default_speed_tier() if settings_menu else 0)
+	# The clock, and the bodies put at its date, before the craft are put back among them.  The
+	# Sun's size and the swarm's lanes are read off SolarSystem.current_year, which until here is
+	# whatever year the autoload last held: after a deep-time run a reloaded carrier aimed at a
+	# Sun sixteen times the size.
 	_update_timescale()
+	_sync_bodies_to_date()
+	_respawn_launch_craft()
+	# Pre-compute storage caps from loaded buildings so the first _process tick
+	# doesn't clamp resources below what the player's infrastructure supports.
+	_cached_storage_caps = _compute_storage_caps()
+	# The map's settled-tile cache is keyed on the year alone, and a load can land on the year it
+	# was last built for with a different galaxy behind it.
+	_tile_presence_year = -1
+	# The telescopes' reach goes back with the sky (StarMapPanel._reset_run_sky drops it).  It is
+	# otherwise pushed only while the star map is open, so which stars a loaded run could resolve
+	# hung on whether the player had opened the map yet.
+	_push_observation_range()
 	# Start paused so the player can orient before time begins running.
 	SolarSystem.paused = true
 	# The sandbox slot is regenerated every time the start menu opens, so a run loaded from it is
@@ -12732,6 +12845,14 @@ func _on_save_requested(slot: String) -> void:
 	if path == "":
 		if _save_dialog:
 			_save_dialog.set_result(false, "That is not a usable name.")
+		return
+	# The start menu writes the sandbox slot afresh every time it opens, so a run saved there —
+	# and every autosave after it, since saving names the run — would be replaced unannounced.
+	if SaveDialog.is_reserved(slot):
+		if _save_dialog:
+			_save_dialog.set_result(false,
+				"\"%s\" is the generated sandbox and is rewritten at every start. Choose another name." \
+					% SaveDialog.sanitise(slot))
 		return
 	var ok: bool = save_game(path)
 	if ok:
