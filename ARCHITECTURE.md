@@ -1261,7 +1261,11 @@ being asked. For strikes that check is belt-and-braces: `_can_intercept` already
 array, the charge and the projectile being a missile or a berserker swarm before the threat was
 ever raised, so a laser strike — which arrives with the light announcing it — is not something a
 rule can promise to stop. For asteroids, which are warned about whether or not a shot exists, the
-check is the whole of it.
+check is the whole of it. `_can_intercept`, `_raise_strike_threat` and `_auto_defend` all
+decline a target that is no longer there
+(`_strike_target_stands`: Earth unless it is gone, a colony while it is still ours), so a second
+projectile behind the one that destroyed a colony is neither offered nor paid for; it lands on
+empty space.
 
 ### Events that are places
 
@@ -1633,6 +1637,11 @@ across rather than 0.0156, and the Sun's are the same 0.060 as Jupiter's.
 for the whole run — its outermost lane stood at 8.367 and Mercury's own band reaches 0.573 inward
 from 8.578. Nothing measured it, because `verify_infra_band` compared the Sun's lanes against
 Mercury's *centre*. The tightest pair now has 1.32 world units of clear space.
+
+**The band grows with the Sun but does not shrink with it.** The Sun's lanes are children of the
+drawn star, so a star lifted lighter drew them inward, into the swarm's shell under about
+0.9 M☉. `Planet._sun_lane_hold()` scales them back up to the base size whenever the star is drawn
+smaller, the same floor the swarm takes in `init_planets._sun_visual_mult()`.
 
 **Moving the planets out does not help**, which is worth recording because it is the obvious
 first idea. `ORBIT_RADIUS_MULT` is the one lever on how far apart the bodies are, and the Dyson
@@ -2010,7 +2019,8 @@ trap rather than a decision, so the dialog quotes the figure Game then rolls aga
 
 **Rolled once, at launch, recorded on the mission.** Two reasons that are not interchangeable:
 the outcome has to survive a save, and a per-tick roll would turn a long flight from a risk into
-a certainty.
+a certainty. The roll is per kind of craft as well as per star and year, so a colony ship and a
+recon probe sent to one star together are not lost or saved together.
 
 **The player is told nothing until the silence.** The craft is drawn on its projected course for
 the whole crossing, because that is what is believed — the same rule the lagged colony reports
@@ -2113,9 +2123,12 @@ are checked where a splice lands rather than by walking every stock record a yea
 **The endings needed a memory.** Every ending goes through `trigger_game_over`, but the three
 catastrophes have no ending of their own — they kill people and the run ends as "Population
 collapse" — so the cause cannot be named unless something remembers it. `_last_catastrophe`
-records what landed and when, and the ending is only blamed on it within
-`ACH_CATASTROPHE_WINDOW_YEARS`. It is deliberately not saved: it is a few years of context for
-an ending, not run state.
+records what landed and when (only when it reached somebody), and the ending is only blamed on
+it within `ACH_CATASTROPHE_WINDOW_YEARS`. `_collapse_ending` then names the collapse after the
+catastrophe ("Impact", "Pandemic", "Nuclear war"), and `_grant_ending_achievement` treats all
+four names as a collapse. It was first left out of the save as a few years of context for an
+ending; it is saved now, because the extinction screen reads it too (see "The ending says what
+ended it").
 
 **The page lists what has NOT been earned, except the failures.** The milestone groups are the
 only place the game says out loud what it expects you to do, and a player opening the page in

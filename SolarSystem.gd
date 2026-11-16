@@ -307,7 +307,10 @@ func advance_star_thrust(days: float) -> float:
 	# that would otherwise take the square root of a negative number.
 	var v0: float = clampf(star_velocity_ms, 0.0, c * 0.999999999)
 	var u0: float = v0 / sqrt(maxf(1.0 - (v0 / c) * (v0 / c), 1.0e-18))
-	var u1: float = u0 + accel * secs
+	# Capped where (u/c)² still fits in a double.  Past about 1e154 c it overflowed, γ came out
+	# INF and u/γ zero, so an enormous push stopped the star dead instead of holding it at c.
+	# At 1e150 c the coordinate speed is c to every digit a double carries.
+	var u1: float = minf(u0 + accel * secs, c * 1.0e150)
 	var g0: float = sqrt(1.0 + (u0 / c) * (u0 / c))
 	var g1: float = sqrt(1.0 + (u1 / c) * (u1 / c))
 	var moved_m: float = secs * (u0 + u1) / (g0 + g1)

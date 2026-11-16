@@ -795,7 +795,11 @@ static func _mechanics_page(key: String, game: Node) -> String:
 					1.0 / StarModel.lifetime_stretch(SolarSystem.star_mass_msun)])
 			t += _li("Any planet whose orbit lies inside the photosphere is destroyed with its moons, structures and people. The photosphere peaks at %.3f AU around year %s (Earth orbits at 1.000 AU)." % [
 				peak, _n(SolarSystem.star_year_of_age(peak_age))])
-			t += _li("In year %s Sol ejects its envelope; ultraviolet flux ends all life remaining in the system." % _n(float(g.sun_nebula_year())))
+			# A star with no giant phase never ejects an envelope, and has no year to print.
+			if SolarSystem.sun_fate_dates_known():
+				t += _li("In year %s Sol ejects its envelope; ultraviolet flux ends all life remaining in the system." % _n(float(g.sun_nebula_year())))
+			else:
+				t += _li("At its present mass Sol never ejects an envelope; the system is not sterilised by its star.")
 			t += _li("[b]Star lifting.[/b] %s built on the Sun drive a controlled wind off it and catch what comes away. Each kilogram removed costs the binding energy of the material, %s J/kg — a floor set by physics — and the lifters draw that from the civilisation's reserve, banked energy included. What comes off is hydrogen, and it lands in the Sun's inventory." % [
 				_building_link("Star Lifter"), _n(StarModel.LIFT_ENERGY_PER_KG)])
 			t += _li("[b]Fate.[/b] Mass decides how Sol ends, and lifting can carry it past two thresholds. Above %s M☉ the track above runs to its end. Below that the core never ignites helium: there is no giant branch, Earth is never engulfed, no envelope is ever ejected, and the star settles as a helium dwarf — the two dates simply stop existing. Below %s M☉ nothing fuses at all and the Sun is out. Sol is currently bound to be: [b]%s[/b]." % [

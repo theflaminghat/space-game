@@ -145,11 +145,14 @@ func _run(cmd: String) -> void:
 					usage += " " + str(c["args"])
 				_log("  [color=#ffd24a]%s[/color]  — %s" % [usage, str(c["summary"])])
 		"impact":
-			if _game.has_method("_trigger_asteroid_impact"):
+			if not _game.has_method("_trigger_asteroid_impact"):
+				_err("impact handler not found")
+			elif (_game._impact_targets() as Array).is_empty():
+				# Earth gone and no colony left in the system: nothing for a rock to land on.
+				_err("no inhabited world in the Sol system to strike")
+			else:
 				_game._trigger_asteroid_impact()
 				_ok("asteroid impact triggered")
-			else:
-				_err("impact handler not found")
 		"solar", "redgiant":
 			_extinct("Solar envelope expansion",
 				"Sol's photosphere now encloses every inhabited world. Inhabited worlds outside the photosphere: 0.")
@@ -266,15 +269,25 @@ func _lineage(args: Array) -> void:
 			_log("  %-20s %-11s %8.1f ly  round trip %d yr" % [str(o["world"]),
 				str(o["label"]), float(o["dist_ly"]), int(float(o["years"]))])
 		return
-	var world: String = str(args[0])
-	if args.size() == 1:
+	# Most catalogue stars have a space in the name ("Wolf 359"), and the line arrives split on
+	# spaces.  So the last word is the trait only when it IS one, and the rest is the world.
+	var last: String = str(args[args.size() - 1]).to_lower()
+	var splicing: bool = args.size() >= 2 and StockData.is_trait(last)
+	var world: String = " ".join(args.slice(0, args.size() - 1) if splicing else args)
+	if not splicing:
 		var err: String = g.request_lineage(world)
 		if err != "":
+			# A mistyped trait reads as part of the world's name; say which word was wrong.
+			var head: String = " ".join(args.slice(0, args.size() - 1))
+			if args.size() >= 2 and g._world_stock.has(head) and not g._world_stock.has(world):
+				_err("not a trait: %s" % last)
+				_log("traits:   %s" % ", ".join(StockData.trait_ids()))
+				return
 			_err(err)
 			return
 		_ok("requested — %s" % world)
 		return
-	var want: String = str(args[1]).to_lower()
+	var want: String = last
 	var err2: String = g.splice_trait(world, want)
 	if err2 != "":
 		_err(err2)

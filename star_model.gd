@@ -343,8 +343,13 @@ static func radius_solar_at(age: float, mass_msun: float) -> float:
 
 
 ## How a star of this mass looks at this age: { color, visual_mult, emiss_mult }.  visual_mult is
-## in the same units the authored track uses (about solar_radii × 16/215), so the drawn disc and
-## the physical radius stay in step.
+## in the authored track's units, so the drawn disc and the physical radius stay in step.
+##
+## The track is not one scale: it draws about 1.0 per solar radius on the main sequence and in
+## the white-dwarf row, and about 16/215 per solar radius on the giant branch, where the disc
+## has to reach Earth's ring.  The other fates draw a main-sequence star and its remnants, so
+## they take the main-sequence scale.  Drawn at the giant-branch scale, a star lifted across
+## 0.5 M☉ shrank thirteen times on screen in the one step that crossed it.
 static func appearance_at(age: float, mass_msun: float) -> Dictionary:
 	var f: Fate = fate(mass_msun)
 	if f == Fate.GIANT_THEN_CO_DWARF:
@@ -352,7 +357,13 @@ static func appearance_at(age: float, mass_msun: float) -> Dictionary:
 		look["visual_mult"] = float(look["visual_mult"]) * radius_mult(mass_msun)
 		return look
 	var radius: float = radius_solar_at(age, mass_msun)
-	var vis: float = radius * (16.0 / 215.0)
+	var vis: float = radius * float(SUN_STAGES[0][2]) / float(SUN_STAGES[0][4])
+	if f == Fate.HELIUM_DWARF and age < RED_GIANT_AGE:
+		# Still burning hydrogen: the track's own main-sequence figure, held where the track
+		# leaves the main sequence, and scaled exactly as the giant fate's is.  So the two fates
+		# draw the same disc either side of the mass that separates them.
+		vis = float(appearance_at_age(minf(age, MS_END_AGE))["visual_mult"]) \
+			* radius_mult(mass_msun)
 	if f == Fate.EXTINGUISHED:
 		# Not a star: a dim, barely-warm body.  Drawn small and almost unlit.
 		return {"color": Color(0.45, 0.20, 0.16), "visual_mult": vis, "emiss_mult": 0.06}

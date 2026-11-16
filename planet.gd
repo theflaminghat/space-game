@@ -1233,7 +1233,7 @@ func _create_infra_lanes() -> void:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var ext: float = infra_lane_radius(int(spec["order"]), body_scale) + 0.5
 		mmi.custom_aabb = AABB(Vector3(-ext, -ext, -ext), Vector3(ext * 2.0, ext * 2.0, ext * 2.0))
-		mmi.scale = Vector3.ONE * inv
+		mmi.scale = Vector3.ONE * (_sun_lane_hold() if type == Type.STAR else inv)
 		add_child(mmi)
 		_infra.append({
 			"mm":     mm,
@@ -1621,6 +1621,22 @@ func _update_sun_appearance(current_year: int) -> void:
 	_sun_mat.albedo_color               = col
 	_sun_mat.emission                   = col
 	_sun_mat.emission_energy_multiplier = emiss
+	# The lanes ride on this node's scale, so they would follow a shrinking star inward.
+	for lane: Dictionary in _infra:
+		var lane_node := lane.get("mmi") as Node3D
+		if lane_node != null:
+			lane_node.scale = Vector3.ONE * _sun_lane_hold()
+
+
+## What the Sun's lanes are scaled by on top of the star's own scale: nothing while the star is
+## drawn at its base size or larger, and back up to that size when it is drawn smaller.
+##
+## The same floor the Dyson swarm has (init_planets._sun_visual_mult): the band grows with a
+## swelling star but never closes in on a lightened one.  Without it a Sun lifted under about
+## 0.9 M☉ drew its lanes inside the swarm's shell, and under 0.5 M☉ a few tenths of a unit out,
+## with the structures on them a few thousandths of a unit across.
+func _sun_lane_hold() -> float:
+	return maxf(1.0, _sun_base_scale.x / maxf(scale.x, 0.0001))
 
 # ── Planetary rings (gas giants) ──────────────────────────────────────────────
 

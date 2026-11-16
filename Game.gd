@@ -464,8 +464,15 @@ func _announce_flight_lost(target: String, probe: bool) -> void:
 ## The player is told nothing now. The craft is drawn on its projected course for the whole
 ## crossing, because that is what is believed — the same rule the lagged colony reports follow —
 ## and the silence at the far end is the only evidence there ever is.
-func _flight_survives(dist_ly: float, gamma: float, target: String, launch_year: int) -> bool:
-	return _roll("flight_loss", launch_year, target.hash()) \
+##
+## `craft` names the kind of flight ("colony", "vn", "probe") and goes into the roll's tag.  A
+## colony ship and a recon probe can leave for one star in one year, and with the same draw a
+## lost probe meant the colony ship beside it was lost too.  The kind is enough to tell them
+## apart: a star never has two flights of one kind in the air at once (each launch refuses a
+## second), and the answer is stored on the mission, so a reload never asks again.
+func _flight_survives(dist_ly: float, gamma: float, target: String, launch_year: int,
+		craft: String = "colony") -> bool:
+	return _roll("flight_loss_" + craft, launch_year, target.hash()) \
 		>= StarMapPanel.loss_chance(dist_ly, gamma)
 
 ## How far a colony surveys its OWN neighbourhood before sending the next generation.
@@ -5166,17 +5173,29 @@ func _announce_star_lifting(mass_before: float) -> void:
 ## The year the Sun reaches the red-giant tip and Earth's orbit — 7.59 B for a pristine star,
 ## later once mass has been lifted.
 func sun_red_giant_year() -> int:
-	return int(SolarSystem.sun_red_giant_year())
+	return _year_or_never(SolarSystem.sun_red_giant_year())
 
 
 ## When the HUD should start warning about it: a million stellar years out.
 func sun_warning_year() -> int:
-	return int(SolarSystem.sun_warning_year())
+	return _year_or_never(SolarSystem.sun_warning_year())
 
 
 ## The year the envelope is ejected and everything left in the system dies.
 func sun_nebula_year() -> int:
-	return int(SolarSystem.sun_nebula_year())
+	return _year_or_never(SolarSystem.sun_nebula_year())
+
+
+## The latest year an int can hold, standing for "never" in the three dates above.
+const NEVER_YEAR: int = 9223372036854775807
+
+## A fate date as a whole year.  SolarSystem answers INF for a star with no giant phase, and
+## int(INF) is the most NEGATIVE int, which made "never" the earliest year there is: every
+## `year >= sun_nebula_year()` came out true.  The largest int keeps those comparisons false.
+static func _year_or_never(y: float) -> int:
+	if is_nan(y) or y >= 9.0e18:
+		return NEVER_YEAR
+	return int(y)
 
 ## Called every in-game year (and from fast mode). Safe to call repeatedly.
 func _check_extinction_events() -> void:
@@ -7902,7 +7921,7 @@ func _on_colonize_requested(star_name: String, gamma_max: float, accel: float) -
 		"speed_c":    peak_beta,
 		"gamma":      peak_gamma,
 		# Decided here and carried, not decided on arrival: see _flight_survives.
-		"lost":       not _flight_survives(dist, peak_gamma, star_name, year),
+		"lost":       not _flight_survives(dist, peak_gamma, star_name, year, "colony"),
 		"accel_time_frac": float(plan.get("accel_time_frac", 0.5)),
 		"accel_dist_frac": float(plan.get("accel_dist_frac", 0.5)),
 	})
@@ -8241,7 +8260,7 @@ func _vn_launch(target_star: String, from_pos: Vector3, orders: Dictionary = {},
 	enroute[target_star] = true
 	interstellar_missions.append({
 		"target": target_star, "vn": true,
-		"lost": not _flight_survives(dist, VN_GAMMA, target_star, year),
+		"lost": not _flight_survives(dist, VN_GAMMA, target_star, year, "vn"),
 		# Where it actually departed from.  A replicated probe leaves the colony that built it,
 		# which is halfway across the map from Sol — without this the star map drew every
 		# generation of the swarm as if it had come from home.
@@ -10398,7 +10417,7 @@ func _on_vn_probe_requested(star_name: String, gamma_max: float, accel: float,
 	interstellar_missions.append({
 		"target": star_name, "vn": true,
 		"lost": not _flight_survives(dist, float(plan.get("peak_gamma", gamma_max)),
-			star_name, year),
+			star_name, year, "vn"),
 		# Orders travel with the probe — and into every probe it builds.
 		"mission": mission, "doctrine": doctrine,
 		"start_year": float(year), "end_year": float(year) + years,
@@ -10438,7 +10457,7 @@ func _on_probe_requested(star_name: String, gamma_max: float, accel: float) -> v
 	probe_missions.append({
 		"target": star_name, "start_year": float(year), "end_year": float(year) + years,
 		"lost": not _flight_survives(dist, float(plan.get("peak_gamma", gamma_max)),
-			star_name, year),
+			star_name, year, "probe"),
 		"accel_time_frac": float(plan.get("accel_time_frac", 0.5)),
 		"accel_dist_frac": float(plan.get("accel_dist_frac", 0.5)),
 	})
@@ -11260,13 +11279,17 @@ func _collapse_ending() -> Array:
 ## The three catastrophes do not have endings of their own — they kill people and the run ends
 ## as a population collapse — so the cause is read from _last_catastrophe instead, and only if
 ## one landed recently enough to plausibly be the reason.
+##
+## A collapse arrives here under the name _collapse_ending gave it, which is the catastrophe's
+## own ("Impact", "Pandemic", "Nuclear war") whenever one is to blame, so every one of those is a
+## collapse too.  Matching only the generic name meant the real path never granted any of them.
 func _grant_ending_achievement(cause: String) -> void:
 	match cause:
 		"Planetary nebula", "Solar envelope expansion":
 			grant_achievement("time_machine")
 		"Loss of control":
 			grant_achievement("no_mouth")
-		"Population collapse":
+		"Population collapse", "Impact", "Pandemic", "Nuclear war":
 			match _recent_catastrophe():
 				"asteroid": grant_achievement("lucifers_hammer")
 				"nuclear":  grant_achievement("canticle")
@@ -12674,7 +12697,7 @@ func _defence_covers(body: String, kind: String) -> bool:
 ## it always did. A rule is an answer to the question, not a promise that the answer is yes:
 ## told to defend a world it cannot reach, the game still stops and says so.
 func _auto_defend(body: String, kind: String) -> bool:
-	if not _defence_covers(body, kind):
+	if not _strike_target_stands(body) or not _defence_covers(body, kind):
 		return false
 	var cost: float = StarMapPanel.laser_energy(0.0)
 	if not _has_orbital_laser() \
@@ -12692,6 +12715,8 @@ func _auto_defend(body: String, kind: String) -> bool:
 func _can_intercept(a: Dictionary) -> bool:
 	if bool(a.get("no_intercept", false)):
 		return false               # already offered and declined; it lands
+	if not _strike_target_stands(str(a.get("target", HOME_WORLD))):
+		return false               # nothing left there to save; it strikes empty space
 	var kind: String = str(a.get("kind", "missile"))
 	if kind != "missile" and kind != "berserker":
 		return false
@@ -12712,8 +12737,13 @@ func _raise_strike_threat(a: Dictionary) -> bool:
 	# save ITS pause as "what the clock was doing before", which no answer could then undo.
 	if not _pending_threat.is_empty():
 		return false
-	# A standing order answers this without stopping the clock.
 	var sbody: String = str(a.get("target", HOME_WORLD))
+	# A world already gone has nothing to defend: no warning, no shot paid for.  Flagged the way
+	# a declined offer is, so the arrival pass takes it next time as a strike on empty space.
+	if not _strike_target_stands(sbody):
+		a["no_intercept"] = true
+		return false
+	# A standing order answers this without stopping the clock.
 	if _auto_defend(sbody, str(a.get("kind", "missile"))):
 		_announce("Projectile destroyed",
 			"Standing orders hold the array on the inbound %s until it comes apart short of %s." % [
@@ -12731,6 +12761,18 @@ func _raise_strike_threat(a: Dictionary) -> bool:
 		get_tree().paused = true
 	_show_strike_dialog(a)
 	return false
+
+## Whether the world a projectile or a rock is aimed at is still there to be hit: Earth unless
+## it has been taken apart or swallowed, and a colony while it is still one of ours.  The same
+## three cases _check_incoming_attacks resolves a strike against; anything else is empty space.
+## A second missile behind the one that destroyed a colony used to stop the clock to offer a
+## shot at it, and a standing order paid for that shot.
+func _strike_target_stands(target: String) -> bool:
+	if target == HOME_WORLD:
+		return not _world_gone(HOME_WORLD)
+	if _world_gone(target):
+		return false
+	return colonized_planets.has(target) or _col_star_set.has(target)
 
 func _show_strike_dialog(a: Dictionary) -> void:
 	_ensure_threat_dialog()
@@ -12774,8 +12816,11 @@ func _impact_targets() -> Array:
 	var out: Array = []
 	# Driven off _home_worlds for the de-duplication: listed twice, a world is twice as likely
 	# to be hit and the toll is divided by a roster one longer than it really is.
+	# A world that has gone is skipped here as well as wherever the home list is built: a rock
+	# cannot land on it, and a toll divided by a roster that counts it is too small.  The list
+	# can be empty — Earth gone and no colony left in the system — and every caller checks.
 	for w: String in _home_worlds():
-		if str(PLANET_TYPES.get(w, "rocky")) != "belt":
+		if str(PLANET_TYPES.get(w, "rocky")) != "belt" and not _world_gone(w):
 			out.append(w)
 	return out
 
@@ -12944,10 +12989,14 @@ func _resume_after_threat() -> void:
 ## `target` and `kill_frac` default to a fresh roll, which is what the dev console wants; the
 ## warning dialog passes the ones the player was actually shown.
 func _trigger_asteroid_impact(target: String = "", kill_frac: float = -1.0) -> void:
-	_last_catastrophe = {"kind": "asteroid", "year": year}
 	var inhabited: Array = _impact_targets()
+	# Nowhere in the system left to strike, so nothing happens — and nothing is recorded, or a
+	# collapse elsewhere within the blame window would be put down to a rock that hit nobody.
+	if inhabited.is_empty():
+		return
 	if target == "" or not inhabited.has(target):
 		target = str(inhabited[_roll_pick("impact_target", inhabited.size(), year)])
+	_last_catastrophe = {"kind": "asteroid", "year": year}
 
 	# Kill much of the struck WORLD's population.  The toll is still divided across inhabited
 	# worlds, so a species with colonies loses a smaller share of the target too.  Anyone the
@@ -13220,7 +13269,6 @@ const PANDEMIC_SURVEILLANCE_MAX: float = 0.65
 ## `at` is the year the outbreak was scheduled for, which the toll is rolled with; left out, the
 ## present.
 func _trigger_pandemic(at: int = -1) -> void:
-	_last_catastrophe = {"kind": "pandemic", "year": year}
 	var inhabited: int = 1 + colonized_planets.size()
 	var affected: Array = []
 	var pop: float = 0.0
@@ -13230,6 +13278,8 @@ func _trigger_pandemic(at: int = -1) -> void:
 			pop += float(world_pop[str(w)])
 	if pop <= 0.0:
 		return
+	# Recorded only once there is somebody for it to reach (see _trigger_nuclear_war).
+	_last_catastrophe = {"kind": "pandemic", "year": year}
 	var kill_frac: float = _roll_range("pandemic_kill", 0.70, 0.95,
 		year if at < 0 else at) / float(inhabited)
 	# Same MIN_POPULATION floor as before, applied to the affected population as a whole.
@@ -13446,13 +13496,17 @@ func _trigger_ai_runaway() -> void:
 ## `at` is the year the exchange was scheduled for, which the toll is rolled with; left out, the
 ## present.
 func _trigger_nuclear_war(at: int = -1) -> void:
-	_last_catastrophe = {"kind": "nuclear", "year": year}
 	var pop: float = float(world_pop.get("earth", 0.0))
 	if pop <= 0.0:
 		return   # nobody left on Earth to fight it
+	# Recorded only once there is a war: a check that found Earth empty left a record behind, and
+	# a collapse in the colonies within the blame window then ended as "Nuclear war".
+	_last_catastrophe = {"kind": "nuclear", "year": year}
+	# Every roll below is salted with the year the exchange was scheduled for, so a check that
+	# reaches it late — a fast-mode frame crossing years — gives the same war it would have on time.
+	var occasion: int = year if at < 0 else at
 	var inhabited: int = 1 + colonized_planets.size()
-	var kill_frac: float = _roll_range("nuclear_kill", 0.55, 0.90,
-		year if at < 0 else at) / float(inhabited)
+	var kill_frac: float = _roll_range("nuclear_kill", 0.55, 0.90, occasion) / float(inhabited)
 	# Whoever Earth's bunkers can hold survives the exchange no matter how bad it gets.
 	var shelter: float = minf(_shelter_capacity("earth"), pop)
 	var survivors: float = _sheltered_survivors("earth", pop, kill_frac)
@@ -13468,7 +13522,7 @@ func _trigger_nuclear_war(at: int = -1) -> void:
 		var slot: int = 0
 		for b: String in planet_buildings["earth"]:
 			slot += 1
-			if _roll("nuclear_razing", year, slot) > 0.5 \
+			if _roll("nuclear_razing", occasion, slot) > 0.5 \
 					or float((_bdef_cache.get(b, {}) as Dictionary).get("shelter", 0.0)) > 0.0:
 				kept.append(b)
 		if not kept.has("Biomass Burner"):
@@ -13557,8 +13611,11 @@ func _show_event_card(ev: Dictionary) -> void:
 	txt_vbox.add_theme_constant_override("separation", 2)
 	margin.add_child(txt_vbox)
 
+	# The year the event happened, which every notification carries.  Cards drain one a frame,
+	# so in fast mode the clock can be thousands of years past the event by the time its card
+	# is drawn; the present year only stands in for one that somehow lacks a date.
 	var year_lbl := Label.new()
-	year_lbl.text = str(year)
+	year_lbl.text = str(int(ev.get("year", year)))
 	year_lbl.add_theme_font_size_override("font_size", 10)
 	year_lbl.add_theme_color_override("font_color", cat_col)
 	txt_vbox.add_child(year_lbl)
