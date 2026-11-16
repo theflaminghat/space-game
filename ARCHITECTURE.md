@@ -300,7 +300,9 @@ world's distance from the Sun, with a moon lit as its planet: Mercury 6.7×, Mar
 0.13×, Jupiter 0.037×. It is applied inside `_planet_contribution` next to `solar_factor` (the
 Sun's output and the shades). It is fixed per world because the orbits do not move, so the cache's
 freshness test on `solar_factor` alone still sees every change. Earth is exactly 1, so a 1945
-grid is untouched, and colonies past the belt run on the reactors they land with.
+grid is untouched, and colonies past the belt run on the reactors they land with, which come
+with a decade of fuel as the founders come with a decade of food. A gas giant takes no reactor, so
+a colony there lands with condensers and an Orbital Habitat (`Game.COLONY_BASE`).
 
 The Battery Bank is built from sodium-ion cells (`Battery Production`) and opens with the research
 that makes them (`high_energy_density_power`). That puts it between the stores of the start and
@@ -1004,9 +1006,13 @@ panel answers the same question the simulation does.
 and capacity is already a *ceiling* in `_update_population` — so the population sheds down to
 whatever ground is left, and nothing special has to kill anybody. When the last layer goes,
 `_finish_disassembly()` takes the body out by the same route `_destroy_engulfed_planets()` does,
-because the consequences are identical: `_clear_world_holdings()` takes its people, roster and
-build queue, and `_world_gone()` keeps it from being built on, flown to or resettled. Whatever was still in its stores is in orbit rather than
-on a planet that no longer exists, so it is carried home instead of evaporating.
+because the consequences are identical: `_clear_world_holdings()` takes its people, roster,
+build queue, production lines and lineage records, and `_world_gone()` keeps it from being built
+on, flown to or resettled. Whatever was still in its stores is in orbit rather than
+on a planet that no longer exists, so it is carried home instead of evaporating — to a colony
+still standing when the world that went is Earth (`_cargo_home`). The exception is a planet with
+a moon still lived on or built on: a moon's stores are kept under its planet's key, the moon
+outlives its planet, and so the store stays where it is.
 
 **A world being taken apart stops looking like a world.** Two things change, and they are
 driven from deliberately different numbers.
@@ -2656,7 +2662,8 @@ span each tick, and three things happen on wildly different timescales:
   this replaced moved a population by *selection* and took 2 Myr to do it, which a run measured
   in millions could manage perhaps twice. At decades it is something the player does and then
   sees.
-- **A distinct colony writes a sequence of its own**, in `DISCOVER_YEARS` (300 kyr), picked by a
+- **A distinct colony writes a sequence of its own**, one per `DISCOVER_YEARS` (300 kyr) however
+  many of them a single visit of the sliced pass spans, picked by a
   deterministic roll on the world and the year so a reloaded save discovers the same thing. This
   is the slow clock that is left, and deliberately the only one: **having** a trait is the scarce
   thing now, not distributing one. A colony with its own laboratories and nobody to share with is
@@ -2965,8 +2972,9 @@ These are not style preferences; each was a bug.
    it again every tick. Every deduction now sits below every check, in one block. A comment in
    that function claiming "nothing is spent" was true for the mission it was written about and
    false for the one added later.
-10. **A world appears in `_home_worlds()` once.** The list is Earth followed by the in-system
-	colonies, and callers *sum over it*: a duplicate makes `_player_item_count` report twice the
+10. **A world appears in `_home_worlds()` once.** The list is Earth (while it exists — a gone
+	Earth is left out, so the list can be empty) followed by the in-system colonies, and callers
+	*sum over it*: a duplicate makes `_player_item_count` report twice the
 	stock on hand (so `_consume_player_item` "succeeds" having spent half of it) and
 	`_consume_food` feed the home world twice. Earth got into `colonized_planets` because the
 	launch panel offers Earth as a target and treats `origin == target` as a local orbit

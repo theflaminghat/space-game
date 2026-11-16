@@ -1971,15 +1971,17 @@ func _push_evolution_population() -> void:
 
 
 ## Every world that currently holds people: home + in-system colonies + interstellar colonies,
-## minus any planet the Sun has swallowed.
+## minus any world that has gone (see _world_gone) — swallowed by the Sun or taken apart.  Earth
+## is not exempt: a disassembled Earth listed here was shown as inhabited and kept being picked as
+## an impact target.
 func _inhabited_worlds() -> Array:
 	var out: Array = []
 	var seen: Dictionary = {}
-	if not _engulfed_planets.has("earth"):
-		out.append("earth")
-		seen["earth"] = true
+	if not _world_gone(HOME_WORLD):
+		out.append(HOME_WORLD)
+		seen[HOME_WORLD] = true
 	for cp in colonized_planets:
-		if not _engulfed_planets.has(str(cp)):
+		if not _world_gone(str(cp)):
 			out.append(str(cp))
 			seen[str(cp)] = true
 	for cs in colonized_stars:
@@ -1990,18 +1992,18 @@ func _inhabited_worlds() -> Array:
 	# rather than by scanning `out`, which grew with the colony count and made even assembling
 	# the list of worlds cost more the more of them there were.
 	for w: String in _cached_planet_hab:
-		if float(_cached_planet_hab[w]) > 0.0 and not seen.has(w) and not _engulfed_planets.has(w):
+		if float(_cached_planet_hab[w]) > 0.0 and not seen.has(w) and not _world_gone(w):
 			out.append(w)
 			seen[w] = true
 	return out
 
-## True if `body` is an inhabited world (has a tracked population) and not Sun-destroyed.
+## True if `body` is an inhabited world (has a tracked population) and has not gone.
 func _is_inhabited(body: String) -> bool:
-	if _engulfed_planets.has(body):
+	if _world_gone(body):
 		return false
 	if float(_cached_planet_hab.get(body, 0.0)) > 0.0:
 		return true      # built habitat is a home regardless of what it orbits
-	return body == "earth" or colonized_planets.has(body) or _col_star_set.has(body)
+	return body == HOME_WORLD or colonized_planets.has(body) or _col_star_set.has(body)
 
 ## Sum of all worlds' populations — the global headcount used everywhere `current_population`
 ## is read (compute rate, labour, HUD…).
@@ -3548,11 +3550,21 @@ func _planet_tally(planet_name: String) -> Dictionary:
 		tally[b_name] = int(tally.get(b_name, 0)) + 1
 	return tally
 
+## Whether a world is granted the base storage allocation: Earth and the colonised planets,
+## while they still exist.  The pool (_compute_storage_caps) and the per-world readout
+## (_get_planet_storage_cap) both ask this, so the worlds' figures add up to the pool's — a
+## readout that granted it to any buildable body showed solar orbit and every moon holding a
+## base the pool never counted.
+func _has_base_storage(planet_name: String) -> bool:
+	if _world_gone(planet_name):
+		return false
+	return planet_name == HOME_WORLD or colonized_planets.has(planet_name)
+
 ## Returns the storage capacity this specific planet contributes to the global
 ## pool: base allocation (if colonised / Earth) + capacity from storage buildings.
 func _get_planet_storage_cap(planet_name: String) -> Dictionary:
 	var cap: Dictionary = _PLANET_BASE_STORAGE.duplicate() \
-		if _is_body_buildable(planet_name) \
+		if _has_base_storage(planet_name) \
 		else {"minerals": 0.0, "energy": 0.0}
 	_add_storage_of(cap, _planet_tally(planet_name))
 	return cap
@@ -3585,11 +3597,10 @@ func _add_storage_of(caps: Dictionary, tally: Dictionary) -> void:
 ## reason about through a flag.
 func _compute_storage_caps(counts: Dictionary = {}) -> Dictionary:
 	var caps: Dictionary = {"minerals": 0.0, "energy": 0.0}
-	# Earth always has base storage.
-	for resource: String in caps:
-		caps[resource] += _PLANET_BASE_STORAGE[resource]
-	# Each colonised planet also gets a base allocation.
-	for _pname: String in colonized_planets:
+	# Earth and each colonised planet get a base allocation, as long as they exist.
+	for pname: String in [HOME_WORLD] + colonized_planets:
+		if not _has_base_storage(pname):
+			continue
 		for resource: String in caps:
 			caps[resource] += _PLANET_BASE_STORAGE[resource]
 	# Storage buildings on every planet with construction activity.
@@ -4316,7 +4327,10 @@ func _on_lineage_direct_requested(world: String, trait_id: String) -> void:
 ## has are the ones its colonies wrote and sent home, and the place to ask for those is the star
 ## map, next to the colony that has them.
 func population_lineage_state(world: String) -> Dictionary:
-	if not can_engineer_lineages() or not _world_stock.has(world):
+	# A world with nobody on it has no people to show or to splice into, whatever record of
+	# them is left.
+	if not can_engineer_lineages() or not _world_stock.has(world) \
+			or float(world_pop.get(world, 0.0)) <= 0.0:
 		return {}
 	var st: Dictionary = stock_of(world)
 	var line: String = "%s, variation %d%%." % [
@@ -4394,7 +4408,9 @@ func can_engineer_lineages() -> bool:
 ## One function behind both the control and the action, so a panel can never offer a splice the
 ## simulation would refuse — the same split lineage_block_reason makes for the other half.
 func splice_block_reason(world: String, trait_id: String) -> String:
-	if not _world_stock.has(world):
+	# Living people, not just a stock record: _advance_lineages only works on a populated world,
+	# so a splice accepted on an empty one would never finish.
+	if not _world_stock.has(world) or float(world_pop.get(world, 0.0)) <= 0.0:
 		return "Nothing of ours lives at %s." % _body_display_name(world)
 	if not StockData.is_trait(trait_id):
 		return "No such trait: %s." % trait_id
@@ -4783,24 +4799,30 @@ func _advance_lineages(dt_years: float) -> void:
 			_world_stock[w] = st
 			continue
 		st["discover"] = float(st.get("discover", 0.0)) + span
-		if float(st["discover"]) >= StockData.DISCOVER_YEARS:
-			st["discover"] = 0.0
+		# One sequence per DISCOVER_YEARS of the span, not one per visit.  A visit at the
+		# fastest timescales spans tens of millions of years, and resetting the clock on the
+		# first find threw the rest of that span away, so discovery ran hundreds of times slower
+		# in game time than it does at a crawl.  The remainder carries to the next visit.
+		while float(st["discover"]) >= StockData.DISCOVER_YEARS \
+				and (st["traits"] as Array).size() < StockData.MAX_TRAITS:
+			st["discover"] = float(st["discover"]) - StockData.DISCOVER_YEARS
 			var found: String = _colony_discovery(w, st)
-			if found != "":
-				var now2: Array = (st["traits"] as Array).duplicate()
-				now2.append(found)
-				StockData.set_traits(st, now2)
-				# Announced only when it is NEWS.  A swarm of fifteen thousand colonies will
-				# write Extended Lifespan thousands of times over a few million years, and
-				# every one of those after the first is a second copy of something the player
-				# already knows they can ask for — which would be the timeline's whole
-				# content.  So: once per sequence, and not at all once the archive holds it.
-				if not lineage_archive.has(found) and not _trait_news.has(found):
-					_trait_news[found] = true
-					_announce("A colony writes its own sequence",
-						"The laboratories of %s have worked out %s, and their people carry it. The sequence can be asked for." % [
-							_body_display_name(w), StockData.trait_label(found)],
-						"wrote_%s_%s_%d" % [w, found, year])
+			if found == "":
+				break
+			var now2: Array = (st["traits"] as Array).duplicate()
+			now2.append(found)
+			StockData.set_traits(st, now2)
+			# Announced only when it is NEWS.  A swarm of fifteen thousand colonies will
+			# write Extended Lifespan thousands of times over a few million years, and
+			# every one of those after the first is a second copy of something the player
+			# already knows they can ask for — which would be the timeline's whole
+			# content.  So: once per sequence, and not at all once the archive holds it.
+			if not lineage_archive.has(found) and not _trait_news.has(found):
+				_trait_news[found] = true
+				_announce("A colony writes its own sequence",
+					"The laboratories of %s have worked out %s, and their people carry it. The sequence can be asked for." % [
+						_body_display_name(w), StockData.trait_label(found)],
+					"wrote_%s_%s_%d" % [w, found, year])
 		_world_stock[w] = st
 
 
@@ -4825,6 +4847,10 @@ func _check_population_splits() -> void:
 	for world: String in _colonized_year:
 		if _variant_parent.has(world):
 			continue   # already diverged
+		# Only people diverge.  A world that has gone, or that nobody lives on any more, keeps
+		# its clock in an older save; announcing it as a new lineage named a dead world.
+		if _world_gone(world) or float(world_pop.get(world, 0.0)) <= 0.0:
+			continue
 		var threshold: int     = _split_thresholds.get(world, 500_000)
 		var years_elapsed: int = year - int(_colonized_year[world])
 		if years_elapsed < threshold:
@@ -5358,11 +5384,16 @@ func _process_production(delta_days: float) -> void:
 	# planet's demand exceeds its capacity, every job there is throttled in proportion,
 	# so MC acts as a per-day rate cap — identical behaviour at any timescale.
 	var demand: Dictionary = {}              # planet → Σ rate × work
+	# A job on a world that has gone is skipped in every pass below.  _clear_world_holdings drops
+	# such lines, but a save written before it did still carries them, and they ran on the dead
+	# world's manual capacity and the civilisation's grid.
 	for job in _production_jobs:
 		var r := _find_recipe_by_name(job.get("recipe", ""))
 		if r.is_empty():
 			continue
 		var jp: String = str(job.get("planet", "earth"))
+		if _world_gone(jp):
+			continue
 		# Rates are in normalised units (1× = 1 g of product/day), so the work a job demands
 		# scales with the same factor its throughput does.
 		var dk: String = jp + "|" + _recipe_pool(r)
@@ -5406,7 +5437,7 @@ func _process_production(delta_days: float) -> void:
 	var throttle: Dictionary = {}
 	for job in _production_jobs:
 		var jr := _find_recipe_by_name(job.get("recipe", ""))
-		if jr.is_empty():
+		if jr.is_empty() or _world_gone(str(job.get("planet", "earth"))):
 			continue
 		var jkey: String = str(job.get("planet", "earth")) + "|" + _recipe_pool(jr)
 		var want: float = float(job.get("rate", 1.0)) * RecipeData.scale(jr) * _recipe_work(jr)
@@ -5426,6 +5457,8 @@ func _process_production(delta_days: float) -> void:
 		# A job runs on a specific planet, drawing from and feeding that planet's
 		# inventory (global resources like energy are shared).
 		var planet: String = str(job.get("planet", "earth"))
+		if _world_gone(planet):
+			continue
 		var mc_throttle: float = float(throttle.get(int(job.get("id", -1)), 1.0))
 		# Normalised rate: the slider's 1× is one gram of product per day, whatever the
 		# recipe's raw stoichiometry says.
@@ -5740,12 +5773,28 @@ func _world_gone(id: String) -> bool:
 ## roster, standing, switched-on and queued alike.  Disassembly, engulfment and a relativistic
 ## strike all end a world's economy this way.  A roster left behind went on producing, holding
 ## people and finishing its build queue on a world with nobody on it.
+##
+## Its production lines go too — a line left behind still had the manual base capacity to run
+## on, drew on the grid and filled a store nobody can reach — and so does the record of its
+## people's lineage, which otherwise announced a dead world diverging and offered splices into
+## a population that is not there.
 func _clear_world_holdings(body: String) -> void:
 	world_pop.erase(body)
 	colonized_planets.erase(body)
 	planet_buildings.erase(body)
 	active_buildings.erase(body)
 	build_queue.erase(body)
+	_colonized_year.erase(body)
+	_split_thresholds.erase(body)
+	_world_stock.erase(body)
+	var lines: Array = []
+	for job in _production_jobs:
+		if str(job.get("planet", HOME_WORLD)) != body:
+			lines.append(job)
+	if lines.size() != _production_jobs.size():
+		_production_jobs = lines
+		if production_panel:
+			production_panel.load_jobs(_production_jobs)
 	_mark_prod_dirty()
 	_build_ui_dirty = true
 
@@ -5887,8 +5936,12 @@ func _home_stores() -> Array:
 ## them to add them up. Moons are listed by their own id, which is what population, food and the
 ## impact code key by; their inventory is under their parent's key (see _planet_inv), so anything
 ## that reads the stores goes through _home_stores().
+##
+## Earth is first while it exists, and left out once it has been taken apart or swallowed: the
+## impact roll, the food loop and the item count all walk this list, and a gone Earth on it was
+## struck, fed and counted as a world.  The list can therefore be empty.
 func _home_worlds() -> Array:
-	var out: Array = [HOME_WORLD]
+	var out: Array = [] if _world_gone(HOME_WORLD) else [HOME_WORLD]
 	for cp in colonized_planets:
 		# Earth is already the first entry, and a list with it twice is not a cosmetic fault:
 		# _player_item_count adds a world's stores once per appearance, so the civilisation
@@ -6007,6 +6060,24 @@ func _mirror_matter(delta: float) -> void:
 	ResearchTree.resources["minerals"] = maxf(
 		0.0, float(ResearchTree.resources.get("minerals", 0.0)) + delta)
 
+## What a colony ship sets down: [building, how many, what stands in for it where it cannot
+## stand].  A gas giant has no ground for a mine, a reactor's pad or a dome, so there the
+## founders draw on the envelope with condensers and live in an Orbital Habitat, the only
+## housing there is over a gas giant.  A row with no stand-in is left out where it does not fit.
+##
+## The reactors are power for life support — and overwhelmingly for FOOD.  A world with no sky
+## grows everything under lamps, and photosynthesis is inefficient enough that lighting a
+## million people's diet is most of what a colony's grid does at all (see Algae Culture).  Two
+## burners used to be enough because food was free; it no longer is, so the founders bring
+## reactors.  The dome is somewhere to actually live: nothing off Earth has a biosphere, so a
+## colony's ceiling is exactly what has been built for it — founders who arrived with no
+## housing would have a carrying capacity of zero and die on the first tick.
+const COLONY_BASE: Array = [
+	["Mine", 3, "Atmospheric Condenser"],
+	["Nuclear Plant", 24, ""],
+	["Colony Dome", 1, "Orbital Habitat"],
+]
+
 ## A colony ship delivers a foothold so the new world can bootstrap its own
 ## (per-planet) economy: a few mines to extract local materials, plus a small cache
 ## of construction supplies to raise the first structures.  Without this the colony
@@ -6014,21 +6085,27 @@ func _mirror_matter(delta: float) -> void:
 func _establish_colony_base(planet_name: String) -> void:
 	if not planet_buildings.has(planet_name):
 		planet_buildings[planet_name] = []
-	for _i in range(3):
-		planet_buildings[planet_name].append("Mine")
-	# Power for life support — and overwhelmingly for FOOD.  A world with no sky grows
-	# everything under lamps, and photosynthesis is inefficient enough that lighting a million
-	# people's diet is most of what a colony's grid does at all (see Algae Culture).  Two burners used to
-	# be enough because food was free; it no longer is, so the founders bring reactors.
-	for _i in range(24):
-		planet_buildings[planet_name].append("Nuclear Plant")
-	# Somewhere to actually live.  Nothing off Earth has a biosphere, so a colony's ceiling is
-	# exactly what has been built for it — founders who arrived with no dome would have a
-	# carrying capacity of zero and die on the first tick.
-	planet_buildings[planet_name].append("Colony Dome")
+	# Fuel the founders' own plants burn, grams/day, gathered as they are set down.
+	var burn: Dictionary = {}
+	for row: Array in COLONY_BASE:
+		var b_name: String = str(row[0])
+		if not _fits_body(_find_building_def(b_name), planet_name):
+			b_name = str(row[2])
+			if b_name == "" or not _fits_body(_find_building_def(b_name), planet_name):
+				continue
+		var fuel: Dictionary = _find_building_def(b_name).get("consumption", {})
+		for _i in range(int(row[1])):
+			planet_buildings[planet_name].append(b_name)
+		for f: String in fuel:
+			if not (f in GLOBAL_POOLS):
+				burn[f] = float(burn.get(f, 0.0)) + float(fuel[f]) * float(int(row[1]))
 	# Through _add_stockpile so the delivered supplies register in the Matter aggregate.
 	_add_stockpile("Concrete", 50_000.0 * Units.MASS_SCALE, planet_name)
 	_add_stockpile("Steel",    20_000.0 * Units.MASS_SCALE, planet_name)
+	# The reactors come fuelled for a decade, as the founders come fed for one: a plant with an
+	# empty bunker makes nothing, and the colony has no enrichment line yet to fill it.
+	for f: String in burn:
+		_add_stockpile(f, float(burn[f]) * 3652.5, planet_name)
 	# Founders arrive with a decade of rations.  Nothing grows on an airless world until a
 	# Hydroponics Bay is standing, so this buffer is the whole margin a colony gets to build
 	# one — let it run out and the settlement starves before it is self-sufficient.
@@ -6423,27 +6500,28 @@ func _run_disassembly(delta_days: float) -> void:
 		var pd: Dictionary = PlanetData.PLANETS.get(body, {})
 		var per_gram_j: float = DisassemblyData.binding_j_per_gram(
 			float(pd.get("mass_kg", 0.0)), float(pd.get("radius_km", 0.0)))
-		var want: float = rate * delta_days
+		# Never take more than the layer holds: the rest waits for the next tick, which will
+		# find the layer empty and move inward.  Capped BEFORE the bill is worked out, so only
+		# what is taken is paid for — charged for the full rate, the last scrap of every layer
+		# cost as much as a full tick, which in fast mode emptied the reserve at each layer.
+		var remaining: Dictionary = _layer_remaining(body, layer)
+		var left: float = 0.0
+		for compound: String in remaining:
+			left += float(remaining[compound])
+		var take: float = minf(rate * delta_days, left)
+		if take <= 0.0:
+			continue
 		# The reserve is held in watt-days, the same unit _run_star_lifters spends from, so the
 		# joules the physics is stated in have to be converted before they can be paid.
 		if per_gram_j > 0.0:
-			var need_wd: float = want * per_gram_j / DAY_SECONDS
+			var need_wd: float = take * per_gram_j / DAY_SECONDS
 			var have_wd: float = maxf(float(ResearchTree.resources.get("energy", 0.0)), 0.0)
 			var spend_wd: float = minf(need_wd, have_wd)
 			if spend_wd <= 0.0:
 				continue
 			if spend_wd < need_wd:
-				want *= spend_wd / need_wd
+				take *= spend_wd / need_wd
 			ResearchTree.resources["energy"] = have_wd - spend_wd
-		# Never take more than the layer holds: the rest waits for the next tick, which will
-		# find the layer empty and move inward.
-		var remaining: Dictionary = _layer_remaining(body, layer)
-		var left: float = 0.0
-		for compound: String in remaining:
-			left += float(remaining[compound])
-		var take: float = minf(want, left)
-		if take <= 0.0:
-			continue
 		# Split by what the layer is actually made of.  Not through _extraction_split: an
 		# excavation that lifts the whole layer has nothing to prioritise, and the player's
 		# mining allocation is about which seams to work.
@@ -6474,11 +6552,24 @@ func _finish_disassembly(body: String) -> void:
 		return
 	_disassembled[body] = true
 	# Whatever was still sitting in its stores is in orbit, not on a planet that no longer
-	# exists, so it comes home rather than evaporating with the ground it was dug out of.
+	# exists, so it comes home rather than evaporating with the ground it was dug out of — to
+	# Earth, or to a colony still standing when Earth is the world that went (_cargo_home).
+	#
+	# Unless one of its moons is still lived on or built on.  A moon's stores are kept under its
+	# planet's key (see _planet_inv) and the moon outlives its planet being taken apart, so this
+	# store is the moon's own: moving it home starved a Titan colony when Saturn went.
 	var inv: Dictionary = compound_inventory.get(body, {})
 	var carried: float = 0.0
-	if body != HOME_WORLD and not inv.is_empty():
-		var home: Dictionary = _planet_inv(HOME_WORLD)
+	var moons_hold: bool = false
+	for mid: String in PlanetData.MOON_NAMES:
+		if mid.begins_with(body + "_moon_") and (colonized_planets.has(mid)
+				or float(world_pop.get(mid, 0.0)) > 0.0
+				or not (planet_buildings.get(mid, []) as Array).is_empty()):
+			moons_hold = true
+			break
+	var dest: String = "" if moons_hold else _cargo_home(HOME_WORLD)
+	if dest != "" and _inv_key(dest) != body and not inv.is_empty():
+		var home: Dictionary = _planet_inv(dest)
 		for compound: String in inv:
 			var g: float = float(inv[compound])
 			if g > 0.0:
@@ -6495,9 +6586,14 @@ func _finish_disassembly(body: String) -> void:
 	_mark_prod_dirty()
 	_pop_cap_mult_cache = -1.0
 	grant_achievement("core_sample")
+	var stores: String = "Nothing of it is left in place."
+	if carried > 0.0:
+		stores = "Its stores came home." if dest == HOME_WORLD \
+			else "Its stores went to %s." % _body_display_name(dest)
+	elif moons_hold and not inv.is_empty():
+		stores = "Its stores stay with its moons."
 	_announce("World disassembled",
-		"The last of %s is in orbit. %s" % [_body_display_name(body),
-			"Its stores came home." if carried > 0.0 else "Nothing of it is left in place."],
+		"The last of %s is in orbit. %s" % [_body_display_name(body), stores],
 		"disasm_%s_%d" % [body, year])
 
 
@@ -10529,12 +10625,13 @@ func _resolve_message(star: String, kind: String) -> void:
 # acceptance releases the request, refusal returns the offer.
 
 ## Worlds a trade can go through: every inhabited world in the Sol system — each keeps its own
-## inventory.  [display name, id] pairs, home first.
+## inventory.  [display name, id] pairs, home first.  A world that has gone, Earth included, is
+## left out, so no proposal is sent from or landed at a disassembled Earth.
 func _trade_worlds() -> Array:
 	var out: Array = []
-	for w in (["earth"] as Array) + colonized_planets:
+	for w in ([HOME_WORLD] as Array) + colonized_planets:
 		var id: String = str(w)
-		if not _engulfed_planets.has(id):
+		if not _world_gone(id):
 			out.append([_body_display_name(id), id])
 	return out
 
@@ -10658,14 +10755,15 @@ func _resolve_trade(m: Dictionary) -> void:
 	var star: String = str(m.get("target", ""))
 	var offer: Dictionary = m.get("offer", {})
 	var request: Dictionary = m.get("request", {})
-	# Goods land where the proposal came from — or at Earth, if that world has since been lost.
-	var world: String = str(m.get("world", "earth"))
+	# Goods land where the proposal came from — or, if that world has since been lost, where an
+	# undeliverable hold is unloaded: Earth, else a colony still standing (_cargo_home).
+	var world: String = str(m.get("world", HOME_WORLD))
 	var alive: bool = false
 	for w: Array in _trade_worlds():
 		if str(w[1]) == world:
 			alive = true
 	if not alive:
-		world = "earth"
+		world = _cargo_home(HOME_WORLD)
 	var where: String = _body_display_name(world)
 	# A colony of ours is not a negotiation. There is nobody to haggle with, no alignment to
 	# reveal and no standing to earn — only the physical question of whether it has the goods,
@@ -10722,10 +10820,12 @@ func _resolve_trade(m: Dictionary) -> void:
 		"trade_no_%s_%d" % [star, year])
 
 ## Move a bundle into `world`: materials to its inventory, energy and science to the reserves.
+## A `world` of "" means every world in the solar system has gone: the reserves still take what
+## is theirs, and the materials have nowhere to land.
 func _trade_transfer(bundle: Dictionary, world: String) -> void:
 	for k: String in bundle:
 		var amt: float = float(bundle[k])
-		if amt > 0.0:
+		if amt > 0.0 and (world != "" or k in GLOBAL_POOLS):
 			_add_stockpile(k, amt, world)
 
 ## Is there already a weapon strike in flight to this star?  (Prevents double-firing.)
