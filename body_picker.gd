@@ -1,11 +1,12 @@
 extends Control
 
 ## Screen-space hover/click picker for the 3-D solar view.  Each frame it projects every
-## selectable body (planets, moons, the Sun, and the asteroid belt's hub) to the screen, finds
-## the one under the cursor, draws a white ring around it, and — on left-click over empty 3-D
-## space — puts the camera pivot on that body.  Failing a body, the asteroid belt's whole band
-## is a target too, outlined by its two edges.  Screen-space (not physics ray-casting) so it works
-## for bodies with no colliders, including the MultiMesh-free cosmetic moons.
+## selectable body (planets, moons and the Sun) to the screen, finds the one under the cursor,
+## draws a white ring around it, and — on left-click over empty 3-D space — puts the camera
+## pivot on that body.  Failing a body, the asteroid belt's whole band is a target, outlined by
+## its two edges; clicking it puts the camera on the belt's hub, Ceres, which is not drawn.
+## Screen-space (not physics ray-casting) so it works for bodies with no colliders, including
+## the MultiMesh-free cosmetic moons.
 
 ## Smallest clickable screen radius (px) so distant, tiny moons stay easy to hover.
 const MIN_HIT_PX: float = 7.0
@@ -154,10 +155,12 @@ func _padded(poly: PackedVector2Array, pad: float) -> PackedVector2Array:
 
 
 ## All bodies the player can target: every planet/star under Planets, plus their moons.
+## Not the asteroid belt: its hub is not drawn, so a disc round it would outline empty space.
+## The belt is picked by its band instead (see _update_hover).
 func _selectable_bodies() -> Array:
 	var out: Array = []
 	for child in _planets_root.get_children():
-		if child is Planet:
+		if child is Planet and not (child is AsteroidBelt):
 			out.append(child)
 			for sub in (child as Node).get_children():
 				if sub is MeshInstance3D and "_moon_" in (sub as Node).name:

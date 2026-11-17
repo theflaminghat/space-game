@@ -6,9 +6,10 @@ extends Planet
 ## It IS a Planet — the type every system that addresses a world expects: launches fly to it,
 ## the camera focuses on it, colonies are founded on it, its orbital structures appear around
 ## it, and it hides, snaps and is engulfed exactly as the planets are.  The body the Planet
-## machinery draws and moves is CERES, the belt's largest member and the hub its traffic lands
-## at; its orbit comes from PlanetData.PLANETS["asteroid_belt"], along with the composition the
-## belt's mines work (the whole belt's bulk chemistry).
+## machinery moves is CERES, the belt's largest member and the hub its traffic lands at; its
+## orbit comes from PlanetData.PLANETS["asteroid_belt"], along with the composition the belt's
+## mines work (the whole belt's bulk chemistry).  Ceres itself is not drawn: a lone sphere
+## among the rocks read as something other than the belt, so the hub is a place, not a body.
 ##
 ## What it adds is the belt itself: a field of procedural rocks between BELT_INNER_AU and
 ## BELT_OUTER_AU, each on its own Keplerian orbit, and a hit-test over the whole band so the
@@ -19,9 +20,9 @@ extends Planet
 
 const BODY_NAME: String = "asteroid_belt"
 
-## Ceres at the same visual scale convention as the planets (size = ln(scale + 1)).
+## Ceres at the same visual scale convention as the planets (size = ln(scale + 1)).  Nothing is
+## drawn at this size, but craft arriving at the belt still park around it (satellite.gd).
 const HUB_SCALE: float = 0.15
-const HUB_COLOR: Color = Color(0.45, 0.42, 0.38)
 
 # ── Scale constants (must match Planet.orbit_radius_mult; EARTH_ORBIT_DAYS is Planet's) ──
 const ORBIT_RADIUS_MULT: float = 32.0
@@ -78,18 +79,8 @@ var _rocks: Node3D = null
 func _init() -> void:
 	name = BODY_NAME
 	type = Planet.Type.ROCKY
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.5
-	sphere.height = 1.0
-	sphere.radial_segments = 24
-	sphere.rings = 12
-	mesh = sphere
+	# No mesh: the hub is not drawn (see the header).
 	scale = Vector3.ONE * HUB_SCALE
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = HUB_COLOR
-	mat.roughness = 1.0
-	# No self-light: a rock is lit by the sun or it is not lit.
-	set_surface_override_material(0, mat)
 
 
 func _ready() -> void:
@@ -118,6 +109,11 @@ func _process(delta: float) -> void:
 		_mean_anom[i]  = fposmod(_mean_anom[i] + _mean_motion[i] * delta_days, TAU)
 		_spin_angle[i] = fposmod(_spin_angle[i] + _spin_rate[i] * delta_days, TAU)
 	_update_transforms()
+
+
+## No motion-blur ring: it is the drawn body smeared round its orbit, and the hub is not drawn.
+func _create_blur_torus() -> void:
+	pass
 
 
 ## The frame every orbit is drawn in: the node that parents the planets, centred on the Sun.

@@ -423,7 +423,8 @@ const SURFACE_SHADER: Shader = preload("res://planet_surface.gdshader")
 ## shrank as it was taken apart without ever stopping looking like itself.
 func _apply_surface_shader() -> void:
 	var src: Material = material_override
-	if src == null:
+	# A body with no mesh (the belt's hub) has no surface to ask about, and nothing to shade.
+	if src == null and get_surface_override_material_count() > 0:
 		src = get_surface_override_material(0)
 	if src == null and mesh != null and mesh.get_surface_count() > 0:
 		src = mesh.surface_get_material(0)
