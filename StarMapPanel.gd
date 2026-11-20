@@ -4044,6 +4044,10 @@ const STAR_CORE_PX:    float = 3.9
 ## at the centre.
 const STAR_CORE_FRAC:  float = 0.65
 const STAR_CORE_PEAK:  float = 0.75
+## How hard a star's colour is pushed toward full saturation where it is drawn: s' = 1 - (1 - s)^k.
+## The catalogue's spectral colours are pale tints, and under the white core they read as a field
+## of near-white discs; the curve lifts a pale star the most and can never overshoot a vivid one.
+const STAR_SATURATION_POW: float = 2.0
 
 static var _star_tex: ImageTexture = null
 static var _core_tex: ImageTexture = null
@@ -4084,12 +4088,18 @@ static func _star_texture() -> ImageTexture:
 	_star_tex = ImageTexture.create_from_image(img)
 	return _star_tex
 
+## A star's colour as the map draws its body: same hue and brightness, more saturated (see
+## STAR_SATURATION_POW).
+static func _vivid(col: Color) -> Color:
+	var s: float = 1.0 - pow(1.0 - clampf(col.s, 0.0, 1.0), STAR_SATURATION_POW)
+	return Color.from_hsv(col.h, s, col.v, col.a)
+
 func _draw_star_body(sp: Vector2, rad: float, col: Color) -> void:
 	var tex: ImageTexture = _star_texture()
 	# The solid disc occupies STAR_TEX_DISC of the sprite's half-width, so a quad this wide puts
 	# the photosphere's edge at exactly `rad` and leaves the corona hanging outside it.
 	var w: float = rad / STAR_TEX_DISC * 2.0
-	draw_texture_rect(tex, Rect2(sp - Vector2(w, w) * 0.5, Vector2(w, w)), false, col)
+	draw_texture_rect(tex, Rect2(sp - Vector2(w, w) * 0.5, Vector2(w, w)), false, _vivid(col))
 	if rad >= STAR_CORE_PX:
 		var cw: float = rad * STAR_CORE_FRAC * 2.0
 		draw_texture_rect(_core_texture(), Rect2(sp - Vector2(cw, cw) * 0.5, Vector2(cw, cw)),
