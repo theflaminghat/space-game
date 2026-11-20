@@ -1,7 +1,10 @@
 extends SceneTree
 ## Consolidated regression for the stellar-engineering work and the bodies' surface maps.
 ## The sun figures are the values captured from the ORIGINAL fixed-curve implementation, before
-## any of it existed: a pristine star must still reproduce them exactly.
+## any of it existed: a pristine star must still reproduce them exactly.  Two of them have since
+## been corrected on purpose.  The red-giant tip is 216 R☉ (1.0044 AU), not 215 (0.99975), so it
+## reaches Earth's orbit.  And past the nebula the star is a white dwarf at 1e-3 L☉, not the
+## nebula's 3,000 held forever.
 var fails := 0
 func check(ok: bool, msg: String) -> void:
 	if not ok:
@@ -23,10 +26,10 @@ func _run() -> void:
 		[1945, 1.0000001854, 0.004650000452], [2026, 1.0000001931, 0.004650000471],
 		[1000000, 1.0000953147, 0.0046502325], [1000000000, 1.1, 0.0048825],
 		[5400000000, 1.8, 0.006975], [7000000000, 50.0, 0.0465],
-		[7500000000, 1200.0, 0.465], [7590000000, 2700.0, 0.99975],
+		[7500000000, 1200.0, 0.465], [7590000000, 2700.0, 1.0044],
 		[7591000000, 50.0, 0.0465], [7700000000, 60.0, 0.05115],
 		[8000000000, 500.0, 0.2325], [8200000000, 4000.0, 0.7905],
-		[8210000000, 3000.0, 99999.0], [9000000000, 3000.0, 99999.0]]
+		[8210000000, 0.001, 99999.0], [9000000000, 0.001, 99999.0]]
 	var worst := 0.0
 	for row in golden:
 		var y: int = int(row[0])

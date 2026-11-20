@@ -334,8 +334,9 @@ func _ready() -> void:
 			_sun_mat = (existing as StandardMaterial3D).duplicate() as StandardMaterial3D
 		else:
 			_sun_mat = StandardMaterial3D.new()
-			_sun_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_sun_mat.emission_enabled = true
+		# Unshaded and without emission: the disc is exactly the colour sun_disc_color() gives.
+		_sun_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_sun_mat.emission_enabled = false
 		set_surface_override_material(0, _sun_mat)
 	else:
 		_apply_surface_shader()
@@ -1634,17 +1635,68 @@ func _update_sun_appearance(current_year: int) -> void:
 	var look: Dictionary = StarModel.appearance_at(
 		SolarSystem.stellar_age(float(current_year)), SolarSystem.star_mass_msun)
 	var col: Color = look["color"]
-	var vis: float = float(look["visual_mult"])
-	var emiss: float = float(look["emiss_mult"])
+	var vis: float = maxf(float(look["visual_mult"]), SUN_MIN_VISUAL_MULT)
 	scale = _sun_base_scale * vis
-	_sun_mat.albedo_color               = col
-	_sun_mat.emission                   = col
-	_sun_mat.emission_energy_multiplier = emiss
+	_sun_mat.albedo_color = sun_disc_color(col, float(look["emiss_mult"]))
+	_sync_sunlight(SolarSystem.sun_luminosity_lsun(float(current_year)), col)
 	# The lanes ride on this node's scale, so they would follow a shrinking star inward.
 	for lane: Dictionary in _infra:
 		var lane_node := lane.get("mmi") as Node3D
 		if lane_node != null:
 			lane_node.scale = Vector3.ONE * _sun_lane_hold()
+
+
+## The smallest the star is drawn, in the track's visual units (today's Sun is 1.0): about the size
+## Earth is drawn at, which is what a white dwarf is.  Drawn at its true ratio to today's Sun
+## (0.013) one was a fraction of a pixel across in the system view, and the system looked as if it
+## had no star.  Only the drawing is held up: engulfment and everything else physical read the
+## model's radius.
+const SUN_MIN_VISUAL_MULT: float = 0.15
+## The dimmest the disc is drawn, as a fraction of its colour.  A star whose glow is below today's
+## Sun's is drawn darker by that ratio, down to this: below it a brown dwarf was black on the
+## black of space.
+const SUN_DISC_MIN_BRIGHTNESS: float = 0.6
+
+## The colour the star's disc is drawn in: its own colour, darkened for a star dimmer than today's
+## Sun and never brightened past it.  The material is unshaded and has no emission, so this IS the
+## pixel.  It used to be the colour lit by the star's own lamps with an emission of up to 16 on
+## top, and under the scene's linear tonemapping every channel clipped: a red giant came out
+## yellow, its tip and the AGB orange, and the star after the helium flash white.
+static func sun_disc_color(col: Color, emiss: float) -> Color:
+	var today: float = float(StarModel.SUN_STAGES[0][3])
+	var k: float = clampf(emiss / today, SUN_DISC_MIN_BRIGHTNESS, 1.0)
+	return Color(col.r * k, col.g * k, col.b * k, col.a)
+
+
+## The fourth root of the luminosity scales the light the planets get, capped at this.
+const SUNLIGHT_LUM_POW: float = 0.25
+const SUNLIGHT_MAX: float = 1.6
+
+## Light the system in the star's colour and by its output.  The lamps are init_planets'
+## (_build_sunlight), children of this node, each carrying the energy and colour it was built
+## with; they used to keep those whatever the star did, so Earth looked the same under a brown
+## dwarf as under the red giant.
+##
+## The output is compressed, because no ratio between a giant's thousands of L☉ and a white
+## dwarf's thousandth can be shown as light: the fourth root takes the giant to under eight, which
+## the cap holds to 1.6, and the white dwarf to about a fifth.  The colour is the star's against
+## today's, scaled so its strongest channel is 1, so the light changes hue without changing
+## brightness twice.  Today's Sun gives exactly 1 and the lamps' own colour, so an untouched run
+## is lit as it always was.
+func _sync_sunlight(lum_lsun: float, col: Color) -> void:
+	var energy: float = minf(pow(maxf(lum_lsun, 0.0), SUNLIGHT_LUM_POW), SUNLIGHT_MAX)
+	var today: Color = StarModel.SUN_STAGES[0][1]
+	var tint := Color(col.r / maxf(today.r, 1e-6), col.g / maxf(today.g, 1e-6),
+		col.b / maxf(today.b, 1e-6))
+	var top: float = maxf(maxf(tint.r, tint.g), maxf(tint.b, 1e-6))
+	tint = Color(tint.r / top, tint.g / top, tint.b / top)
+	for c: Node in get_children():
+		var lamp := c as OmniLight3D
+		if lamp == null or not lamp.has_meta("base_energy"):
+			continue
+		var base: Color = lamp.get_meta("base_color")
+		lamp.light_energy = float(lamp.get_meta("base_energy")) * energy
+		lamp.light_color = Color(base.r * tint.r, base.g * tint.g, base.b * tint.b)
 
 
 ## What the Sun's lanes are scaled by on top of the star's own scale: nothing while the star is

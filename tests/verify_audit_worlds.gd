@@ -481,8 +481,8 @@ func _run() -> void:
 
 
 	# ── Engulfing Earth takes Luna ──
-	# The photosphere peaks just short of 1 AU, so it is the envelope's ejection that reaches
-	# Earth — and, through the real yearly check, everything else in the system with it.
+	# Straight to the envelope's ejection, which reaches Earth — and, through the real yearly
+	# check, everything else in the system with it.
 	_colonise_planet(g, "earth_moon_0")
 	g.cluster_colonized["Verify Cluster"] = 0.0     # somewhere beyond Sol, so the run goes on
 	g.year = g.sun_nebula_year()

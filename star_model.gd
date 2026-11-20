@@ -50,9 +50,15 @@ const MIN_MASS_MSUN: float = HYDROGEN_FUSION_MIN_MSUN
 ## stops here and stays: no subgiant, no giant, no nebula.
 const MS_END_AGE: float = 5_400_000_000.0
 ## The remnants, in solar units.  A white dwarf is Earth-sized and fading; an extinguished star
-## is a brown dwarf, warm from contraction and nothing else.
+## is a brown dwarf, warm from contraction and nothing else.  Both white dwarfs — the helium one a
+## lightened star settles into and the carbon-oxygen one the giant leaves behind its nebula — are
+## these figures and this look.  The carbon-oxygen one used to be the track's last row held
+## forever, which kept the nebula's 3,000 L☉ for all time and a Dyson swarm on it at 3,000 times
+## its yield.
 const WD_RADIUS_SOLAR:      float = 0.013
 const WD_LUMINOSITY_LSUN:   float = 1.0e-3
+const WD_COLOR:             Color = Color(0.80, 0.88, 1.00)
+const WD_EMISS:             float = 0.40
 const BD_RADIUS_SOLAR:      float = 0.10
 const BD_LUMINOSITY_LSUN:   float = 1.0e-5
 
@@ -84,6 +90,17 @@ static func fate_text(mass_msun: float) -> String:
 ## a solar system never arrive at all.
 static func has_giant_phase(mass_msun: float) -> bool:
 	return fate(mass_msun) == Fate.GIANT_THEN_CO_DWARF
+
+
+## Whether a star of this mass is a white dwarf at this age: the giant once its envelope has gone
+## (NEBULA_AGE), the lightened star once its hydrogen has (RED_GIANT_AGE).
+static func is_white_dwarf(age: float, mass_msun: float) -> bool:
+	match fate(mass_msun):
+		Fate.GIANT_THEN_CO_DWARF:
+			return age >= NEBULA_AGE
+		Fate.HELIUM_DWARF:
+			return age >= RED_GIANT_AGE
+	return false
 const LUMINOSITY_EXP: float = 3.5
 const LIFETIME_EXP:   float = -2.5
 const RADIUS_EXP:     float = 0.8
@@ -220,7 +237,10 @@ const SUN_STAGES: Array = [
 	# solar_radii  — AU-radius physics only (Game.gd/_get_sun_radius_au).
 	#
 	# Timeline notes:
-	#   RGB tip (7.59B): peak expansion, Earth engulfed.
+	#   RGB tip (7.59B): peak expansion, Earth engulfed.  216 R☉ is 1.0044 AU: the tip has to pass
+	#     Earth's orbit, not stop at it.  At 215 R☉ (0.99975 AU) it stopped short by 0.025 %, and
+	#     Earth outlived the red giant to die at the nebula instead.  The photosphere crosses 1 AU
+	#     about 0.74 Myr before the tip, inside the HUD's 1 Myr warning.
 	#   Helium flash (7.591B): rapid collapse back to ~10 solar radii — still 3.5× modern sun,
 	#     NOT tiny.  The 1 M yr window between RGB tip and CHeB represents the flash + settling.
 	#   AGB tip (8.2B): second expansion peaks at ~170 solar radii (~0.79 AU).
@@ -232,7 +252,7 @@ const SUN_STAGES: Array = [
 	[5_400_000_000,  Color(1.00, 0.84, 0.45),   1.15,  1.10,   1.5,      1.8],  # subgiant begins
 	[7_000_000_000,  Color(1.00, 0.60, 0.18),   3.50,  3.50,  10.0,     50.0],  # lower RGB (≈10 SR)
 	[7_500_000_000,  Color(1.00, 0.32, 0.06),   9.50,  9.90, 100.0,   1200.0],  # upper RGB — past Mercury, near Venus
-	[7_590_000_000,  Color(0.96, 0.18, 0.04),  16.00, 14.00, 215.0,   2700.0],  # RGB tip — Earth orbit, ~2700 L☉
+	[7_590_000_000,  Color(0.96, 0.18, 0.04),  16.00, 14.00, 216.0,   2700.0],  # RGB tip — past Earth's orbit, ~2700 L☉
 	[7_591_000_000,  Color(0.60, 0.82, 1.00),   3.50,  3.50,  10.0,     50.0],  # helium flash — shrinks, turns blue-white, dims
 	[7_700_000_000,  Color(0.90, 0.88, 0.80),   3.50,  3.80,  11.0,     60.0],  # CHeB stable (~100 M yr, ~11 SR)
 	[8_000_000_000,  Color(1.00, 0.58, 0.20),   5.50,  7.80,  50.0,    500.0],  # early AGB — past Mercury again
@@ -318,12 +338,12 @@ static func radius_solar_at_age(age: float) -> float:
 
 ## Luminosity in L☉ of a star of this mass at this age.
 static func luminosity_at(age: float, mass_msun: float) -> float:
+	if is_white_dwarf(age, mass_msun):
+		return WD_LUMINOSITY_LSUN                 # a fading remnant, whichever way it formed
 	match fate(mass_msun):
 		Fate.EXTINGUISHED:
 			return BD_LUMINOSITY_LSUN
 		Fate.HELIUM_DWARF:
-			if age >= RED_GIANT_AGE:
-				return WD_LUMINOSITY_LSUN          # hydrogen spent; a fading remnant
 			return luminosity_at_age(minf(age, MS_END_AGE)) * luminosity_mult(mass_msun)
 		_:
 			return luminosity_at_age(age) * luminosity_mult(mass_msun)
@@ -331,28 +351,44 @@ static func luminosity_at(age: float, mass_msun: float) -> float:
 
 ## Radius in solar radii of a star of this mass at this age.
 static func radius_solar_at(age: float, mass_msun: float) -> float:
+	if is_white_dwarf(age, mass_msun):
+		return WD_RADIUS_SOLAR
 	match fate(mass_msun):
 		Fate.EXTINGUISHED:
 			return BD_RADIUS_SOLAR
 		Fate.HELIUM_DWARF:
-			if age >= RED_GIANT_AGE:
-				return WD_RADIUS_SOLAR
 			return radius_solar_at_age(minf(age, MS_END_AGE)) * radius_mult(mass_msun)
 		_:
 			return radius_solar_at_age(age) * radius_mult(mass_msun)
+
+
+## The largest radius, in solar radii, the star reaches between two of its ages.  Between rows of
+## the track the radius is a straight line in age, so the peak over any span is at one of its ends
+## or at a row inside it.  That is what lets a check that only runs on the game's tick catch a peak
+## the tick stepped over: at speed one tick is tens of thousands of years, and the photosphere is
+## past Earth's orbit for well under a million.
+static func peak_radius_solar(age_a: float, age_b: float, mass_msun: float) -> float:
+	var lo: float = minf(age_a, age_b)
+	var hi: float = maxf(age_a, age_b)
+	var r: float = maxf(radius_solar_at(lo, mass_msun), radius_solar_at(hi, mass_msun))
+	for row: Array in SUN_STAGES:
+		var a: float = float(row[0])
+		if a > lo and a < hi:
+			r = maxf(r, radius_solar_at(a, mass_msun))
+	return r
 
 
 ## How a star of this mass looks at this age: { color, visual_mult, emiss_mult }.  visual_mult is
 ## in the authored track's units, so the drawn disc and the physical radius stay in step.
 ##
 ## The track is not one scale: it draws about 1.0 per solar radius on the main sequence and in
-## the white-dwarf row, and about 16/215 per solar radius on the giant branch, where the disc
+## its white dwarfs, and about 16/216 per solar radius on the giant branch, where the disc
 ## has to reach Earth's ring.  The other fates draw a main-sequence star and its remnants, so
 ## they take the main-sequence scale.  Drawn at the giant-branch scale, a star lifted across
 ## 0.5 M☉ shrank thirteen times on screen in the one step that crossed it.
 static func appearance_at(age: float, mass_msun: float) -> Dictionary:
 	var f: Fate = fate(mass_msun)
-	if f == Fate.GIANT_THEN_CO_DWARF:
+	if f == Fate.GIANT_THEN_CO_DWARF and not is_white_dwarf(age, mass_msun):
 		var look: Dictionary = appearance_at_age(age)
 		look["visual_mult"] = float(look["visual_mult"]) * radius_mult(mass_msun)
 		return look
@@ -367,9 +403,9 @@ static func appearance_at(age: float, mass_msun: float) -> Dictionary:
 	if f == Fate.EXTINGUISHED:
 		# Not a star: a dim, barely-warm body.  Drawn small and almost unlit.
 		return {"color": Color(0.45, 0.20, 0.16), "visual_mult": vis, "emiss_mult": 0.06}
-	if age >= RED_GIANT_AGE:
-		# Helium white dwarf: small, hot, and fading.
-		return {"color": Color(0.80, 0.88, 1.00), "visual_mult": vis, "emiss_mult": 0.40}
+	if is_white_dwarf(age, mass_msun):
+		# A white dwarf, from either path: small, hot, and fading.
+		return {"color": WD_COLOR, "visual_mult": vis, "emiss_mult": WD_EMISS}
 	# A lightened star still on the main sequence: cooler and redder the lighter it is.
 	var t: float = clampf((clamp_mass(mass_msun) - HYDROGEN_FUSION_MIN_MSUN)
 		/ (HELIUM_FUSION_MIN_MSUN - HYDROGEN_FUSION_MIN_MSUN), 0.0, 1.0)

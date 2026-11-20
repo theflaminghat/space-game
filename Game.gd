@@ -5264,7 +5264,15 @@ func _check_extinction_events() -> void:
 
 	# The Sun's photosphere physically swallows any planet inside its radius — destroy them
 	# (and their moons/infrastructure) whether or not humanity is still there.
-	var sun_au: float = _get_sun_radius_au(year)
+	#
+	# The largest it has been since the last check, not its size now: at speed one tick covers
+	# tens of thousands of years, and the red-giant tip is past Earth's orbit for under a million.
+	# A clock that moved backwards (a new run, the console) starts the span afresh.
+	var since: int = _extinction_checked_year
+	if since < 0 or since > year:
+		since = year
+	_extinction_checked_year = year
+	var sun_au: float = SolarSystem.sun_peak_radius_au(float(since), float(year))
 	_destroy_engulfed_planets(sun_au)
 
 	# ── Sun Red Giant ─────────────────────────────────────────────────────────
@@ -5313,6 +5321,9 @@ func _check_extinction_events() -> void:
 const _PLANET_NAMES: Array = ["mercury", "venus", "earth", "mars", "asteroid_belt",
 	"jupiter", "saturn", "uranus", "neptune"]
 var _engulfed_planets: Dictionary = {}   # planet name → true once destroyed by the Sun
+## The year _check_extinction_events last ran for, so the next one can take the photosphere's peak
+## over the span between them.  -1 until the first check.
+var _extinction_checked_year: int = -1
 
 ## Destroy any planet now inside the Sun's radius: remove its 3-D body (moons, rings, orbital
 ## infrastructure, orbit line) and wipe its colony, population and roster, and its moons' with

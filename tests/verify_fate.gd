@@ -54,7 +54,10 @@ func _run() -> void:
 	check(str(ss.sun_fate_text()).contains("extinguished"), "and says so")
 
 	# ── Dimming costs the biosphere ──
+	# Back to today: the clock is still in year 9e9 from above, where a pristine Sun has become a
+	# white dwarf and the climate it gives is anything but untouched.
 	ss.reset_star()
+	g.year = 2026
 	g.atmospheric_co2.erase("earth")
 	var bright: float = g._climate_capacity_factor()
 	ss.set_star_mass(0.75)

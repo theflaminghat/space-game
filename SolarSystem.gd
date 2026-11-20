@@ -377,6 +377,16 @@ func sun_radius_solar(year: float = NAN) -> float:
 	return StarModel.radius_solar_at(stellar_age(y), star_mass_msun)
 
 
+## The largest the photosphere has been between two calendar years, in AU — what an engulfment
+## check run on the game's tick compares against, since at speed one tick can carry the star over
+## a whole peak (StarModel.peak_radius_solar).  A span that reaches the nebula gets its sentinel.
+func sun_peak_radius_au(y0: float, y1: float) -> float:
+	if maxf(y0, y1) >= sun_nebula_year():
+		return 99999.0
+	return StarModel.SUN_RADIUS_BASE_AU * StarModel.peak_radius_solar(
+		stellar_age(y0), stellar_age(y1), star_mass_msun)
+
+
 ## The year the Sun reaches the red-giant tip (Earth's orbit), as things currently stand.
 ##
 ## INF once the star has been lightened past helium ignition: there is then no giant branch to

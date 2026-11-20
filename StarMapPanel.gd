@@ -4044,6 +4044,12 @@ const STAR_CORE_PX:    float = 3.9
 ## at the centre.
 const STAR_CORE_FRAC:  float = 0.65
 const STAR_CORE_PEAK:  float = 0.75
+## The white core is a shining photosphere's, so it goes by the brightness of the star's colour:
+## full at or above CORE_HEAT_FULL, none at or below CORE_HEAT_NONE.  Every shining star's colour
+## has a channel at 0.9 or more; a black hole's is 0.16 and an extinguished Sol's 0.45, and both
+## used to be drawn with a white-hot centre.
+const CORE_HEAT_NONE:  float = 0.5
+const CORE_HEAT_FULL:  float = 0.9
 ## How hard a star's colour is pushed toward full saturation where it is drawn: s' = 1 - (1 - s)^k.
 ## The catalogue's spectral colours are pale tints, and under the white core they read as a field
 ## of near-white discs; the curve lifts a pale star the most and can never overshoot a vivid one.
@@ -4088,6 +4094,10 @@ static func _star_texture() -> ImageTexture:
 	_star_tex = ImageTexture.create_from_image(img)
 	return _star_tex
 
+## How much of the white core a star of this colour gets, 0 to 1 (see CORE_HEAT_NONE).
+static func core_heat(col: Color) -> float:
+	return clampf((col.v - CORE_HEAT_NONE) / (CORE_HEAT_FULL - CORE_HEAT_NONE), 0.0, 1.0)
+
 ## A star's colour as the map draws its body: same hue and brightness, more saturated (see
 ## STAR_SATURATION_POW).
 static func _vivid(col: Color) -> Color:
@@ -4100,10 +4110,11 @@ func _draw_star_body(sp: Vector2, rad: float, col: Color) -> void:
 	# the photosphere's edge at exactly `rad` and leaves the corona hanging outside it.
 	var w: float = rad / STAR_TEX_DISC * 2.0
 	draw_texture_rect(tex, Rect2(sp - Vector2(w, w) * 0.5, Vector2(w, w)), false, _vivid(col))
-	if rad >= STAR_CORE_PX:
+	var heat: float = core_heat(col)
+	if rad >= STAR_CORE_PX and heat > 0.0:
 		var cw: float = rad * STAR_CORE_FRAC * 2.0
 		draw_texture_rect(_core_texture(), Rect2(sp - Vector2(cw, cw) * 0.5, Vector2(cw, cw)),
-			false, Color(1.0, 1.0, 1.0, STAR_CORE_PEAK))
+			false, Color(1.0, 1.0, 1.0, STAR_CORE_PEAK * heat))
 
 
 ## A star drawn smaller than this on screen is not worth a sprite: it goes into the batched point

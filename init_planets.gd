@@ -119,6 +119,10 @@ func _build_sunlight() -> void:
 		var l := OmniLight3D.new()
 		l.light_energy = template.light_energy / float(SUN_LIGHT_COUNT)
 		l.light_color = template.light_color
+		# What this lamp gives under today's Sun; the star scales it by its own colour and output
+		# (Planet._sync_sunlight).
+		l.set_meta("base_energy", l.light_energy)
+		l.set_meta("base_color", l.light_color)
 		l.omni_range = template.omni_range
 		l.omni_attenuation = template.omni_attenuation
 		l.shadow_enabled = false
@@ -128,6 +132,9 @@ func _build_sunlight() -> void:
 		l.position = a * (radius / maxf(sun.scale.x, 0.0001))
 	# The centre light has been replaced by the shell; leaving it would be a seventh source.
 	template.queue_free()
+	# The star last painted itself before the lamps existed, so give them its current light now.
+	if sun.has_method("_update_sun_appearance"):
+		sun.call("_update_sun_appearance", SolarSystem.current_year)
 
 
 # ── Per-frame orbital motion ───────────────────────────────────────────────────

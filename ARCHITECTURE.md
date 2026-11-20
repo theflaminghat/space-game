@@ -881,6 +881,18 @@ subtracts from it directly.
 helium ignition: no giant branch, no engulfment, no nebula — `sun_red_giant_year()` and
 `sun_nebula_year()` return `INF` and the readouts say "never". Below 0.08 M☉ fusion stops.
 
+**The tip passes Earth, and the dwarf fades.** The red-giant tip is 216 R☉, 1.0044 AU. It was
+215 R☉, which is 0.99975 AU, and Earth outlived the red giant by 0.025 % to die at the nebula
+instead. Both white dwarfs are one remnant (`StarModel.is_white_dwarf`): 0.013 R☉ and 1e-3 L☉,
+whether a lightened star settles into it or the giant leaves it behind its nebula. The giant's
+used to be the track's last row held forever, 3,000 L☉, and the swarm on it kept 3,000 times its
+yield.
+
+**Engulfment takes the peak since the last check** (`SolarSystem.sun_peak_radius_au`), not the
+radius at the year the check runs. At speed one tick covers tens of thousands of years and the tip
+is past Earth's orbit for under a million, so a tick could step over it. The radius is a straight
+line in age between rows of the track, so the peak over a span is at an end or at a row inside it.
+
 **Dimming has a price.** `_climate_capacity_factor()` penalises the *net* of CO₂ warming and the
 light Earth is not receiving, so lifting a quarter of the Sun is a climate catastrophe in the cold
 direction — and the player's own emissions become a counterweight.
@@ -1825,7 +1837,8 @@ body readable where no light reached it. Together they meant **nothing on screen
 actually dark**: there was no night side anywhere in the system.
 
 Ambient is now 0 and the emissions are gone. The one `OmniLight3D` at the sun is the whole of
-the lighting. The sun keeps its own emission, because it is the light source, and the
+the lighting. The sun's disc is unshaded and drawn in its own colour (`Planet.sun_disc_color`),
+because it is the light source, and the
 disassembly shader keeps its `heat` term, because a planet glowing from its own exposed mantle
 is real incandescence rather than fill. The Shkadov sail briefly made a third — standing on the
 photosphere it runs near 1300 K and really would glow — and does not any more: it is a
@@ -1844,6 +1857,17 @@ penumbra, and shadows are off here (an omni shadow at `omni_range = 4096` is a s
 cubemap). So the extent is built out of lights: `SUN_LIGHT_COUNT` of them on the photosphere at
 the octahedral axes, each carrying a sixth of the energy, sized from the sun's own mesh so the
 two cannot disagree. The scene's central light is freed rather than left as a seventh source.
+
+**The light is the star's.** Each lamp keeps the energy and colour it was built with as metadata,
+and `Planet._sync_sunlight` scales them by the star whenever it repaints: energy by the fourth root
+of the luminosity, capped at 1.6, and colour by the star's colour against today's, scaled so its
+strongest channel is 1. Today's Sun gives exactly the lamps as built. The giants light the planets
+red and brighter, a white dwarf at about a fifth and a brown dwarf at a twentieth; before this,
+Earth looked the same under all of them. The disc used to be lit by these lamps with an emission of
+up to 16 on top, and under the scene's linear tonemapping every channel clipped: the red giant
+was drawn yellow and the star after the helium flash white. A star is never drawn smaller than
+`SUN_MIN_VISUAL_MULT` (about Earth's drawn size), since a white dwarf at its true ratio was under a
+pixel.
 
 **Measured, because the honest size of this is small.** A probe sphere just outside the
 photosphere has a lit share of 0.262 under a point source and 0.268 under the shell; at Earth
