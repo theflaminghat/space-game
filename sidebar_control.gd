@@ -14,7 +14,6 @@ extends HBoxContainer
 ## beside the other full-area panels in this HBoxContainer.
 var star_map: StarMapPanel = null
 var galaxy_map: GalaxyMapPanel = null
-var galaxy_debug: GalaxyDebugPanel = null
 var automation_panel: AutomationPanel = null
 ## Where the player divides the civilisation's thinking between research and forecasting.
 var compute_panel: ComputePanel = null
@@ -37,13 +36,6 @@ func _ready() -> void:
 	galaxy_map.hide()
 	add_child(galaxy_map)
 	_add_cloned_button("galaxy_map", "galaxy", _on_galaxy_map_pressed)
-
-	# Debug view of the galaxy in true (linear) scale, reading the star map's generated data.
-	galaxy_debug = GalaxyDebugPanel.new()
-	galaxy_debug.source = star_map
-	galaxy_debug.hide()
-	add_child(galaxy_debug)
-	_add_cloned_button("galaxy_debug", "galaxy 3d", _on_galaxy_debug_pressed)
 
 	compute_panel = ComputePanel.new()
 	compute_panel.hide()
@@ -100,8 +92,6 @@ func hide_all() -> void:
 		star_map.hide()
 	if galaxy_map:
 		galaxy_map.hide()
-	if galaxy_debug:
-		galaxy_debug.hide()
 	if compute_panel:
 		compute_panel.hide()
 	if automation_panel:
@@ -194,11 +184,6 @@ func _on_starmap_pressed() -> void:
 func _on_galaxy_map_pressed() -> void:
 	if _toggle_panel(galaxy_map):
 		galaxy_map.refresh()
-
-
-func _on_galaxy_debug_pressed() -> void:
-	if _toggle_panel(galaxy_debug):
-		galaxy_debug.queue_redraw()
 
 
 func _on_automation_pressed() -> void:

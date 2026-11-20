@@ -35,10 +35,10 @@ const DATA: Array = [
 	"events.gd", "init_planets.gd", "planet.gd", "politics_data.gd", "satellite.gd",
 	"star_model.gd", "star_sky.gd", "stellar_evolution.gd", "stock_data.gd",
 	"timeline_events.gd",
-	# Two views that are mostly a drawn sky or a drawn galaxy: the stars, nebulae, galaxies and
-	# diplomatic states they paint are data. Their CHROME — titles, hints, dialogs, backdrops,
-	# the buttons down the side — is on the palette like everything else.
-	"StarMapPanel.gd", "GalaxyDebugPanel.gd",
+	# A view that is mostly a drawn sky: the stars, nebulae, galaxies and diplomatic states it
+	# paints are data. Its CHROME — titles, hints, dialogs, backdrops, the buttons down the
+	# side — is on the palette like everything else.
+	"StarMapPanel.gd",
 ]
 
 ## What a file is still allowed to spell out, and why. A COUNT, so adding one more fails here
@@ -167,12 +167,11 @@ func _check_panels() -> void:
 			wrong.append("%s edge %s/%d" % [
 				str(c.name), str(box.border_color), box.border_width_left])
 	check(wrong.is_empty(), "every menu panel is the palette's surface and edge: %s" % str(wrong))
-	# The four that fill themselves in _draw, and nothing else. Their colours come from
+	# The three that fill themselves in _draw, and nothing else. Their colours come from
 	# UIPalette too — the source sweep above is what holds them there — except the star map's
 	# sky, which is deliberately BLACK rather than SURFACE, because it is a view of the sky.
 	self_painted.sort()
-	check(self_painted == ["EvolutionTreeUI.gd", "GalaxyDebugPanel.gd", "GalaxyMapPanel.gd",
-			"StarMapPanel.gd"],
+	check(self_painted == ["EvolutionTreeUI.gd", "GalaxyMapPanel.gd", "StarMapPanel.gd"],
 		"only the drawn views paint their own background: %s" % str(self_painted))
 
 	# The tab pages are CLEAR: each covers the wrapper's whole content area, so painted they

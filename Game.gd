@@ -9738,9 +9738,6 @@ func refresh_star_map() -> void:
 			continue
 		calien[nm] = cluster_alien_share(nm)
 	sidebar.star_map.set_cluster_aliens(calien)
-	# The 3-D galaxy panel draws the same shell, so it gets the same numbers.
-	if sidebar.galaxy_debug:
-		sidebar.galaxy_debug.set_cluster_progress(cluster_colonized)
 	sidebar.star_map.set_home_cluster_selectable(left_sol_cell)
 	sidebar.star_map.set_star_factions(_displayed_factions())
 	# In-flight weapon strikes (laser pulses + berserker swarms) with their progress.

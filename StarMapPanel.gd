@@ -304,7 +304,7 @@ const PROC_TYPES: Array = [
 ## list = real STARS + procedural stars within the observation range (rebuilt when it grows).
 static var _proc_stars:   Array = []
 static var _all_stars:    Array = []
-static var _all_full:     Array = []   # real + EVERY procedural star, ignoring range (debug view)
+static var _all_full:     Array = []   # real + EVERY procedural star, ignoring range
 static var _obs_range_ly: float = PROC_BASE_RANGE_LY
 ## Where Sol is now, and the year, as Game last reported them.  The resolved catalogue is built
 ## around these rather than around the origin, so a star under thrust carries its sky with it.
@@ -418,8 +418,8 @@ static var _cluster_pos:  Dictionary = {}
 static var _cluster_pos_patch: int = -1
 
 ## The complete star catalogue — real STARS + ALL procedural stars, regardless of observation
-## range.  Used by the galaxy debug map, and by Game to seed alien homeworlds, which exist whether
-## or not the player has resolved their sun yet.  Every procedural entry lies in the home cell.
+## range.  Used by Game to seed alien homeworlds, which exist whether or not the player has
+## resolved their sun yet.  Every procedural entry lies in the home cell.
 static func all_stars_full() -> Array:
 	if _all_full.is_empty():
 		if _proc_stars.is_empty():
@@ -849,23 +849,12 @@ const GALAXIES: Array = [
 	{"name": "Quasar 3C 273",            "ra_h": 12.485, "dec_deg":   2.05, "dist": 2.4e9,  "kind": "quasar", "color": Color(0.70, 0.95, 1.0)},
 ]
 
-# ── The Milky Way: procedural star field + named large-scale structure ─────────
-# The galactic disk holds hundreds of billions of stars over ~100 000 ly — far too many to
-# enumerate like the nearby-star catalogue.  Instead we SAMPLE it: a deterministic point cloud
-# drawn from the real structure (exponential disk + central bulge + logarithmic spiral arms),
-# so the map shows the galaxy as a field of faint stars filling the gap between the named stars
-# (out to ~2 600 ly) and the extragalactic layer.  Seeded, so it's identical every session.
-const GALAXY_SEED:    int   = 0x5EED_1A11
-const FIELD_STARS:    int   = 1700
-const FIELD_MIN_LY:   float = 1800.0    # cull points nearer than this (the named-star domain)
+# ── The Milky Way: its shape, and named large-scale structure ─────────────────
 const SOL_GC_LY:      float = 26000.0   # Sun's galactocentric distance (~8 kpc)
 const DISK_SCALE_LY:  float = 9000.0    # radial scale length of the exponential disk
 const DISK_MAX_LY:    float = 60000.0   # visible disk edge
 const DISK_H_LY:      float = 900.0     # disk scale height (thickness)
 const BULGE_LY:       float = 3500.0    # bulge scale radius (density model only; no stars are placed there)
-const ARM_COUNT:      int   = 4
-const ARM_PITCH_RAD:  float = 0.218     # ~12.5° spiral pitch angle
-const ARM_WIDTH_RAD:  float = 0.55      # angular half-width of an arm's overdensity
 # Galactic frame anchors (J2000): the galactic centre (Sgr A*) and the North Galactic Pole.
 const GC_RA_H:   float = 17.7603
 const GC_DEC:    float = -28.936
@@ -1935,10 +1924,6 @@ static func _poly_area(poly: PackedVector2Array) -> float:
 		a += p.x * q.y - q.x * p.y
 	return absf(a) * 0.5
 
-## Half the tile's height (ly) — the range a slice plane can be moved through.
-static func tile_half_height_ly() -> float:
-	return HEX_HEIGHT_LY * 0.5
-
 ## Volume of the home cell (ly³) — the territory of the Sol Cluster, and the only part of the
 ## galaxy where individual stars are placed.
 static func sol_cell_volume_ly3() -> float:
@@ -2070,8 +2055,6 @@ var _font: Font
 
 ## GALAXIES with their equatorial coords resolved to cartesian "pos" (built in _ready).
 var _galaxies: Array = []
-## Procedural Milky-Way star field: [{pos: Vector3 (ly), col: Color, r: float}], built once.
-var _field: Array = []
 ## Named intra-galactic landmarks resolved to cartesian: [{name, pos, kind, color}].
 var _landmarks: Array = []
 ## Reference frame: the world position placed at the centre of the map (Sol by default).  Every
@@ -3040,55 +3023,7 @@ func _build_galaxy() -> void:
 	_g_z = (_g_z - _g_x * _g_z.dot(_g_x)).normalized()   # Gram–Schmidt: make the pole ⟂ the centre
 	_g_y = _g_z.cross(_g_x).normalized()
 	_gc_pos = _g_x * SOL_GC_LY
-	_build_star_field()
 	_build_landmarks()
-
-## Sample the Milky Way's stellar distribution into a deterministic point cloud.  Disk stars
-## follow an exponential radial profile with a Gaussian scale height and a spiral-arm
-## overdensity.  There is no bulge component: the ball of stars that used to sit on the
-## galactic centre is gone.  Points nearer than FIELD_MIN_LY (the
-## catalogued-star domain) are dropped so the field only fills the galactic gap outward.
-func _build_star_field() -> void:
-	_field.clear()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = GALAXY_SEED
-	var guard: int = 0
-	while _field.size() < FIELD_STARS and guard < FIELD_STARS * 6:
-		guard += 1
-		var pos: Vector3
-		var col: Color
-		# Disk: exponential radius (Gamma-2 = sum of two exponentials), Gaussian height,
-		# azimuth biased toward the spiral arms.
-		var radius: float = -DISK_SCALE_LY * (log(maxf(rng.randf(), 1e-6)) + log(maxf(rng.randf(), 1e-6)))
-		if radius > DISK_MAX_LY:
-			continue
-		var phi: float = rng.randf() * TAU
-		var arm: float = _arm_strength(radius, phi)
-		if rng.randf() > 0.32 + 0.68 * arm:
-			continue   # thin out the inter-arm regions
-		var z: float = rng.randfn(0.0, DISK_H_LY)
-		pos = _gc_pos + (_g_x * (radius * cos(phi))) + (_g_y * (radius * sin(phi))) + (_g_z * z)
-		# Arm stars skew young/blue; inter-arm and outer disk skew yellow-white.
-		col = Color(1.0, 0.93, 0.80).lerp(Color(0.68, 0.80, 1.0), arm * rng.randf())
-		if pos.length() < FIELD_MIN_LY:
-			continue
-		var jitter: float = rng.randf_range(0.75, 1.0)
-		_field.append({
-			"pos": pos,
-			"col": Color(col.r, col.g, col.b, 1.0) * jitter,
-			"r":   rng.randf_range(0.8, 1.5),
-		})
-
-## Spiral-arm overdensity (0..1) at galactocentric (r, phi): proximity to the nearest log-spiral
-## arm winding out from the centre — used only to bias the field's density and colour.
-func _arm_strength(r: float, phi: float) -> float:
-	var wind: float = log(maxf(r, 1.0) / SOL_GC_LY) / tan(ARM_PITCH_RAD)
-	var best: float = 0.0
-	for k in range(ARM_COUNT):
-		var arm_phi: float = wind + TAU * float(k) / float(ARM_COUNT)
-		var d: float = wrapf(phi - arm_phi, -PI, PI)
-		best = maxf(best, exp(-(d * d) / (2.0 * ARM_WIDTH_RAD * ARM_WIDTH_RAD)))
-	return best
 
 ## Resolve named landmarks: clusters/nebulae from equatorial coords.
 func _build_landmarks() -> void:
@@ -3190,10 +3125,7 @@ func _equatorial_to_xyz(ra_h: float, dec_deg: float, dist_ly: float) -> Vector3:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-## Galaxy-data accessors, so the linear-scale debug view can render the same generated field and
-## landmarks (single source of truth — no regeneration).
-func galaxy_field() -> Array: return _field
-func galaxy_landmarks() -> Array: return _landmarks
+## Where the galactic centre is, in the map's frame (ly).
 func galaxy_center() -> Vector3: return _gc_pos
 
 ## Name of the currently selected star, or "" if none.
@@ -4122,8 +4054,8 @@ func _draw_star_body(sp: Vector2, rad: float, col: Color) -> void:
 
 
 ## A star drawn smaller than this on screen is not worth a sprite: it goes into the batched point
-## cloud instead, the way the debug map paints the galaxy.  Set where the shading stops being
-## visible, so the rule reads as "if it is too small to shade, it is a point".
+## cloud instead.  Set where the shading stops being visible, so the rule reads as "if it is too
+## small to shade, it is a point".
 const STAR_POINT_PX: float = 3.4
 ## A point-tier star's line width and its least opacity at the edges of the fade band.  At 1.6 px
 ## and 0.4 the far field read as dust rather than stars.
@@ -4938,8 +4870,8 @@ func _draw() -> void:
 	#
 	# And the far majority never reach the sort at all.  A star small enough to be a bare point
 	# has no body to overlap anything, so it is batched straight into a point cloud — one
-	# draw_multiline_colors call for the lot, the same way the debug map paints the galaxy — and
-	# only the few hundred stars that get a drawn BODY go into `vis` to be depth-sorted.  That is
+	# draw_multiline_colors call for the lot — and only the few hundred stars that get a drawn
+	# BODY go into `vis` to be depth-sorted.  That is
 	# a sort of a couple of hundred entries instead of six thousand, and a couple of hundred
 	# per-frame Array allocations instead of six thousand.
 	var star_list: Array = _drawn_star_list()
@@ -5045,7 +4977,7 @@ func _draw() -> void:
 	vis = _st_vis
 	pt_seg = _st_pts
 	pt_col = _st_col
-	# The whole anonymous background in one call, at the debug map's own point size.
+	# The whole anonymous background in one call.
 	if pt_seg.size() >= 2:
 		draw_multiline_colors(pt_seg, pt_col, STAR_POINT_W)
 	vis.sort_custom(func(x: Array, y: Array) -> bool: return float(x[3]) < float(y[3]))
