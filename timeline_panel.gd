@@ -5,6 +5,10 @@ extends Control
 ## Forwarded from the cards: a click on an event that names a star.
 signal star_focus_requested(star_name: String)
 
+## How far the content sits inside the page's border, sideways and top/bottom.
+const PAD_X: int = 12
+const PAD_Y: int = 10
+
 var _canvas: TimelineCanvas
 var _year_label: Label
 
@@ -21,9 +25,19 @@ func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical   = Control.SIZE_EXPAND_FILL
 
+	# Inset from the page's own edges, by the statistics page's margins.  The page used to fill
+	# its whole rect, so the title, the year readout and the axis sat on the border, and the
+	# cards ran into it at the bottom.
+	var pad := MarginContainer.new()
+	pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pad.add_theme_constant_override("margin_left", PAD_X)
+	pad.add_theme_constant_override("margin_right", PAD_X)
+	pad.add_theme_constant_override("margin_top", PAD_Y)
+	pad.add_theme_constant_override("margin_bottom", PAD_Y)
+	add_child(pad)
+
 	var root_vbox := VBoxContainer.new()
-	root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(root_vbox)
+	pad.add_child(root_vbox)
 
 	# ── Header bar ────────────────────────────────────────────────────────────
 	var header := HBoxContainer.new()
