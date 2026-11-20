@@ -768,8 +768,13 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _li("Earth's natural carrying capacity is divided by (1 + CO₂ ÷ %s), floored at 5 %%. The divisor is set by the Climate option chosen for the run." % _g(float(g.CO2_K_HALF) * float(g.setup_climate)))
 			t += _li("A CO₂-emitting grid also shortens life expectancy.")
 		"catastrophes":
-			t += _li("[b]Asteroid impact[/b] — every %s–%s years. Strikes Earth or a colony in the Sol system: %s of its population, divided by the number of inhabited worlds in the system, dies; every structure except bunkers and one Biomass Burner is destroyed. The simulation pauses first and offers an Orbital Laser shot if one stands and the reserve can pay." % [
+			t += _li("[b]Asteroid impact[/b] — every %s–%s years while the asteroid belt is whole. Strikes Earth or a colony in the Sol system: %s of its population, divided by the number of inhabited worlds in the system, dies; every structure except bunkers and one Biomass Burner is destroyed. The simulation pauses first and offers an Orbital Laser shot if one stands and the reserve can pay." % [
 				_n(float(g.IMPACT_GAP_MIN)), _n(float(g.IMPACT_GAP_MAX)), "50–85 %"])
+			t += _li("Most impactors come from the %s. Mining it makes them rarer in proportion to the mass taken: once it is gone the gaps are %s–%s years, the share that comets still bring. Currently %s–%s years." % [
+				_link("Mechanics", "belt", "asteroid belt"),
+				_n(float(g.IMPACT_GAP_MIN) / float(g.IMPACT_COMET_SHARE)),
+				_n(float(g.IMPACT_GAP_MAX) / float(g.IMPACT_COMET_SHARE)),
+				_n(float(g._impact_gap_min())), _n(float(g._impact_gap_max()))])
 			t += _li("[b]Engineered pandemic[/b] — rolled every %s–%s years once any bioengineering research is done. Probability rises with that research, with AI autonomy and with poor life expectancy, and falls as humanity spreads across worlds. Kills 70–95 %% of the Sol system's population, divided by the number of inhabited worlds; interstellar colonies are untouched." % [
 				_n(float(g.PANDEMIC_GAP_MIN)), _n(float(g.PANDEMIC_GAP_MAX))])
 			t += _li("[b]Nuclear war[/b] — rolled every %s–%s years. Risk = geopolitical tension × means. Tension is highest with humanity on one world under crowding and high military spending; each colonised planet dilutes it and each interstellar colony twice as much. Means = military spending plus latent capability from Nuclear Plants. Kills 55–90 %% of Earth's population, divided by the number of inhabited worlds, and destroys about half of Earth's structures; bunkers survive." % [
@@ -873,6 +878,8 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _li("Its mines work the whole belt's bulk chemistry, weighted by mass: mostly carbonaceous material (hydrated clays, water, magnetite, carbonates, sulfates and organic carbon), stony material with troilite and free iron-nickel — mined as metal, not ore — and a few percent of metallic bodies. There is no coal: %s turns its organic carbon into char for smelting. It has no atmosphere." % _recipe_link("Organic Carbon Pyrolysis"))
 			t += _li("It has no biosphere: its population is whatever habitat is built for it.")
 			t += _li("Asteroid impacts never target it.")
+			t += _li("Mining thins it. %d %% of its mass is left; it draws that share of its rocks, and major impacts come less often as it goes (see %s)." % [
+				int(round(100.0 * float(g.belt_remaining_fraction()))), _link("Mechanics", "catastrophes", "Catastrophes")])
 			t += _li("It lies beyond the Sun's largest photosphere; it is lost only when the Sun ejects its envelope.")
 			var yes: Array = []
 			var no: Array = []

@@ -738,6 +738,14 @@ branch on, which defaults alone can never express.
 `INFRA_LANES` — one ring per orbital structure type, with the instance count polled from the
 roster. `asteroid_belt.gd` extends it. `init_planets.gd` draws the Dyson swarm.
 
+**The belt thins as it is mined.** `Game.belt_remaining_fraction()` is what is left of its one
+mineable layer, by mass. The belt draws that share of its 160 rocks (`_sync_rock_count`, polled
+twice a second), and `impact_rate_mult()` — the comets' tenth plus the belt's nine tenths times
+that share — divides the span the gap to the next major impact is rolled in
+(`_impact_gap_min/max`). Every roll of the impact schedule goes through it: the strike, the
+forecast, a new run and a load. So the forecast keeps naming the year the rock comes, and a run
+that never mines the belt keeps exactly the schedule it had.
+
 **Everything in solar orbit sits inside Mercury's.** The lanes span 4.79 to 8.37 world units
 against a solar surface at 2.35 and Mercury's **perihelion** at 8.58 — perihelion, not the 10.47
 mean, because Mercury is eccentric enough (0.21) that a band sized to the mean would be swallowed

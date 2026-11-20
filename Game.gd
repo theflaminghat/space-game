@@ -930,6 +930,10 @@ var _pending_event_notifications: Array = []
 const IMPACT_GAP_MIN: int = 60_000
 const IMPACT_GAP_MAX: int = 400_000
 const IMPACT_REAL_COOLDOWN_MS: int = 5_000   # never more than one per 5 real seconds
+## Share of major impactors that mining cannot reach: comets, falling in from the Kuiper belt and
+## the Oort cloud.  The rest are asteroids Jupiter's resonances shake out of the main belt, whose
+## supply is the belt itself, so mining it out makes them rarer down to this.
+const IMPACT_COMET_SHARE: float = 0.1
 var _next_impact_year: int = 0
 ## Whatever is inbound and waiting on the player's answer — an asteroid, or a relativistic
 ## projectile someone fired — plus the pause it borrowed.  One at a time, because answering it is
@@ -1628,7 +1632,7 @@ func start_new_game() -> void:
 	_last_snapshot_year    = 1945
 	_people_ever_lived     = PEOPLE_EVER_LIVED_1945
 	_pending_event_notifications = []
-	_next_impact_year      = year + _roll_int("impact_schedule", IMPACT_GAP_MIN, IMPACT_GAP_MAX, year)
+	_next_impact_year      = year + _roll_int("impact_schedule", _impact_gap_min(), _impact_gap_max(), year)
 	_impact_cooldown_ms    = 0
 	_next_pandemic_year    = year + _roll_int("pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX, year)
 	_pandemic_cooldown_ms  = 0
@@ -3454,6 +3458,8 @@ func forecast_events() -> Array:
 
 	# ── Asteroids: scheduled, and they always land ──
 	var y: int = _next_impact_year
+	var gap_lo: int = _impact_gap_min()
+	var gap_hi: int = _impact_gap_max()
 	var guard: int = 0
 	while y <= until and guard < FORECAST_MAX_EVENTS:
 		guard += 1
@@ -3473,7 +3479,7 @@ func forecast_events() -> Array:
 				_body_display_name(tgt), TimelineCanvas.fmt_year(float(y)),
 				Units.format_si(float(y - year), "yr"), int(round(kill * 100.0))],
 		})
-		y += _roll_int("impact_schedule", IMPACT_GAP_MIN, IMPACT_GAP_MAX, y)
+		y += _roll_int("impact_schedule", gap_lo, gap_hi, y)
 
 	# ── Plague and war: scheduled, but only a chance each time ──
 	for spec: Array in [
@@ -12522,7 +12528,7 @@ func load_game(path: String = "") -> bool:
 
 	# Asteroid-impact schedule (old saves: schedule a fresh one from the current year).
 	_next_impact_year = int(data.get("next_impact_year",
-		year + _roll_int("impact_schedule", IMPACT_GAP_MIN, IMPACT_GAP_MAX, year)))
+		year + _roll_int("impact_schedule", _impact_gap_min(), _impact_gap_max(), year)))
 	_impact_cooldown_ms = 0
 	_next_pandemic_year = int(data.get("next_pandemic_year",
 		year + _roll_int("pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX, year)))
@@ -13074,6 +13080,34 @@ func _next_on_schedule(due: int, tag: String, gap_min: int, gap_max: int) -> int
 		nxt += _roll_int(tag, gap_min, gap_max, nxt)
 	return nxt
 
+## What is left of the asteroid belt by mass, 0 to 1.  The whole belt is one mineable layer.
+func belt_remaining_fraction() -> float:
+	var base: Dictionary = (_body_composition(AsteroidBelt.BODY_NAME) as Dictionary).get("crust", {})
+	var total: float = 0.0
+	for compound: String in base:
+		total += float(base[compound])
+	if total <= 0.0:
+		return 0.0
+	return clampf(_layer_mass_left(AsteroidBelt.BODY_NAME, "crust") / total, 0.0, 1.0)
+
+
+## How often major impacts come against an untouched belt: the comets' share, and the belt's share
+## scaled by what is left of it.  1.0 until the belt is mined, so a run that never mines it keeps
+## the schedule it always had.
+func impact_rate_mult() -> float:
+	return IMPACT_COMET_SHARE + (1.0 - IMPACT_COMET_SHARE) * belt_remaining_fraction()
+
+
+## The span the gap to the next impact is rolled in, lengthened as the belt is mined.  Every roll of
+## the impact schedule goes through these — the strike, the forecast, a new run and a load — so the
+## forecast keeps predicting the year the rock actually comes.
+func _impact_gap_min() -> int:
+	return int(round(float(IMPACT_GAP_MIN) / impact_rate_mult()))
+
+func _impact_gap_max() -> int:
+	return int(round(float(IMPACT_GAP_MAX) / impact_rate_mult()))
+
+
 ## Fire a major asteroid impact when the scheduled year arrives.  Rate-limited in
 ## real time so skipping through eons in fast mode can't trigger a flood of them.
 func _check_asteroid_impact() -> void:
@@ -13089,7 +13123,7 @@ func _check_asteroid_impact() -> void:
 		return   # too soon since the last strike (deep fast-forward guard)
 	# The rock scheduled for this entry, however late the check reaches it (_next_on_schedule).
 	var due: int = _next_impact_year
-	_next_impact_year   = _next_on_schedule(due, "impact_schedule", IMPACT_GAP_MIN, IMPACT_GAP_MAX)
+	_next_impact_year   = _next_on_schedule(due, "impact_schedule", _impact_gap_min(), _impact_gap_max())
 	_impact_cooldown_ms = Time.get_ticks_msec() + IMPACT_REAL_COOLDOWN_MS
 	_raise_asteroid_threat(due)
 

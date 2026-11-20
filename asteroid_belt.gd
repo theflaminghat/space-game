@@ -70,6 +70,11 @@ var _local_idx:   PackedInt32Array   = PackedInt32Array()    # instance index wi
 
 ## One MultiMesh per mesh variant, all under _rocks.
 var _multimeshes: Array[MultiMesh] = []
+## How many of the rocks are drawn: the belt's share of its mass that is left, of ASTEROID_COUNT.
+var _shown_rocks: int = ASTEROID_COUNT
+var _rock_poll: float = 0.0
+## How often the drawn count is brought up to date with the mining, in real seconds.
+const ROCK_POLL_SEC: float = 0.5
 ## The rocks live in the ORBIT CENTRE's frame, not Ceres's: they circle the Sun, not the hub.
 ## top_level keeps them out of the hub's moving, scaled transform while still inheriting its
 ## visibility, so they hide, show and are engulfed along with the rest of the belt.
@@ -98,6 +103,11 @@ func _process(delta: float) -> void:
 	if _rocks == null:
 		return
 	_rocks.global_transform = _centre_xform()
+	# Before the guards below, so a belt mined while the clock is stopped thins at once.
+	_rock_poll += delta
+	if _rock_poll >= ROCK_POLL_SEC:
+		_rock_poll = 0.0
+		_sync_rock_count()
 	if not SolarSystem.solar_system_active:
 		return
 	if SolarSystem.ui_paused or SolarSystem.paused:
@@ -114,6 +124,27 @@ func _process(delta: float) -> void:
 ## No motion-blur ring: it is the drawn body smeared round its orbit, and the hub is not drawn.
 func _create_blur_torus() -> void:
 	pass
+
+
+## Draw as many rocks as the belt has mass left: mined by a quarter, it shows three quarters of them,
+## and the last rock goes with the last gram.  The rocks were dealt to the mesh variants in turn and
+## placed at random, so hiding the highest-numbered ones thins the whole belt evenly rather than
+## emptying one part of it.
+func _sync_rock_count() -> void:
+	var game: Node = get_tree().current_scene
+	if game == null or not game.has_method("belt_remaining_fraction"):
+		return
+	var shown: int = clampi(int(ceil(float(ASTEROID_COUNT) * float(game.belt_remaining_fraction()))),
+		0, ASTEROID_COUNT)
+	if shown == _shown_rocks:
+		return
+	_shown_rocks = shown
+	for v in range(MESH_VARIANTS):
+		# Rock i is variant i % MESH_VARIANTS at local index i / MESH_VARIANTS, so the rocks below
+		# `shown` are the first ceil((shown - v) / MESH_VARIANTS) of each variant.
+		_multimeshes[v].visible_instance_count = maxi(0,
+			int(ceil(float(shown - v) / float(MESH_VARIANTS))))
+	_update_transforms()
 
 
 ## The frame every orbit is drawn in: the node that parents the planets, centred on the Sun.
@@ -487,9 +518,9 @@ func _make_asteroid_material() -> StandardMaterial3D:
 
 # ── Per-frame orbital motion ───────────────────────────────────────────────────
 
-## Recompute and upload every asteroid's MultiMesh transform from current state.
+## Recompute and upload every drawn asteroid's MultiMesh transform from current state.
 func _update_transforms() -> void:
-	for i in range(ASTEROID_COUNT):
+	for i in range(_shown_rocks):
 		var m: float = _mean_anom[i]
 		var e: float = _ecc[i]
 
