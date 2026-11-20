@@ -4034,10 +4034,14 @@ static func _star_label_shown(selected: bool, in_named_set: bool, alpha: float) 
 const STAR_TEX_SIZE:   int   = 64
 ## Fraction of the sprite's half-width taken by the solid disc; the rest is corona.
 const STAR_TEX_DISC:   float = 0.40
-const STAR_TEX_CORONA: float = 0.22
+## Opacity of the glow just outside the disc, and how fast it falls off (in sprite half-widths
+## per e-fold).  The glow is most of what makes a disc read as a light rather than a dot.
+const STAR_TEX_CORONA: float = 0.42
+const STAR_CORONA_FALL: float = 0.22
 ## Brightness at the limb relative to the disc centre.  The Sun's is about 0.4 in visible light;
-## a little higher here so a small star does not go muddy.
-const LIMB_DARKENING:  float = 0.55
+## much higher here, because on a map a star is a light first: at 0.55 a small disc read as dim
+## and muddy, its darkened rim taking most of what little area it has.
+const LIMB_DARKENING:  float = 0.80
 ## A star at least this wide on screen also gets the white core highlight.
 const STAR_CORE_PX:    float = 3.9
 ## How far out the core's glow reaches, as a fraction of the star's radius, and how white it is
@@ -4088,7 +4092,7 @@ static func _star_texture() -> ImageTexture:
 			var t: float = clampf(u / STAR_TEX_DISC, 0.0, 1.0)
 			var lum: float = lerpf(1.0, LIMB_DARKENING, t * t)
 			var body: float = clampf((STAR_TEX_DISC - u) / feather, 0.0, 1.0)
-			var corona: float = STAR_TEX_CORONA * exp(-maxf(u - STAR_TEX_DISC, 0.0) / 0.16)
+			var corona: float = STAR_TEX_CORONA * exp(-maxf(u - STAR_TEX_DISC, 0.0) / STAR_CORONA_FALL)
 			var a: float = maxf(body, corona) * clampf((1.0 - u) * 6.0, 0.0, 1.0)
 			img.set_pixel(x, y, Color(lum, lum, lum, clampf(a, 0.0, 1.0)))
 	_star_tex = ImageTexture.create_from_image(img)
@@ -4121,6 +4125,10 @@ func _draw_star_body(sp: Vector2, rad: float, col: Color) -> void:
 ## cloud instead, the way the debug map paints the galaxy.  Set where the shading stops being
 ## visible, so the rule reads as "if it is too small to shade, it is a point".
 const STAR_POINT_PX: float = 3.4
+## A point-tier star's line width and its least opacity at the edges of the fade band.  At 1.6 px
+## and 0.4 the far field read as dust rather than stars.
+const STAR_POINT_W:     float = 2.0
+const STAR_POINT_ALPHA: float = 0.7
 
 ## Zoom response.  REF is the zoom the radii above are quoted at — around a 350 ly view, which is
 ## the neighbourhood the home cell actually occupies; POW damps it; MIN and MAX stop a star from
@@ -4994,7 +5002,7 @@ func _draw() -> void:
 				pt_seg.append(sp0)
 				pt_seg.append(sp0 + Vector2(1.0, 0.0))
 				var fc: Color = _sv_col[k]
-				pt_col.append(Color(fc.r, fc.g, fc.b, maxf(a0, 0.4)))
+				pt_col.append(Color(fc.r, fc.g, fc.b, maxf(a0, STAR_POINT_ALPHA)))
 				continue
 			# Evolved state and screen radius are resolved HERE and carried forward, so the draw
 			# loop below never asks for either a second time.  Both are needed to decide the tier,
@@ -5023,7 +5031,7 @@ func _draw() -> void:
 				# field of indistinguishable specks — which is exactly the view the player is in
 				# when looking for who is out there.
 				var pc: Color = _sv_col[k]
-				pt_col.append(Color(pc.r, pc.g, pc.b, maxf(a0, 0.4)))
+				pt_col.append(Color(pc.r, pc.g, pc.b, maxf(a0, STAR_POINT_ALPHA)))
 				continue
 			# Depth is carried in the entry, not recomputed inside the comparator: _depth on both
 			# sides of every comparison was thousands of calls a frame for a number that never
@@ -5039,7 +5047,7 @@ func _draw() -> void:
 	pt_col = _st_col
 	# The whole anonymous background in one call, at the debug map's own point size.
 	if pt_seg.size() >= 2:
-		draw_multiline_colors(pt_seg, pt_col, 1.6)
+		draw_multiline_colors(pt_seg, pt_col, STAR_POINT_W)
 	vis.sort_custom(func(x: Array, y: Array) -> bool: return float(x[3]) < float(y[3]))
 	# Which stars get labelled, decided once for the whole frame.  Candidates are the ones inside
 	# the name range that have cleared the inner edge of the view; the biggest of those win, so
