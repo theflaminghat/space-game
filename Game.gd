@@ -1423,7 +1423,7 @@ func start_new_game() -> void:
 	# Set before anything asks for a star: _seed_star_factions below is the first thing that does.
 	galaxy_seed = randi()
 	StarMapPanel.set_galaxy_seed(galaxy_seed)
-	_star_index_size = -1   # a new seed keeps the catalogue size, so force the name index to rebuild
+	_cluster_index_patch = -1   # a new seed's patch is generated lazily, so force the index to rebuild
 	# A fresh run gets an untouched Sol, back where it began, before anything measures from it.
 	# The star is an autoload and still holds the last run's drift here: reset at the end of this
 	# function, it let _seed_star_factions date every neighbour from the old Sun's position, and
@@ -8052,40 +8052,61 @@ func refresh_automation_panel() -> void:
 # ── Interstellar colonisation ─────────────────────────────────────────────────
 
 ## Distance (ly) to a named star, from the star-map catalogue.
-## name → star record.  _star_pos / _star_distance_ly used to LINEAR-SCAN the whole catalogue on
-## every call, and they are called from inside loops over alien systems and candidate targets —
-## at ten thousand stars that made the yearly alien pass quadratic and cost whole frames.
-var _star_index: Dictionary = {}
-## Set to -1 to force a rebuild (a new seed, a load).  The revisions below are what detect one.
-var _star_index_size: int = -1
-## The catalogue revision and the cluster patch the name index was built over; see _star_lookup.
-var _star_index_cat: int = -1
-var _star_index_patch: int = -1
+## _star_pos / _star_distance_ly used to LINEAR-SCAN the whole catalogue on every call, and they
+## are called from inside loops over alien systems and candidate targets — at ten thousand stars
+## that made the yearly alien pass quadratic and cost whole frames.  They go through a name index.
+##
+## The index is two halves that change at different rates.  The STARS are StarMapPanel's own
+## name index, which it rebuilds with the catalogue: Game used to keep a copy of its own, stars and
+## clusters together, and rebuild all of it whenever either changed — and in fast mode a star forms
+## every frame, so every frame paid for re-indexing six thousand stars and sixteen thousand
+## clusters, ten milliseconds of it, to learn about the one newborn.  The CLUSTERS are indexed here
+## and only when the streamed patch changes, which is when Sol crosses a tile border.
+var _cluster_index: Dictionary = {}
+## The cluster patch _cluster_index was built over.  Set to -1 to force a rebuild (a new seed, a
+## load): the patch is regenerated lazily, so its version has not moved yet when the seed has.
+var _cluster_index_patch: int = -1
+## StarMapPanel's name → catalogue index and the catalogue it indexes, as of the last
+## _ensure_star_index.  The dictionary is StarMapPanel's own, refilled in place; the list is
+## replaced on every rebuild, which is why it is re-read each time.
+var _star_names: Dictionary = {}
+var _star_list: Array = []
+
+## Bring the name index _star_lookup reads up to date with the catalogue and the cluster patch.
+func _ensure_star_index() -> void:
+	# The catalogue first: all_stars() is what rebuilds it, and its name index with it, when a star
+	# has formed or Sol has moved.
+	_star_list = StarMapPanel.all_stars()
+	_star_names = StarMapPanel.name_index()
+	# And the cluster patch: it streams as Sol moves, so a cluster in a newly loaded tile would
+	# otherwise be missing from the index — and one in an evicted tile still in it.
+	var pv: int = StarMapPanel.patch_version()
+	if pv != _cluster_index_patch:
+		_cluster_index.clear()
+		# Clusters are colonisation targets too, and the mission machinery addresses everything
+		# by name — so they are looked up beside the stars and _star_pos/_star_distance_ly just work.
+		for c: Dictionary in StarMapPanel.star_clusters():
+			_cluster_index[str(c["name"])] = c
+		_cluster_index_patch = pv
+
+
+## The record the index holds for a name, or null.  A cluster wins a name it shares with a star,
+## as it did when both were in one dictionary and the clusters went in second.
+func _indexed_record(star_name: String) -> Variant:
+	var c: Variant = _cluster_index.get(star_name)
+	if c != null:
+		return c
+	var i: int = int(_star_names.get(star_name, -1))
+	if i >= 0 and i < _star_list.size():
+		return _star_list[i]
+	return null
+
 
 func _star_lookup(star_name: String) -> Dictionary:
-	var all: Array = StarMapPanel.all_stars()
-	# Keyed on the catalogue REVISION, as _rebuild_star_grid is, not on its size.  The catalogue
-	# is trimmed to MAX_RESOLVED by live distance, so once it is at the cap a drift or a star
-	# forming swaps members without changing the count — and the size test kept an index that
-	# knew none of the newcomers: a newborn read 0 ly away, at the origin, and a flight to it
-	# was planned at nothing.
-	# And on the cluster patch: it streams as Sol moves, so a cluster in a newly loaded tile
-	# would otherwise be missing from the index — and one in an evicted tile still in it.
-	var cv: int = StarMapPanel.catalogue_version()
-	var pv: int = StarMapPanel.patch_version()
-	if _star_index_size < 0 or cv != _star_index_cat or pv != _star_index_patch:
-		_star_index.clear()
-		for s: Dictionary in all:
-			_star_index[str(s["name"])] = s
-		# Clusters are colonisation targets too, and the mission machinery addresses everything
-		# by name — so they live in the same index and _star_pos/_star_distance_ly just work.
-		for c: Dictionary in StarMapPanel.star_clusters():
-			_star_index[str(c["name"])] = c
-		_star_index_size = all.size()
-		_star_index_cat = cv
-		_star_index_patch = pv
-	if _star_index.has(star_name):
-		return _star_index[star_name]
+	_ensure_star_index()
+	var rec: Variant = _indexed_record(star_name)
+	if rec != null:
+		return rec
 	# The home field and its newborns, wherever Sol has got to.  all_stars() keeps only the part
 	# of the field within range of where Sol is NOW, so once a Shkadov drift had carried Sol away
 	# a colony at one of those stars dropped out of the index above and read as sitting at the
@@ -9962,8 +9983,20 @@ func faction_of(star_name: String) -> Dictionary:
 ## enough to be part of the resolved sky.  A generated civilisation is out there whether or not
 ## it has been seen — this only registers it; _detected_aliens still decides what is shown.
 func _seed_generated_factions() -> void:
-	for s: Dictionary in StarMapPanel.all_stars():
+	# Over the stars the generator put a civilisation at, not the whole catalogue: every other star
+	# returns from _settle_generated_civ on its first line, and this runs every year — six thousand
+	# calls a frame in fast mode to find the few hundred that could answer.  Filtered again
+	# whenever the catalogue is rebuilt, which is always into a new list, and kept in its order.
+	var all: Array = StarMapPanel.all_stars()
+	if not is_same(all, _civ_stars_of):
+		_civ_stars_of = all
+		_civ_stars = all.filter(func(s: Dictionary) -> bool: return bool(s.get("civ", false)))
+	for s: Dictionary in _civ_stars:
 		_settle_generated_civ(s)
+
+## The catalogue's civilisation stars, and the all_stars() list they were filtered from.
+var _civ_stars: Array = []
+var _civ_stars_of: Array = []
 
 
 ## Register the civilisation the chunk generator put at `s`, if there is one and it is not yet.
@@ -10009,6 +10042,19 @@ func _next_polity_serial() -> int:
 func _star_pos(star_name: String) -> Vector3:
 	var s: Dictionary = _star_lookup(star_name)
 	return s["pos"] if s.has("pos") else Vector3.ZERO
+
+## _star_pos for a loop that asks after thousands of stars in one tick.  _star_pos makes sure the
+## index is current on every call — three calls into the catalogue, which was most of what an
+## alien war or a wave of alien colonisation cost.  Here the caller does that once, with
+## _ensure_star_index() before the loop, and nothing inside the loop may change the catalogue.
+## The answer is _star_pos's: the index is the first place it looks, and anything not in it
+## falls through to _star_pos itself.
+func _indexed_pos(star_name: String) -> Vector3:
+	var s: Variant = _indexed_record(star_name)
+	if s == null:
+		return _star_pos(star_name)
+	var d: Dictionary = s
+	return d["pos"] if d.has("pos") else Vector3.ZERO
 
 ## Combined signature-detection power: base astronomy + every telescope building's
 ## "detection" contribution, scaled by detection research.  ZERO until Radio Astronomy is
@@ -10214,21 +10260,22 @@ func _spread_aliens(dyears: float) -> void:
 	for star: String in star_polity:
 		var h: String = str(star_polity[star])
 		holdings[h] = int(holdings.get(h, 0)) + 1
+	_ensure_star_index()   # for _indexed_pos: founding colonies does not change the catalogue
 	for _i in range(count):
 		if targets.is_empty():
 			break
 		var src: String = str(sources[_roll_pick("alien_spread_src", sources.size(), year, _i)])
 		var align: String = str(star_factions[src])
-		var spos: Vector3 = _star_pos(src)
+		var spos: Vector3 = _indexed_pos(src)
 		# Nearest of a random sample, not of everything: the exhaustive scan was O(targets) per
 		# colonisation, which is minutes of work once a galaxy has filled.
 		# Salt spaces kept apart: the opening pick takes _i * 1000 and the sample loop the
 		# thousand slots above it, so iteration 1's first pick is not iteration 0's first sample.
 		var best: int = _roll_pick("alien_spread_tgt", targets.size(), year, _i * 1000)
-		var best_d: float = spos.distance_to(_star_pos(str(targets[best])))
+		var best_d: float = spos.distance_to(_indexed_pos(str(targets[best])))
 		for _s in range(mini(ALIEN_SPREAD_SAMPLE, targets.size())):
 			var ti: int = _roll_pick("alien_spread_tgt", targets.size(), year, _i * 1000 + _s + 1)
-			var d: float = spos.distance_to(_star_pos(str(targets[ti])))
+			var d: float = spos.distance_to(_indexed_pos(str(targets[ti])))
 			if d < best_d:
 				best_d = d
 				best = ti
@@ -10284,11 +10331,15 @@ func _alien_wars(dyears: float) -> void:
 		return
 	var held: Array = star_polity.keys()
 	var announced: int = 0
+	# Polity id → systems it holds with a civilisation still in them; built on first need.
+	var live_held: Dictionary = {}
+	_ensure_star_index()   # for _indexed_pos: nothing below changes the catalogue
 	for _i in range(count):
 		var src: String = str(aggressors[_roll_pick("alien_war_src", aggressors.size(), year, _i)])
 		var src_pid: String = str(star_polity.get(src, ""))
 		if src_pid == "":
 			continue
+		var spos: Vector3 = _indexed_pos(src)
 		# Nearest of a random sample, as colonisation does — an exhaustive scan of every held
 		# system per raid is what made expansion cost seconds.
 		var tgt: String = ""
@@ -10304,7 +10355,7 @@ func _alien_wars(dyears: float) -> void:
 				continue
 			if _col_star_set.has(cand):
 				continue                      # ours is a separate matter — see _launch_alien_attacks
-			var d: float = _star_pos(src).distance_to(_star_pos(cand))
+			var d: float = spos.distance_to(_indexed_pos(cand))
 			if d < tgt_d:
 				tgt_d = d
 				tgt = cand
@@ -10326,14 +10377,23 @@ func _alien_wars(dyears: float) -> void:
 		# captured arsenal is not immediately turned on the next neighbour.
 		_alien_since[tgt] = minf(float(year),
 			float(_alien_since.get(tgt, float(year))) + ALIEN_CONQUEST_SETBACK_YEARS)
-		# Did that finish the loser off?
-		var remaining: int = 0
-		for star2: String in star_polity:
-			if str(star_polity[star2]) == loser_pid and star_factions.has(star2):
-				remaining += 1
+		# Kept current once it exists: the system moved from the loser to the winner.  It held a
+		# living civilisation (the star_factions check above), so it counted for the loser and
+		# counts for the winner now — if it moved at all, which needs a winner to move it to
+		# (_attach_star_to_polity does nothing without one).
+		if not live_held.is_empty() and not winner.is_empty():
+			live_held[loser_pid] = int(live_held.get(loser_pid, 0)) - 1
+			live_held[src_pid] = int(live_held.get(src_pid, 0)) + 1
 		# Only what the player can see is reported, and only a few per tick.
 		if _detected_aliens.has(tgt) and announced < 2 and not winner.is_empty():
 			announced += 1
+			# Did that finish the loser off?  Counted only here, for the announcement — it was
+			# counted after EVERY successful raid, a scan of every held system each time, and at
+			# sixty raids a call over six thousand systems that was most of a late-game frame.
+			# One scan per call, the first time a raid is reported, then kept current above.
+			if live_held.is_empty():
+				live_held = _live_systems_by_polity()
+			var remaining: int = int(live_held.get(loser_pid, 0))
 			if remaining == 0 and not loser.is_empty():
 				_announce("%s is gone" % str(loser["name"]),
 					"%s has taken the last system of %s. The %s hold nothing there now." % [
@@ -10344,6 +10404,17 @@ func _alien_wars(dyears: float) -> void:
 					"%s has taken %s from %s." % [str(winner["name"]), tgt,
 						str(loser.get("name", "its neighbour"))],
 					"conquest_%s_%d" % [tgt, year])
+
+
+## Polity id → how many systems it holds that still have a civilisation in them.  A system our
+## weapons emptied keeps its star_polity entry (so it is not resettled) but holds nobody.
+func _live_systems_by_polity() -> Dictionary:
+	var out: Dictionary = {}
+	for star: String in star_polity:
+		if star_factions.has(star):
+			var pid: String = str(star_polity[star])
+			out[pid] = int(out.get(pid, 0)) + 1
+	return out
 
 
 ## Aggressive civilisations fling relativistic kinetic missiles at human worlds.  Each
@@ -12072,7 +12143,7 @@ func load_game(path: String = "") -> bool:
 	# The running total carries the slivers the mass itself is too coarse to hold.
 	SolarSystem.star_lifted_msun = maxf(SolarSystem.star_lifted_msun,
 		float(data.get("star_lifted_msun", 0.0)))
-	_star_index_size = -1
+	_cluster_index_patch = -1
 
 	# Every field that is only a value, restored from the same table save_game() writes from.
 	# The clock comes first in that table, because the frontier and alien clocks below default

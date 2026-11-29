@@ -404,10 +404,15 @@ dictionaries.
 - Nothing may generate before `set_galaxy_seed()`. Panels are built before `start_new_game()`
   picks the seed, and whatever asked first built the entire patch against seed 0, which was then
   discarded and rebuilt — 14 tiles' work for a 7-tile patch.
-- `Game`'s `_star_lookup` name index is keyed on `StarMapPanel.catalogue_version()` and
-  `patch_version()`, not on the star count: at the `MAX_RESOLVED` cap the catalogue changes
-  members without changing size, and the patch changes without `all_stars()` changing at all.
-  A name it misses falls back to `all_stars_full()` (the home field and its newborns, out of
+- `Game`'s `_star_lookup` reads two indices that change at different rates. Stars come from
+  `StarMapPanel.name_index()`, which `all_stars()` refills with the catalogue, so it is never stale
+  and Game keeps no copy. Clusters are indexed in Game (`_cluster_index`) and rebuilt only when
+  `patch_version()` moves; a new seed or a load forces it, because the patch is regenerated lazily
+  and its version has not moved yet. Game used to index both together, keyed on the catalogue
+  version too, and re-indexed sixteen thousand clusters every time a star formed. A cluster wins
+  a name it shares with a star. Loops that look up thousands of stars in one tick call
+  `_ensure_star_index()` once and then `_indexed_pos()`, which skips the per-call freshness check
+  and must not be used across anything that changes the catalogue. A name the index misses falls back to `all_stars_full()` (the home field and its newborns, out of
   range or not), then the chunk generator, then the cluster's own tile regenerated through
   `tile_clusters()` — so a colony or a flight keeps its position after Sol has left it behind.
 
@@ -1180,6 +1185,26 @@ polity, and a government past `POLITY_SPLIT_SYSTEMS` = 40 spawns a breakaway sta
 
 Expansion and war both sample candidates (`ALIEN_SPREAD_SAMPLE` = 32) rather than scanning
 everything, and cap work per call. Without that, a filled galaxy costs seconds per tick.
+
+**A filled galaxy costs a frame, not a slideshow.** At six thousand alien systems and a thousand
+governments the yearly pass in fast mode cost 110–150 ms, about 7 fps at 10M×; it now costs about
+24 ms, and the run is the same — a fixed-seed late-game run gives identical state and announcements
+before and after. The time was all repeated work:
+- `_alien_wars` counted the loser's remaining systems after every successful raid, a scan of every
+  held system, sixty times a call. The count is only needed for an announcement, at most twice a
+  call, so it is taken then (`_live_systems_by_polity`) and kept current through the call's later
+  conquests.
+- `set_sky_frame` dirtied the catalogue on every year step. The year reaches the catalogue only
+  through the chunk-generated stars, which `all_stars()` takes once Sol has left the origin; while
+  Sol is there, and stays there, a year step rebuilds an identical catalogue, so it now only records
+  the year.
+- Each rebuild then made Game re-index every star and cluster — see the name index above.
+- `_seed_generated_factions` walked the whole catalogue every year to settle the stars the generator
+  gave a civilisation; it walks a list of just those, filtered again whenever the catalogue is
+  rebuilt into a new list.
+
+What is left is real work: the war and spread samples, and the VN queue, which spends its
+`VN_LAUNCH_MS` budget by design.
 
 ### Salvos
 
@@ -3088,6 +3113,12 @@ These are not style preferences; each was a bug.
 	and works per kind. A count taken by walking the list looks harmless where it is written
 	and is not: `_swarm_built()` was one loop, reached a dozen times a frame through
 	`_combine_production()`, and it was most of the sandbox's frame.
+
+18. **Nothing rebuilds a whole index to learn about one change.** An index keyed on a version
+	that moves every frame is rebuilt every frame. Split it by how often each part changes (the
+	star index against the cluster index), make sure the version only moves when the content can
+	have changed (`set_sky_frame` with Sol at home), and take a count when it is needed rather
+	than after every change (the conquest count in `_alien_wars`).
 
 ---
 

@@ -457,9 +457,15 @@ static func _sky_year_step(year: float) -> float:
 static func set_sky_frame(sol_pos: Vector3, year: float) -> void:
 	if sol_pos.distance_to(_sol_pos) >= SKY_STEP_LY \
 			or absf(year - _sky_year) >= _sky_year_step(year):
+		# The year reaches the catalogue only through the chunk-generated stars, and all_stars()
+		# asks for those only once Sol has left the origin.  While it is there, and stays there, a
+		# year step rebuilds exactly the catalogue it already has — which in fast mode was every
+		# frame, the sort of six thousand stars included, for nothing.  The year is still taken.
+		var stays_home: bool = _sol_pos == Vector3.ZERO and sol_pos == Vector3.ZERO
 		_sol_pos = sol_pos
 		_sky_year = year
-		_stars_dirty = true
+		if not stays_home:
+			_stars_dirty = true
 
 
 ## The stars the player can currently resolve: the real catalogue and the home-cell field, plus
@@ -504,6 +510,13 @@ static func all_stars() -> Array:
 		_catalogue_version += 1     # _refresh_lod_cuts watches this and redoes the cuts
 		_stars_dirty = false
 	return _all_stars
+
+## Name → index into all_stars(), current with it.  The dictionary itself rather than a copy: it
+## is cleared and refilled in place whenever the catalogue is rebuilt, so a holder keeps seeing it
+## — as long as it reads all_stars() again for the list the indices point into.
+static func name_index() -> Dictionary:
+	all_stars()
+	return _name_to_idx
 
 ## Bumped every time all_stars() is rebuilt.
 ##
