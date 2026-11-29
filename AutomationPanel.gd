@@ -167,13 +167,28 @@ func _build_ui() -> void:
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(split)
 
+	# The forms scroll.  Stacked, they stand over a thousand pixels tall — more with a manifest
+	# open — and a container passes its children's height up as its own minimum, so the page
+	# demanded more than the screen had: it pushed the top bar off the top of the window and the
+	# defence form off the bottom.  In a scroll container that height stays inside it.
+	var left_scroll := ScrollContainer.new()
+	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	left_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# The forms carry labelled dropdowns and the rules carry a line of text apiece, so the
+	# space is split in their favour rather than evenly.
+	left_scroll.size_flags_stretch_ratio = 1.6
+	split.add_child(left_scroll)
+	# A gutter, so the dropdowns' arrows do not sit against the scrollbar.
+	var left_pad := MarginContainer.new()
+	left_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_pad.add_theme_constant_override("margin_right", 10)
+	left_scroll.add_child(left_pad)
 	var left := VBoxContainer.new()
 	left.add_theme_constant_override("separation", 8)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# The forms carry labelled dropdowns and the rules carry a line of text apiece, so the
-	# space is split in their favour rather than evenly.
-	left.size_flags_stretch_ratio = 1.6
-	split.add_child(left)
+	left_pad.add_child(left)
 	split.add_child(VSeparator.new())
 	var right := VBoxContainer.new()
 	right.add_theme_constant_override("separation", 6)

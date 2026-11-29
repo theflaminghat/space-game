@@ -6,6 +6,11 @@ extends SceneTree
 ## six fields and a manifest — so the list of standing orders fell off the bottom of the panel
 ## exactly when there was most to see. And it was one list: a build rule and a launch rule have
 ## nothing to do with each other, mixed in whatever order they happened to be added.
+##
+## And the page was taller than the screen.  The forms stacked to over a thousand pixels, and a
+## container takes its children's height as its own minimum, so the page pushed the top bar off
+## the top of the window and the defence form off the bottom.  The forms scroll now, and the page
+## is asserted to fit — with a Supply Run's manifest open, the tallest the forms get.
 
 var fails := 0
 func check(ok: bool, msg: String) -> void:
@@ -91,6 +96,29 @@ func _run() -> void:
 			if rr.end.x > panel_r.end.x + 0.5:
 				over.append("%.0f > %.0f" % [rr.end.x, panel_r.end.x])
 	check(over.is_empty(), "every rule row stays inside the panel: %s" % str(over))
+
+	# ── And the page fits the screen ──
+	var supply: int = -1
+	for i in range(MissionData.MISSION_TYPES.size()):
+		if str((MissionData.MISSION_TYPES[i] as Dictionary)["name"]) == "Supply Run":
+			supply = i
+	ap._l_mission.select(supply)
+	ap._refresh_launch_validity()
+	for _i in range(4): await process_frame
+	check(ap._l_cargo_box.visible, "a Supply Run opens its manifest")
+	# Against the height the UI is designed at, not the window's: a headless run's window is
+	# square, tall enough to hide any overflow.  What matters is the MINIMUM the page demands,
+	# since that is what a container cannot shrink below and what pushed the top bar off.
+	var design_h: float = float(ProjectSettings.get_setting("display/window/size/viewport_height"))
+	var ui: Control = g.get_node("main_ui/VBoxContainer3")   # the top bar and the pages under it
+	var need: float = ui.get_combined_minimum_size().y
+	check(need <= design_h,
+		"the top bar and the page fit a %.0f px screen: they need %.0f" % [design_h, need])
+	# The defence form is the last thing in the column; it can be scrolled to.
+	var col: Node = ap._d_planet.get_parent()
+	while col != null and not (col is ScrollContainer):
+		col = col.get_parent()
+	check(col != null, "the forms are in a scroll container")
 
 	print("FAILS: %d" % fails)
 	quit()
