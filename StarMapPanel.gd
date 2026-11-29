@@ -3574,7 +3574,6 @@ func _intel_block(star_name: String) -> String:
 		return ""
 	var d: Dictionary = _intel[star_name]
 	var probed: bool = bool(d.get("probed", false))
-	var detail: float = float(d.get("detail", 0.0))
 	var lines: Array = []
 	# Identity first, temperament second: a detected neighbour has a star_name and a species long
 	# before anyone knows whether it means harm.
@@ -3590,19 +3589,14 @@ func _intel_block(star_name: String) -> String:
 		head += "  [%s]" % diplo
 	lines.append(head)
 	lines.append("Known infrastructure%s:" % ("" if probed else " (light-delayed)"))
-	var dyson: String = ("%d%%" % int(round(float(d.get("dyson", 0.0)) * 100.0))) \
-		if (probed or detail > 0.2) else "unknown"
-	var scopes: String = ("%d" % int(d.get("telescopes", 0))) if (probed or detail > 0.5) else "unknown"
-	var lasers: String = ("%d" % int(d.get("lasers", 0))) if (probed or detail > 0.8) else "unknown"
-	# Offensive arsenal is the hardest to resolve from afar — only a probe or the sharpest
-	# telescope reach reveals a hostile's missile and berserker stockpiles.
-	var missiles: String = ("%d" % int(d.get("missiles", 0))) if (probed or detail > 0.9) else "unknown"
-	var berserkers: String = ("%d" % int(d.get("berserkers", 0))) if (probed or detail > 0.9) else "unknown"
-	lines.append("  • Dyson swarm: %s" % dyson)
-	lines.append("  • Orbital telescopes: %s" % scopes)
-	lines.append("  • Orbital lasers: %s" % lasers)
-	lines.append("  • Relativistic missiles: %s" % missiles)
-	lines.append("  • Berserker seeds: %s" % berserkers)
+	# What the view resolves is FactionIntel's to say, so this readout and the politics page's
+	# Factions tab state the same figures for the same system.
+	var r: Dictionary = FactionIntel.readout(d)
+	lines.append("  • Dyson swarm: %s" % str(r["dyson"]))
+	lines.append("  • Orbital telescopes: %s" % str(r["telescopes"]))
+	lines.append("  • Orbital lasers: %s" % str(r["lasers"]))
+	lines.append("  • Relativistic missiles: %s" % str(r["missiles"]))
+	lines.append("  • Berserker seeds: %s" % str(r["berserkers"]))
 	return "\n".join(lines)
 
 ## Infrastructure readout for one of the player's own colonies (full detail — it's ours).

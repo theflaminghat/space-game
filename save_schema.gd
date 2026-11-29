@@ -251,6 +251,10 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "has_left_solar_system", "kind": BOOL, "default": false},
 	{"key": "diplo_status",     "prop": "_diplo_status", "kind": DICT_STR, "default": null},
 	{"key": "grudges",          "prop": "_grudges", "kind": DICT_INT, "default": null},
+	# The governments the player has seen, and what has passed with each.  An older save has
+	# neither; Game._migrate_faction_known lists its detected governments with empty records.
+	{"key": "faction_known",    "prop": "_faction_known", "kind": RAW_DICT, "default": null},
+	{"key": "faction_log",      "prop": "_faction_log", "kind": RAW_DICT, "default": null},
 
 	# ── Catastrophe schedule ──
 	# The three "next" years are custom: an older save with no schedule gets a fresh one rolled

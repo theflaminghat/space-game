@@ -712,6 +712,11 @@ var outgoing_messages: Array = []
 var _trade_panel: TradePanel = null
 var _diplo_status: Dictionary = {}
 const MSG_ALLY_ENERGY:  float = 5.0e7      # a trade/alliance overture costs a transmitter burst
+## A message kind as a government's record names it.
+const MESSAGE_NAMES: Dictionary = {
+	"contact": "Contact signal", "ally": "Alliance overture",
+	"trade": "Trade overture", "war": "Declaration of war",
+}
 ## Energy to carry one gram one light-year, in the reserve's own units.
 ##
 ## A message is cheap and MASS IS NOT, and keeping that distinction is the whole difference
@@ -910,6 +915,15 @@ var _autosave_accum: float = 0.0
 ## every frame, and build-roster changes coalesce into one rebuild per tick (see _process).
 const UI_REFRESH_SEC: float = 0.25
 var _ui_refresh_accum: float = 0.0
+## The politics page's Factions tab refreshes on its own, slower clocks.  The selected
+## government's detail is cheap and refreshes every FACTION_REFRESH_SEC.  The list walks every
+## detected system — thousands, late in a run, and tens of milliseconds — while what it shows (who
+## is known, how many systems, how far) changes slowly, so it refreshes every
+## FACTION_LIST_REFRESH_SEC, and at once whenever the tab comes into view.
+const FACTION_REFRESH_SEC: float = 1.0
+const FACTION_LIST_REFRESH_SEC: float = 5.0
+var _faction_refresh_accum: float = 0.0
+var _faction_list_age: float = 0.0
 ## The star map's own accumulator. Separate from _ui_refresh_accum so the two do not have to
 ## land on the same frame — a full star-map rebuild and a BuildPanel rebuild in one frame is the
 ## spike both throttles exist to avoid.
@@ -1726,6 +1740,7 @@ func _ready() -> void:
 		sidebar.star_map.thrust_aim_requested.connect(func(star: String) -> void:
 			aim_star_thruster(star))
 	politics_page.policy_changed.connect(_on_policy_changed)
+	politics_page.factions_requested.connect(func(full: bool) -> void: _push_faction_report(full))
 	game_over_screen.restart_requested.connect(_on_restart_requested)
 	settings_menu.closed.connect(_on_settings_closed)
 
@@ -2399,9 +2414,9 @@ func _layout_menu_panels() -> void:
 ##
 ## Only the pages that actually DRAW a panel are touched, because a plain Control draws nothing
 ## of its own: get_theme_stylebox on one hands back an error-pink fallback rather than null, so
-## repainting it would write a box nobody renders and read like success. The four views that
-## paint themselves in _draw — the star map, the galaxy map, the galaxy debug grid and the
-## evolution tree — take their colour from UIPalette directly.
+## repainting it would write a box nobody renders and read like success. The three views that
+## paint themselves in _draw — the star map, the galaxy map and the evolution tree — take their
+## colour from UIPalette directly.
 ##
 ## A page gets the border; a page INSIDE one does not. The tab pages are given a CLEAR fill
 ## rather than the surface, because each one covers the tab container's content area exactly —
@@ -2843,6 +2858,13 @@ func _process(delta: float) -> void:
 	# get_planet_data duplicates composition/inventory dictionaries and a BuildPanel rebuild
 	# recreates its whole node tree — doing either every frame, or once per queued/completed
 	# build, was the construction-time lag.  Coalesce roster changes into one rebuild per tick.
+	_faction_refresh_accum += delta
+	_faction_list_age += delta
+	if _faction_refresh_accum >= FACTION_REFRESH_SEC:
+		_faction_refresh_accum = 0.0
+		if politics_page and politics_page.factions_visible():
+			var with_list: bool = _faction_list_age >= FACTION_LIST_REFRESH_SEC
+			_push_faction_report(with_list)
 	_ui_refresh_accum += delta
 	if _ui_refresh_accum >= UI_REFRESH_SEC:
 		_ui_refresh_accum = 0.0
@@ -8266,7 +8288,8 @@ func _check_interstellar_arrivals() -> void:
 				if vn and vmission == "recon":
 					_infra_probed[target] = true
 					if _star_occupied(target):
-						_detected_aliens[target] = true
+						_note_detected(target, "Survey probe arrived at %s (%.1f ly)." % [
+							target, _star_distance_ly(target)])
 						_reveal_alignment(target)
 					_announce("Survey complete — %s" % target,
 						"The probe resolves %s and passes the report home, then builds copies that leave for the next unsurveyed stars." % target,
@@ -9884,7 +9907,12 @@ func _star_known_occupied(star_name: String) -> bool:
 func _reveal_alignment(star_name: String) -> void:
 	if star_factions.has(star_name):
 		_known_alignments[star_name] = true
-		_detected_aliens[star_name] = true
+		_note_detected(star_name, "Contact at %s (%.1f ly)." % [star_name, _star_distance_ly(star_name)])
+		var pid: String = str(star_polity.get(star_name, ""))
+		var rec: Variant = _faction_known.get(pid)
+		if rec is Dictionary and not bool((rec as Dictionary).get("aligned", false)):
+			(rec as Dictionary)["aligned"] = true
+			_chronicle(pid, "Alignment confirmed at %s: %s." % [star_name, str(star_factions[star_name])])
 
 ## Seed alien presence at a handful of stars.  Alignment is hidden until contact and the
 ## systems themselves are hidden until detected — _detected_aliens starts empty.  Signature
@@ -9893,6 +9921,8 @@ func _seed_star_factions() -> void:
 	star_factions = {}
 	star_polity = {}
 	_factions = {}
+	_faction_known = {}
+	_faction_log = {}
 	_polity_serial = 0
 	_races = {}
 	_known_alignments = {}
@@ -9972,6 +10002,132 @@ func _attach_star_to_polity(star_name: String, faction_id: String) -> void:
 		return
 	star_polity[star_name] = faction_id
 	star_factions[star_name] = str(faction["alignment"])
+
+
+# ── What we know of other governments ─────────────────────────────────────────
+## Governments the player has seen any system of: id → {"since": the year the first was seen,
+## "aligned": whether its temperament has been confirmed}.  Kept after its systems are gone — a
+## government our weapons removed is still one we knew — and saved.  Alignment is held here as
+## well as per star, because a destroyed system's star record is erased (see
+## _check_interstellar_attacks) and the confirmation would otherwise go with it.
+var _faction_known: Dictionary = {}
+## What has passed with each government, as the instruments recorded it: id → [{year, text}],
+## oldest first, at most FactionIntel.LOG_CAP.  Saved.  Recorded for a government once it is
+## known, with one exception: a weapon launched at us is recorded whoever fired it, because the
+## projectile is tracked inbound from the system it left — the record is there to read when the
+## government behind that system is identified.
+var _faction_log: Dictionary = {}
+
+## Add a line to a government's record.
+func _chronicle(pid: String, text: String) -> void:
+	if pid == "" or not _factions.has(pid):
+		return
+	var entries: Array = _faction_log.get(pid, [])
+	entries.append({"year": float(year), "text": text})
+	if entries.size() > FactionIntel.LOG_CAP:
+		entries = entries.slice(entries.size() - FactionIntel.LOG_CAP)
+	_faction_log[pid] = entries
+
+## The same, for whichever government holds `star` — if one is known to.
+func _chronicle_known_at(star: String, text: String) -> void:
+	var pid: String = str(star_polity.get(star, ""))
+	if _faction_known.has(pid):
+		_chronicle(pid, text)
+
+## A government is seen for the first time: listed from now on, and `how` is the first line of
+## its record.  Nothing for one already known.
+func _note_known(pid: String, how: String) -> void:
+	if pid == "" or _faction_known.has(pid) or not _factions.has(pid):
+		return
+	_faction_known[pid] = {"since": float(year), "aligned": false}
+	_chronicle(pid, how)
+
+## A government is seen doing something: known from now on if it was not, and this is recorded.
+func _witness(pid: String, text: String) -> void:
+	if _faction_known.has(pid):
+		_chronicle(pid, text)
+	else:
+		_note_known(pid, text)
+
+## An alien system becomes detected — and the government holding it known, if this is the first
+## of its systems seen.  Every detection goes through here.
+func _note_detected(star_name: String, how: String) -> void:
+	_detected_aliens[star_name] = true
+	_note_known(str(star_polity.get(star_name, "")), how)
+
+## Hand the politics page's Factions tab the current report, with the detail of whichever
+## government it has selected — and the list as well unless `with_list` is false.
+func _push_faction_report(with_list: bool = true) -> void:
+	if politics_page:
+		if with_list:
+			_faction_list_age = 0.0
+		politics_page.set_factions(faction_report(politics_page.selected_faction(), with_list))
+
+## What the player knows of the other governments, as the politics page's Factions tab shows it:
+## {"list": every known government (FactionIntel.summaries), "detail": everything about
+## `selected` (FactionIntel.detail) — or about the nearest, when nothing listed is selected}.
+## Without `with_list` there is no "list" key, and the detail is of `selected` or nobody.
+##
+## The list reads one distance and two flags per detected system, through the star index's fast
+## path; full intel is worked out only for the one government being read.
+func faction_report(selected: String = "", with_list: bool = true) -> Dictionary:
+	_ensure_star_index()   # for _indexed_record: nothing below changes the catalogue
+	var sol: Vector3 = SolarSystem.sol_position()
+	var out: Dictionary = {}
+	var pid: String = selected if _factions.has(selected) else ""
+	if with_list:
+		var groups: Dictionary = {}   # government → its detected systems, summarised
+		for star: String in _detected_aliens:
+			if not star_factions.has(star):
+				continue
+			var pid_s: String = str(star_polity.get(star, ""))
+			if pid_s == "":
+				continue
+			var gr: Variant = groups.get(pid_s)
+			if gr == null:
+				gr = FactionIntel.new_group()
+				groups[pid_s] = gr
+			FactionIntel.add_to_group(gr, _indexed_distance_ly(star, sol),
+				str(_diplo_status.get(star, "")), _known_alignments.has(star))
+		var list: Array = FactionIntel.summaries(_faction_known, _factions, groups)
+		out["list"] = list
+		if pid != "" and not (groups.has(pid) or _faction_known.has(pid)):
+			pid = ""
+		if pid == "" and not list.is_empty():
+			pid = str(list[0]["id"])
+	var intel: Dictionary = {}
+	if pid != "":
+		var tel: float = _telescope_power()
+		for star: String in _detected_aliens:
+			if star_factions.has(star) and str(star_polity.get(star, "")) == pid:
+				intel[star] = _alien_intel_for(star, tel, _indexed_distance_ly(star, sol))
+	out["detail"] = FactionIntel.detail(pid, _faction_known, _factions, star_polity, intel,
+		_faction_log, _grudges, incoming_attacks) if pid != "" else {}
+	return out
+
+## _star_distance_ly through the index's fast path: the caller has run _ensure_star_index() and
+## passes Sol's position, which it may ask after once for many stars.
+func _indexed_distance_ly(star_name: String, sol: Vector3) -> float:
+	var rec: Variant = _indexed_record(star_name)
+	var entry: Dictionary = rec if rec != null else _star_lookup(star_name)
+	if entry.has("pos"):
+		return ((entry["pos"] as Vector3) - sol).length()
+	return float(entry.get("dist", 0.0))
+
+## A save from before governments were recorded knows its detected systems but not when they were
+## found or what passed with them.  Their governments are listed as known from the loaded year,
+## with an empty record.
+func _migrate_faction_known() -> void:
+	if not _faction_known.is_empty():
+		return
+	for star: String in _detected_aliens:
+		var pid: String = str(star_polity.get(star, ""))
+		if pid == "" or not _factions.has(pid):
+			continue
+		var rec: Dictionary = _faction_known.get(pid, {"since": float(year), "aligned": false})
+		if _known_alignments.has(star):
+			rec["aligned"] = true
+		_faction_known[pid] = rec
 
 
 ## Who lives at a star: the full polity dict, or {} if nobody does.
@@ -10107,29 +10263,34 @@ func _alien_intel() -> Dictionary:
 	for star: String in star_factions:
 		if not _detected_aliens.has(star):
 			continue
-		var dist: float = _star_distance_ly(star)
-		var probed: bool = _infra_probed.has(star)
-		var obs_year: float = float(year) if probed else float(year) - dist
-		var infra: Dictionary = _alien_infra_at(star, obs_year)
-		var detail: float = 1.0 if probed \
-			else clampf(tel / maxf(dist * INFRA_DETAIL_REACH, 1.0), 0.0, 1.0)
-		var who: Dictionary = faction_of(star)
-		out[star] = {
-			"alignment":  str(star_factions[star]) if _known_alignments.has(star) else "unknown",
-			# Identity is not alignment: a neighbour's name and species read the moment its star
-			# is detected, while whether it means harm waits for contact.
-			"faction":    str(who.get("name", "")),
-			"race":       str(who.get("race_name", "")),
-			"dyson":      float(infra["dyson"]),
-			"telescopes": int(infra["telescopes"]),
-			"lasers":     int(infra["lasers"]),
-			"missiles":   int(infra.get("missiles", 0)),
-			"berserkers": int(infra.get("berserkers", 0)),
-			"detail":     detail,
-			"diplo":      str(_diplo_status.get(star, "")),
-			"probed":     probed,
-		}
+		out[star] = _alien_intel_for(star, tel, _star_distance_ly(star))
 	return out
+
+## One detected system's intel, as _alien_intel gives it: `tel` is _telescope_power() and `dist`
+## the system's distance from Sol, both worked out once by a caller asking about many systems.
+func _alien_intel_for(star: String, tel: float, dist: float) -> Dictionary:
+	var probed: bool = _infra_probed.has(star)
+	var obs_year: float = float(year) if probed else float(year) - dist
+	var infra: Dictionary = _alien_infra_at(star, obs_year)
+	var detail: float = 1.0 if probed \
+		else clampf(tel / maxf(dist * INFRA_DETAIL_REACH, 1.0), 0.0, 1.0)
+	var who: Dictionary = faction_of(star)
+	return {
+		"alignment":  str(star_factions[star]) if _known_alignments.has(star) else "unknown",
+		# Identity is not alignment: a neighbour's name and species read the moment its star
+		# is detected, while whether it means harm waits for contact.
+		"faction":    str(who.get("name", "")),
+		"race":       str(who.get("race_name", "")),
+		"dyson":      float(infra["dyson"]),
+		"telescopes": int(infra["telescopes"]),
+		"lasers":     int(infra["lasers"]),
+		"missiles":   int(infra.get("missiles", 0)),
+		"berserkers": int(infra.get("berserkers", 0)),
+		"detail":     detail,
+		"diplo":      str(_diplo_status.get(star, "")),
+		"probed":     probed,
+		"dist":       dist,
+	}
 
 ## A player interstellar colony's infrastructure, grown deterministically from its founding year
 ## exactly like an alien colony's — a Dyson swarm (0..1), orbital telescopes, and defensive lasers.
@@ -10212,7 +10373,7 @@ func _detect_alien_signatures(dyears: float) -> void:
 		var p_year: float = clampf(ALIEN_DETECT_BASE * tel / maxf(dist, 1.0), 0.0, 0.9)
 		var p: float = 1.0 - pow(1.0 - p_year, minf(dyears, 1.0e6))
 		if _roll("alien_detect", year, star.hash()) < p:
-			_detected_aliens[star] = true
+			_note_detected(star, "Signature detected at %s (%.1f ly)." % [star, dist])
 			# Early on every signature is news.  Once the known sky is crowded the distant ones
 			# stop being: a civilisation three hundred light-years away, learned about after fifty
 			# others, changes nothing the player can act on this century — and the cards were
@@ -10292,6 +10453,11 @@ func _spread_aliens(dyears: float) -> void:
 				var parent: Dictionary = _factions[pid]
 				var splinter: Dictionary = Polities.splinter_of(parent, _star_pos(tgt),
 					galaxy_seed, _next_polity_serial(), _hostile_share())
+				# Where it came from, kept with it: when it is met, which state it broke from and
+				# when is part of what is known about it.
+				splinter["parent_id"] = pid
+				splinter["parent_name"] = str(parent.get("name", ""))
+				splinter["founded"] = float(year)
 				_factions[str(splinter["id"])] = splinter
 				_attach_star_to_polity(tgt, str(splinter["id"]))
 				holdings[str(splinter["id"])] = 1
@@ -10384,16 +10550,28 @@ func _alien_wars(dyears: float) -> void:
 		if not live_held.is_empty() and not winner.is_empty():
 			live_held[loser_pid] = int(live_held.get(loser_pid, 0)) - 1
 			live_held[src_pid] = int(live_held.get(src_pid, 0)) + 1
-		# Only what the player can see is reported, and only a few per tick.
-		if _detected_aliens.has(tgt) and announced < 2 and not winner.is_empty():
-			announced += 1
-			# Did that finish the loser off?  Counted only here, for the announcement — it was
-			# counted after EVERY successful raid, a scan of every held system each time, and at
-			# sixty raids a call over six thousand systems that was most of a late-game frame.
-			# One scan per call, the first time a raid is reported, then kept current above.
+		# Only what the player can see is reported: a system they have detected.
+		if not _detected_aliens.has(tgt) or winner.is_empty():
+			continue
+		# On the timeline only a few per tick; in the governments' records, every one.
+		var announce: bool = announced < 2
+		var loser_known: bool = _faction_known.has(loser_pid)
+		# Did that finish the loser off?  Counted only when it is going to be said — it was
+		# counted after EVERY successful raid, a scan of every held system each time, and at
+		# sixty raids a call over six thousand systems that was most of a late-game frame.
+		# One scan per call, the first time it is needed, then kept current above.
+		var remaining: int = -1
+		if announce or loser_known:
 			if live_held.is_empty():
 				live_held = _live_systems_by_polity()
-			var remaining: int = int(live_held.get(loser_pid, 0))
+			remaining = int(live_held.get(loser_pid, 0))
+		_witness(src_pid, "Took %s from %s." % [tgt, str(loser.get("name", "its holders"))])
+		if loser_known:
+			_chronicle(loser_pid, "Lost %s to %s." % [tgt, str(winner["name"])])
+			if remaining == 0:
+				_chronicle(loser_pid, "Systems held: 0.")
+		if announce:
+			announced += 1
 			if remaining == 0 and not loser.is_empty():
 				_announce("%s is gone" % str(loser["name"]),
 					"%s has taken the last system of %s. The %s hold nothing there now." % [
@@ -10518,6 +10696,11 @@ func _launch_alien_attacks(dyears: float) -> void:
 			"source": src, "target": tgt, "kind": kind,
 			"start_year": float(year), "end_year": float(year) + dist / beta,
 		})
+		# Recorded whoever fired it — see _faction_log.
+		_chronicle(str(star_polity.get(src, "")), "%s launched at %s from %s. Arrival due: %s." % [
+			FactionIntel.weapon_text(kind),
+			_body_display_name(tgt) if PLANET_TYPES.has(tgt) else tgt, src,
+			FactionIntel.fmt_year(float(year) + dist / beta)])
 	# One throttled "inbound" notice (not one per missile) — impacts are always reported.
 	if float(year) - _rkkv_notice_year >= RKKV_LAUNCH_NOTICE_GAP:
 		_rkkv_notice_year = float(year)
@@ -10679,6 +10862,8 @@ func _on_laser_requested(star_name: String, power: float) -> void:
 		"target": star_name, "kind": "laser", "power": pw,
 		"start_year": float(year), "end_year": float(year) + dist,   # light speed: 1 ly/yr
 	})
+	_chronicle_known_at(star_name, "Laser pulse fired at %s. Impact due: %s." % [
+		star_name, FactionIntel.fmt_year(float(year) + dist)])
 	_announce("Laser Fired",
 		"A directed-energy pulse streaks toward %s at the speed of light. Impact in ~%s." % [
 			star_name, Units.format_si(dist, "yr")],
@@ -10714,6 +10899,9 @@ func _on_berserker_requested(star_name: String, gamma_max: float, accel: float, 
 		launched += 1
 	if launched == 0:
 		return
+	_chronicle_known_at(star_name, "%s launched at %s. Arrival due: %s." % [
+		FactionIntel.weapon_text("berserker", launched), star_name,
+		FactionIntel.fmt_year(float(year) + years)])
 	_announce("Berserkers Launched",
 		"%d von Neumann berserker seed%s accelerate toward %s at %s. Arrival in ~%s; they will replicate." % [
 			launched, "" if launched == 1 else "s", star_name,
@@ -10754,6 +10942,9 @@ func _on_missile_requested(star_name: String, gamma_max: float, accel: float, co
 		launched += 1
 	if launched == 0:
 		return
+	_chronicle_known_at(star_name, "%s launched at %s. Impact due: %s." % [
+		FactionIntel.weapon_text("missile", launched), star_name,
+		FactionIntel.fmt_year(float(year) + years)])
 	_announce("Relativistic missiles launched",
 		"%d relativistic kinetic missile%s accelerate toward %s at %s. Impact in ~%s." % [
 			launched, "" if launched == 1 else "s", star_name,
@@ -10828,6 +11019,8 @@ func _apply_doctrine() -> void:
 		# Only recorded if the missile actually left (the launch can fail for lack of energy).
 		if not hostile and _attack_in_flight(star):
 			_diplo_status[star] = "war"
+			_chronicle_known_at(star, "Standing set to war with %s: first strike under %s." % [
+				star, str(DoctrineData.get_doctrine(contact_doctrine).get("name", contact_doctrine))])
 
 ## Seed a star with a crafted von Neumann Probe.  This replaces the old automation toggle: the
 ## fleet is no longer a switch you flip but an object you build, launch, and then cannot recall
@@ -10929,7 +11122,7 @@ func _check_probe_arrivals() -> void:
 			_infra_probed[t] = true
 			_settle_generated_civ(_star_lookup(t))   # see _settle_generated_civ
 			if star_factions.has(t):
-				_detected_aliens[t] = true
+				_note_detected(t, "Probe arrived at %s (%.1f ly)." % [t, _star_distance_ly(t)])
 				_reveal_alignment(t)
 				_announce("Probe report — %s" % t,
 					"The probe resolves %s: a %s civilisation, full infrastructure recorded." % [
@@ -10964,6 +11157,9 @@ func _on_message_requested(star_name: String, kind: String) -> void:
 		"target": star_name, "kind": kind,
 		"start_year": float(year), "end_year": float(year) + 2.0 * dist,   # there and back
 	})
+	_chronicle_known_at(star_name, "%s sent to %s. Reply due: %s." % [
+		str(MESSAGE_NAMES.get(kind, kind.capitalize())), star_name,
+		FactionIntel.fmt_year(float(year) + 2.0 * dist)])
 	_announce("Transmission sent",
 		"%s message dispatched to %s (%.1f ly). A reply, if any, returns in ~%s." % [
 			kind.capitalize(), star_name, dist, Units.format_si(2.0 * dist, "yr")],
@@ -11047,6 +11243,7 @@ func _resolve_message(star: String, kind: String) -> void:
 		"contact":
 			if _diplo_status.get(star, "") == "":
 				_diplo_status[star] = "contact"
+			_chronicle_known_at(star, "Reply from %s: contact acknowledged." % star)
 			_announce("Reply from %s" % star,
 				"Contact established. Alignment resolved: %s." % align, "reply_%s_%d" % [star, year])
 		"ally":
@@ -11054,19 +11251,23 @@ func _resolve_message(star: String, kind: String) -> void:
 			# neither trade nor ally (doctrine.gd).  TradeData.assess already refuses a trade on
 			# the same status.
 			if align == "peaceful" and str(_diplo_status.get(star, "")) == "war":
+				_chronicle_known_at(star, "Reply from %s: alliance refused. Standing: at war." % star)
 				_announce("Reply from %s" % star,
 					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
 			elif align == "peaceful":
 				_diplo_status[star] = "allied"
+				_chronicle_known_at(star, "Reply from %s: alliance accepted." % star)
 				_announce("Reply from %s" % star, "%s accepts an alliance." % star, "reply_%s_%d" % [star, year])
 			else:
 				_diplo_status[star] = "war"
+				_chronicle_known_at(star, "Reply from %s: overture rebuffed. Standing: at war." % star)
 				_announce("Reply from %s" % star,
 					"%s rebuffs the overture and turns openly hostile." % star, "reply_%s_%d" % [star, year])
 		"trade":
 			# A fixed-cache trade message, from saves made before trade proposals existed (a
 			# proposal carries an "offer" and is resolved by _resolve_trade instead).
 			if align == "peaceful" and str(_diplo_status.get(star, "")) == "war":
+				_chronicle_known_at(star, "Reply from %s: trade refused. Standing: at war." % star)
 				_announce("Reply from %s" % star,
 					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
 			elif align == "peaceful":
@@ -11075,13 +11276,16 @@ func _resolve_message(star: String, kind: String) -> void:
 				ResearchTree.resources["science"]  = float(ResearchTree.resources.get("science", 0.0)) + 5.0e12
 				ResearchTree.resources["energy"]    = float(ResearchTree.resources.get("energy", 0.0)) + 2.0e9
 				ResearchTree.resources["minerals"]  = float(ResearchTree.resources.get("minerals", 0.0)) + 5.0e8
+				_chronicle_known_at(star, "Reply from %s: trade accepted." % star)
 				_announce("Reply from %s" % star,
 					"%s agrees to trade. A cache of science, energy, and materials is received." % star,
 					"reply_%s_%d" % [star, year])
 			else:
+				_chronicle_known_at(star, "Reply from %s: trade refused." % star)
 				_announce("Reply from %s" % star, "%s refuses to trade." % star, "reply_%s_%d" % [star, year])
 		"war":
 			_diplo_status[star] = "war"
+			_chronicle_known_at(star, "Reply from %s: declaration of war received. Standing: at war." % star)
 			_announce("Reply from %s" % star,
 				"%s registers your declaration of war." % star, "reply_%s_%d" % [star, year])
 
@@ -11207,6 +11411,9 @@ func propose_trade(star: String, world: String, offer: Dictionary, request: Dict
 		"offer": clean_offer, "request": clean_request,
 		"start_year": float(year), "end_year": float(year) + 2.0 * dist,
 	})
+	_chronicle_known_at(star, "Trade proposal sent to %s. Offered: %s. Requested: %s. Reply due: %s." % [
+		star, TradeData.bundle_text(clean_offer), TradeData.bundle_text(clean_request),
+		FactionIntel.fmt_year(float(year) + 2.0 * dist)])
 	_announce("Trade proposal sent",
 		"Proposal transmitted to %s (%.1f ly) from %s. Offered: %s. Requested: %s. Reply expected in ~%s." % [
 			star, dist, _body_display_name(world), TradeData.bundle_text(clean_offer),
@@ -11263,6 +11470,8 @@ func _resolve_trade(m: Dictionary) -> void:
 		if status != "allied":
 			_diplo_status[star] = "trading"
 		var got: String = TradeData.bundle_text(request) if not request.is_empty() else "nothing (a gift)"
+		_chronicle_known_at(star, "Trade with %s accepted. Received: %s. Delivered: %s." % [
+			star, got, TradeData.bundle_text(offer)])
 		grant_achievement("rendezvous")
 		_announce("Trade accepted — %s" % star,
 			"%s accepts the proposal. Received at %s: %s. Delivered: %s." % [
@@ -11282,6 +11491,7 @@ func _resolve_trade(m: Dictionary) -> void:
 		_:
 			why = "%s declines: offer value %d %% of request value; accepted at %d %% or more." % [
 				star, int(round(float(verdict["ratio"]) * 100.0)), int(round(float(verdict["need"]) * 100.0))]
+	_chronicle_known_at(star, "Trade proposal refused. %s" % why)
 	_announce("Trade refused — %s" % star,
 		"%s Offered goods returned to %s: %s." % [why, where, TradeData.bundle_text(offer)],
 		"trade_no_%s_%d" % [star, year])
@@ -11369,6 +11579,11 @@ func _check_interstellar_attacks() -> void:
 			_resolve_cluster_strike(target, kind, n)
 			continue
 		var had: bool = bool(defended.get(target, false))
+		# star_polity outlives the system (see above), so the government it belonged to is still
+		# the one this is recorded against.
+		if had:
+			_chronicle_known_at(target, "%s reached %s. Civilisation at %s removed." % [
+				FactionIntel.weapon_text(kind, n), target, target])
 		var many: bool = n > 1
 		var outcome: String = "The force there is obliterated." if had \
 			else ("They strike empty space." if many else "It strikes empty space.")
@@ -12345,6 +12560,7 @@ func load_game(path: String = "") -> bool:
 	_recheck_sol_cell()
 	_migrate_compute_alloc()
 	_migrate_star_drift()
+	_migrate_faction_known()
 	_drop_unknown_clusters()
 	# Per-world populations.  Older saves (no world_pop) fall back to attributing the whole
 	# saved headcount to Earth plus a seed on each colony.

@@ -1206,6 +1206,41 @@ before and after. The time was all repeated work:
 What is left is real work: the war and spread samples, and the VN queue, which spends its
 `VN_LAUNCH_MS` budget by design.
 
+### What is known of other governments
+
+The politics page has two tabs: **Policies**, the page it always was, and **Factions**
+(`factions_page.gd`), every government the player knows of and everything known of each.
+
+Known means seen. A government is known from the first time one of its systems is detected —
+`_note_detected()` is the one way into `_detected_aliens`, and it introduces the government — or
+from the first time it is seen taking a detected system (`_witness()`). `_faction_known` holds
+when, and whether its temperament has been confirmed: held there as well as per star, because a
+system our weapons empty has its star records erased (`_check_interstellar_attacks`) and the
+confirmation would go with it. A known government stays listed after its last system is gone.
+
+`_faction_log` is each government's record, at most `FactionIntel.LOG_CAP` = 40 lines, oldest
+dropped. A line is written where the event happens, and only for what the player saw:
+- detection, contact and the confirmation of temperament;
+- a conquest of a detected system, in the winner's record and the loser's, and "Systems held: 0"
+  when the loser has nothing left — the same rule the "is gone" announcement uses;
+- our messages and trade proposals and their answers, and a first strike that sets war;
+- weapons it fires at human worlds — written whoever fired, because the projectile is tracked
+  from the system it left, so the line is there when the government is identified;
+- our strikes, and what they found.
+
+A breakaway is not in its parent's record: the new state's first system is a fresh colony nobody
+has detected. Its origin (`parent_name`, `founded`, stored on the polity when it splits) shows on
+its own page once it is met.
+
+What the instruments can state about a system is `FactionIntel.readout()`, shared with the star
+map's intel box, so the two never disagree about whether a figure is resolved.
+
+**Cost.** Late in a run thousands of systems are detected. `Game.faction_report()` builds the list
+from one distance and two flags per system (about 28 ms at 5,500 systems and 1,100 governments)
+and the full intel only for the selected government (about 3 ms). The list refreshes every
+`FACTION_LIST_REFRESH_SEC` = 5 s and the detail every second, only while the tab is showing; the
+page asks for a full report when it comes into view, since a paused game does not refresh the UI.
+
 ### Salvos
 
 Firing N missiles appends N records to `interstellar_attacks` — they are N real rounds, each

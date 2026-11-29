@@ -2,6 +2,9 @@
 extends Control
 
 signal policy_changed(policy_id: String, value: Variant)
+## The Factions tab wants Game's report — with the list, or only the selected government's
+## detail (see FactionsPage).
+signal factions_requested(full: bool)
 
 ## Maps policy_id → CheckBox or HSlider so load_policies() can update them.
 var _controls: Dictionary = {}
@@ -20,6 +23,10 @@ var _effect_labels: Dictionary = {}
 
 ## Live exposure from Game, or -1 before it has said. See _set_risk.
 var _live_risk: float = -1.0
+
+## The page's two tabs: the policies, and the governments the player knows of.
+var _tabs: TabContainer = null
+var _factions: FactionsPage = null
 
 # ── Lifecycle ─────────────────────────────────────────────────────────────────
 
@@ -40,11 +47,24 @@ func _ready() -> void:
 # ── UI construction ───────────────────────────────────────────────────────────
 
 func _build_ui() -> void:
+	_tabs = TabContainer.new()
+	_tabs.name = "Tabs"
+	_tabs.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# The page draws the frame (PanelBackground); the tabs' body drawing one too put a second
+	# outline a pixel inside the first.
+	_tabs.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	add_child(_tabs)
+
 	var scroll := ScrollContainer.new()
-	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroll.name = "Policies"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode   = ScrollContainer.SCROLL_MODE_AUTO
-	add_child(scroll)
+	_tabs.add_child(scroll)
+
+	_factions = FactionsPage.new()
+	_factions.name = "Factions"
+	_factions.report_requested.connect(func(full: bool) -> void: factions_requested.emit(full))
+	_tabs.add_child(_factions)
 
 	var outer := MarginContainer.new()
 	outer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -177,6 +197,24 @@ func _build_policy_row(parent: VBoxContainer, policy: Dictionary) -> void:
 		_controls[pid] = slider
 
 # ── Public API ────────────────────────────────────────────────────────────────
+
+## Whether the Factions tab is what the player is looking at — Game only builds the report then.
+func factions_visible() -> bool:
+	return _factions != null and _factions.is_visible_in_tree()
+
+## Game's report of the known governments (Game.faction_report), for the Factions tab.
+func set_factions(report: Dictionary) -> void:
+	if _factions:
+		_factions.set_report(report)
+
+## The government the Factions tab has selected, so Game can send its detail.
+func selected_faction() -> String:
+	return _factions.selected_id() if _factions else ""
+
+## Bring the Factions tab to the front.
+func show_factions() -> void:
+	if _tabs and _factions:
+		_tabs.current_tab = _factions.get_index()
 
 ## Sync all controls to match a saved policy state (e.g. after loading a game).
 func load_policies(state: Dictionary) -> void:
