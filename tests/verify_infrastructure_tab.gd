@@ -114,6 +114,22 @@ func _run() -> void:
 	var grown: int = _count(bp.build_list)
 	check(grown > nodes, "the levels cost their controls only once opened: %d → %d" % [nodes, grown])
 
+	# ── The batch buttons: every size up to ten thousand, all one width ──
+	# The width was a floor that "+100" grew past, so no two columns lined up.
+	check(bp.BATCH_SIZES.has(1000) and bp.BATCH_SIZES.has(10000),
+		"batches of a thousand and ten thousand are offered: %s" % str(bp.BATCH_SIZES))
+	if bp._rows.has(tier0):
+		await process_frame
+		var widths: Dictionary = {}
+		for key: String in ["build", "demolish", "upgrade"]:
+			for b: Button in (bp._rows[tier0][key] as Array):
+				widths[b.size.x] = true
+		check(widths.size() == 1, "every batch button is the same width: %s" % str(widths.keys()))
+		var widest: Button = (bp._rows[tier0]["build"] as Array).back()
+		check(widest.text == "+%d" % int(bp.BATCH_SIZES.back())
+			and widest.get_combined_minimum_size().x <= widest.size.x + 0.5,
+			"and wide enough for the widest label: %s" % widest.text)
+
 	# Shutting and reopening reuses what was built.
 	var row_before: Variant = bp._rows.get(tier0)
 	toggle.emit_signal("pressed")

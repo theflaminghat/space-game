@@ -35,8 +35,11 @@ var _families: Dictionary = {}
 var _shape: Array = []
 
 ## Batch sizes offered for build / demolish / upgrade.  Catalogue entries are single buildings,
-## so infrastructure is raised by the hundred and one-at-a-time clicking is not a real option.
-const BATCH_SIZES: Array = [1, 10, 100]
+## so infrastructure is raised by the hundred and one-at-a-time clicking is not a real option —
+## and a developed world stands tens of thousands of a kind, which is what the larger two are for.
+const BATCH_SIZES: Array = [1, 10, 100, 1000, 10000]
+## Height of a batch button.  Its width is _batch_width(), the same for all of them.
+const BATCH_BUTTON_H: float = 24.0
 
 # Cost-label colours: ordinary text when affordable, dimmed when the player is short.
 const COST_OK:    Color = UIPalette.TEXT
@@ -484,9 +487,10 @@ func _add_tier_block(parent: VBoxContainer, building: Dictionary, show_level: bo
 		up_lbl.tooltip_text = "Maintenance power, drawn while the building is switched on"
 		parent.add_child(up_lbl)
 
-	# Build / demolish / upgrade, each in 1 / 10 / 100 batches — at single-building scale you
+	# Build / demolish / upgrade, each in batches of BATCH_SIZES — at single-building scale you
 	# raise infrastructure by the hundred, so one-at-a-time clicking is not a real option.
 	var demolish_btns: Array = []
+	var batch_size := Vector2(_batch_width(), BATCH_BUTTON_H)
 	var build_btns: Array = []
 	var upgrade_btns: Array = []
 
@@ -501,7 +505,7 @@ func _add_tier_block(parent: VBoxContainer, building: Dictionary, show_level: bo
 	for n: int in BATCH_SIZES:
 		var b := Button.new()
 		b.text = "+%d" % n
-		b.custom_minimum_size = Vector2(44, 24)
+		b.custom_minimum_size = batch_size
 		b.disabled = not available or not buildable or n > room
 		b.pressed.connect(_on_build_pressed.bind(bname, n))
 		UISound.mark(b, UISound.SELECT)
@@ -520,7 +524,7 @@ func _add_tier_block(parent: VBoxContainer, building: Dictionary, show_level: bo
 	for n: int in BATCH_SIZES:
 		var b := Button.new()
 		b.text = "−%d" % n
-		b.custom_minimum_size = Vector2(44, 24)
+		b.custom_minimum_size = batch_size
 		b.disabled = count - n < min_count
 		b.pressed.connect(_on_demolish_pressed.bind(bname, n))
 		UISound.mark(b, UISound.SELECT)
@@ -546,7 +550,7 @@ func _add_tier_block(parent: VBoxContainer, building: Dictionary, show_level: bo
 		for n: int in BATCH_SIZES:
 			var b := Button.new()
 			b.text = "↑%d" % n
-			b.custom_minimum_size = Vector2(44, 24)
+			b.custom_minimum_size = batch_size
 			b.disabled = not bool(building.get("can_upgrade", false)) \
 				or int(building.get("upgrade_free", count)) < n
 			b.tooltip_text = tip
@@ -748,6 +752,22 @@ func _format_storage(stor: Dictionary) -> String:
 	if stor.has("energy"):
 		parts.append("+%s" % Units.format_si(float(stor["energy"]), "J"))
 	return "  ".join(parts)
+
+## How wide every batch button is: wide enough for the widest label any of them carries, "+10000"
+## and its demolish and upgrade twins, so the columns line up down a card and across every card.
+## A fixed width used to be a floor that "+100" grew past, so no two columns matched.  Measured
+## with the button's own theme font, so it follows the theme rather than a guessed pixel count.
+func _batch_width() -> float:
+	var font: Font = get_theme_font("font", "Button")
+	var size_px: int = get_theme_font_size("font_size", "Button")
+	var top: int = int(BATCH_SIZES[BATCH_SIZES.size() - 1])
+	var widest: float = 0.0
+	for prefix: String in ["+", "−", "↑"]:
+		widest = maxf(widest, font.get_string_size("%s%d" % [prefix, top],
+			HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x)
+	var box: StyleBox = get_theme_stylebox("normal", "Button")
+	var pad: float = box.get_minimum_size().x if box != null else 8.0
+	return ceilf(widest + pad + 6.0)
 
 func _on_build_pressed(building_name: String, count: int) -> void:
 	build_requested.emit(current_planet, building_name, count)

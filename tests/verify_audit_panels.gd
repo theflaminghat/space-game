@@ -384,14 +384,14 @@ func _run() -> void:
 			inv[res] = 0.0
 	bp.apply_counts(g._get_catalog_for_display())
 	var ups: Array = bp._rows["Workshop"]["upgrade"]
-	check(ups.size() == 3 and (ups[0] as Button).disabled, "with nothing to pay for it, ↑1 is greyed")
+	check(ups.size() == bp.BATCH_SIZES.size() and (ups[0] as Button).disabled, "with nothing to pay for it, ↑1 is greyed")
 	for res: String in up_cost:
 		if not (res in g.GLOBAL_POOLS):
 			inv[res] = float(up_cost[res]) * 4.0
 	bp.refresh_affordability(g._build_cost_stockpiles())
-	check(ups.size() == 3 and not (ups[0] as Button).disabled,
+	check(ups.size() == bp.BATCH_SIZES.size() and not (ups[0] as Button).disabled,
 		"the materials arriving lights ↑1 without a roster change")
-	check(ups.size() == 3 and (ups[1] as Button).disabled, "while ↑10 stays greyed with one standing")
+	check(ups.size() == bp.BATCH_SIZES.size() and (ups[1] as Button).disabled, "while ↑10 stays greyed with one standing")
 	check(g.try_upgrade("earth", "Workshop"), "one retrofit is queued")
 	var ws: Dictionary = {}
 	for e: Dictionary in g._get_catalog_for_display():
@@ -401,7 +401,7 @@ func _run() -> void:
 		"with its only copy claimed by a queued retrofit, the catalogue offers no other")
 	bp.apply_counts(g._get_catalog_for_display())
 	bp.refresh_affordability(g._build_cost_stockpiles())
-	check(ups.size() == 3 and (ups[0] as Button).disabled, "and ↑1 is greyed")
+	check(ups.size() == bp.BATCH_SIZES.size() and (ups[0] as Button).disabled, "and ↑1 is greyed")
 	g.build_queue.erase("earth")
 
 	# ── FREIGHT ──
