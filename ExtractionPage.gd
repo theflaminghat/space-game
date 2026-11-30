@@ -8,8 +8,13 @@ extends PanelContainer
 ## out of the others, so the panel enforces the real constraint — a finite mining fleet — rather
 ## than letting the player simply have more of everything.
 ##
-## Feeds Game.set_extraction_focus; Game._extract_layer then splits mine yield by these weights
-## instead of by crustal abundance.
+## And it has a floor.  A mine lifts the rock around a deposit with it, so part of every mine's
+## yield is the crust as it lies (Game.EXTRACTION_BULK_FLOOR): each slider shows a compound's whole
+## share, and cannot go below its floor, the part the ground hands over whatever is asked of it.
+## Only the rest is steered.
+##
+## Feeds Game.set_extraction_focus with the STEERED allocation; Game._extraction_split adds the
+## floor back.  Sending the shown shares instead would floor them twice.
 
 signal focus_changed(planet: String, weights: Dictionary)
 
@@ -18,8 +23,14 @@ var _header: Label = null
 var _reset:  Button = null
 
 var _planet: String = ""
-## compound → 0..1 share of mining throughput.  Always normalised to sum to 1.
+## compound → 0..1 share of mining throughput, floor included — what the sliders show.  Sums to 1.
 var _weights: Dictionary = {}
+## compound → 0..1 share of the STEERED part of the throughput — what is sent to Game.  Sums to 1.
+var _alloc: Dictionary = {}
+## compound → the least share it can have: the floor times its share of the crust.
+var _floor: Dictionary = {}
+## The part of the throughput that is the crust as it lies (Game.EXTRACTION_BULK_FLOOR).
+var _bulk: float = 0.0
 var _sliders: Dictionary = {}   # compound → HSlider
 var _values:  Dictionary = {}   # compound → Label (percentage + yield)
 var _mine_rate: float = 0.0
@@ -88,12 +99,23 @@ func set_extraction(planet: String, data: Dictionary) -> void:
 	var rows: Array = data.get("rows", [])
 	if planet != _planet:
 		_planet = planet
-		_weights = {}
+		_bulk = clampf(float(data.get("bulk_floor", 0.0)), 0.0, 1.0)
+		_alloc = {}
+		_floor = {}
 		for row: Dictionary in rows:
-			_weights[str(row["compound"])] = float(row["weight"])
+			var c: String = str(row["compound"])
+			_alloc[c] = float(row.get("alloc", row["weight"]))
+			_floor[c] = float(row.get("floor", 0.0))
 		_normalise()
+		_derive_weights()
 		_rebuild(rows)
 	_refresh_labels()
+
+## The shown shares from the steered allocation: each compound's floor plus its part of the rest.
+func _derive_weights() -> void:
+	_weights = {}
+	for c: String in _alloc:
+		_weights[c] = float(_floor.get(c, 0.0)) + (1.0 - _bulk) * float(_alloc[c])
 
 ## Rebuild one slider row per crust compound.
 func _rebuild(rows: Array) -> void:
@@ -117,8 +139,8 @@ func _rebuild(rows: Array) -> void:
 		name_lbl.text = CompoundData.NAMES.get(compound, compound)
 		name_lbl.add_theme_font_size_override("font_size", 12)
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_lbl.tooltip_text = "%s — %.3f%% of this world's crust" % [
-			compound, float(row["abundance"]) * 100.0]
+		name_lbl.tooltip_text = "%s — %.3f%% of this world's crust; at least %.3f%% of what the mines lift" % [
+			compound, float(row["abundance"]) * 100.0, float(_floor.get(compound, 0.0)) * 100.0]
 		head.add_child(name_lbl)
 
 		var val := Label.new()
@@ -130,8 +152,10 @@ func _rebuild(rows: Array) -> void:
 		_values[compound] = val
 
 		var slider := HSlider.new()
-		slider.min_value = 0.0
-		slider.max_value = 100.0
+		# From the floor the ground hands over, to the floor plus everything that can be steered.
+		var lo: float = float(_floor.get(compound, 0.0)) * 100.0
+		slider.min_value = lo
+		slider.max_value = lo + (1.0 - _bulk) * 100.0
 		slider.step = 0.5
 		slider.value = float(_weights.get(compound, 0.0)) * 100.0
 		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -142,32 +166,36 @@ func _rebuild(rows: Array) -> void:
 		_list.add_child(line)
 
 ## One compound was dragged: give it what it asked for and take the difference proportionally
-## out of everything else, so the allocation still sums to 100%.
+## out of everything else's steered share, so the allocation still sums to 100% and nothing goes
+## below its floor.
 func _on_slider_changed(value: float, compound: String) -> void:
 	if _rebalancing or _planet == "":
 		return     # no world is bound, so there is nobody to send an allocation for
-	var want: float = clampf(value / 100.0, 0.0, 1.0)
+	if _bulk >= 1.0:
+		return     # nothing can be steered
+	var want: float = clampf((value / 100.0 - float(_floor.get(compound, 0.0))) / (1.0 - _bulk), 0.0, 1.0)
 	var others: float = 0.0
-	for c: String in _weights:
+	for c: String in _alloc:
 		if c != compound:
-			others += float(_weights[c])
+			others += float(_alloc[c])
 	var remaining: float = 1.0 - want
 	if others > 0.0:
 		# Scale the rest down (or up) to fill exactly what's left.
 		var k: float = remaining / others
-		for c: String in _weights:
+		for c: String in _alloc:
 			if c != compound:
-				_weights[c] = float(_weights[c]) * k
-	elif _weights.size() > 1:
+				_alloc[c] = float(_alloc[c]) * k
+	elif _alloc.size() > 1:
 		# Everything else was at zero — spread the remainder evenly rather than losing it.
-		var each: float = remaining / float(_weights.size() - 1)
-		for c: String in _weights:
+		var each: float = remaining / float(_alloc.size() - 1)
+		for c: String in _alloc:
 			if c != compound:
-				_weights[c] = each
-	_weights[compound] = want
+				_alloc[c] = each
+	_alloc[compound] = want
+	_derive_weights()
 	_push_sliders()
 	_refresh_labels()
-	focus_changed.emit(_planet, _weights)
+	focus_changed.emit(_planet, _alloc)
 
 ## Write the current weights back into the sliders without re-triggering the rebalance.
 func _push_sliders() -> void:
@@ -176,15 +204,15 @@ func _push_sliders() -> void:
 		(_sliders[c] as HSlider).value = float(_weights.get(c, 0.0)) * 100.0
 	_rebalancing = false
 
-## Normalise the allocation so it sums to exactly 1.
+## Normalise the steered allocation so it sums to exactly 1.
 func _normalise() -> void:
 	var total: float = 0.0
-	for c: String in _weights:
-		total += float(_weights[c])
+	for c: String in _alloc:
+		total += float(_alloc[c])
 	if total <= 0.0:
 		return
-	for c: String in _weights:
-		_weights[c] = float(_weights[c]) / total
+	for c: String in _alloc:
+		_alloc[c] = float(_alloc[c]) / total
 
 ## Refresh each row's "share → yield" readout against the world's current mining throughput.
 func _refresh_labels() -> void:
@@ -193,8 +221,8 @@ func _refresh_labels() -> void:
 		(_values[c] as Label).text = "%.1f%%   %s/day" % [
 			share * 100.0, Units.format_si(share * _mine_rate, "g")]
 	if _header:
-		_header.text = "Share of this world's %s/day mining throughput sent to each deposit. Raising one takes the difference from the rest." \
-			% Units.format_si(_mine_rate, "g")
+		_header.text = "Share of this world's %s/day mining throughput from each deposit. %d %% of it is the crust as it lies, so no share goes below its floor; the other %d %% is sent where the sliders say. Raising one takes the difference from the rest." % [
+			Units.format_si(_mine_rate, "g"), int(round(_bulk * 100.0)), int(round((1.0 - _bulk) * 100.0))]
 
 ## Drop the allocation and go back to taking whatever the ground gives.
 ##

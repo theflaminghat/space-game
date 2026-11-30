@@ -1521,14 +1521,16 @@ func start_new_game() -> void:
 	# abstractions.  Counts are scaled by the same factor BuildingData divided each entry by,
 	# so the starting grid is unchanged to the watt.
 	var earth_buildings: Array = []
-	# 2 000 mines ≈ 20 Mt/day of extraction against the fossil fleet's real 15.9 Mt/day
-	# coal-and-oil habit needs, so the opening is a live allocation problem in the Extraction tab
-	# rather than an immediate shortfall: point too little at coal and the grid starts eating
-	# its reserve, point it all at coal and nothing is left for construction materials.
-	for _i in range(2000): earth_buildings.append("Mine")
-	# Depots scale with the mines they bank for; at 15 Mt/day a handful would cap out in hours
+	# 4 000 mines ≈ 40 Mt/day of extraction.  Half of it is the crust as it lies (see
+	# EXTRACTION_BULK_FLOOR) — silica, alumina, iron oxide, whatever the allocation — so ≈ 20 Mt/day
+	# can be steered, against the fossil fleet's real 15.9 Mt/day coal-and-oil habit.  The opening
+	# is a live allocation problem in the Extraction tab rather than an immediate shortfall: point
+	# too little at coal and the grid starts eating its reserve, point it all at coal and nothing
+	# steered is left for construction ore.
+	for _i in range(4000): earth_buildings.append("Mine")
+	# Depots scale with the mines they bank for; at 40 Mt/day a handful would cap out in hours
 	# and the Matter readout would sit pinned at its ceiling from the first minute.
-	for _i in range(2500): earth_buildings.append("Matter Depot")
+	for _i in range(5000): earth_buildings.append("Matter Depot")
 	# Pumped storage — the only grid-scale energy buffer that actually existed in 1945, and the
 	# reason the civilisation can bank a launch campaign's worth of power instead of spending
 	# every Joule the moment it is generated.
@@ -1563,8 +1565,9 @@ func start_new_game() -> void:
 	_add_stockpile("Beef",       1.4e12, "earth")
 	build_queue = {}   # nothing under construction at the start
 	# The 1945 mining industry is already pointed at what the grid burns, not at whatever the
-	# ground happens to hold: nearly all of it goes to coal and oil, because that is what 3 500
-	# fossil stations demand.  Coal gets its full requirement; oil runs a touch under, so its
+	# ground happens to hold: nearly all of the part it can steer goes to coal and oil, because
+	# that is what 3 500 fossil stations demand.  These are shares of that steered half; the other
+	# half is the crust as it lies.  Coal gets its full requirement; oil runs a touch under, so its
 	# stations sit at ~98 % and the buffer drains very slowly.  The half-percent left over is
 	# still ~60× what the seven starting production lines actually consume — ore is not the
 	# constraint here, fuel is.  Reallocating this is the central early decision: every point
@@ -6296,36 +6299,61 @@ func _accumulate_compounds(delta_days: float) -> void:
 			_extract_layer(planet_name, _layer_remaining(planet_name, "atmosphere"),
 				atmo_rate * minerals_mult * delta_days, true, "atmosphere")
 
+## Share of everything a mine lifts that is the ground as it lies, whatever the Extraction tab
+## says.  A mine cannot take only coal out of a crust that is 0.05 % coal: the seam comes up with
+## the rock around it.  So each compound's share has a floor of this times its share of what is
+## left of the crust, and only the rest of the throughput goes where it is sent.  The crust's
+## bulk — silica, alumina, iron oxide — arrives whatever the allocation, and a rare deposit can
+## have at most (1 − this) of a mine's output.
+##
+## Crust only.  A condenser fractionates air, and separating one gas from the others is exactly
+## what an air-separation plant does, so the atmosphere follows the allocation as it always has.
+const EXTRACTION_BULK_FLOOR: float = 0.5
+
 ## How one layer's yield divides between compounds: compound -> share of the total, summing
-## to 1.  With a focus set the operation is working named deposits rather than scooping average
-## ground, so the split follows the player's allocation instead of crustal abundance -- which is
-## what makes a rare-but-concentrated resource like coal extractable at industrial rates.
+## to 1.  Without a focus, the split is the layer's own composition.  With one, `bulk_floor` of
+## it still is (see EXTRACTION_BULK_FLOOR), and the rest follows the player's allocation — which
+## is what makes a rare-but-concentrated resource like coal extractable at industrial rates at all.
 ##
 ## This is THE definition of the split.  get_planet_data's per-compound readout used to carry
 ## its own copy that divided by crustal mass fraction and never learned about the allocation,
 ## so a world mining no coal at all still reported coal arriving at its abundance rate.
-func _extraction_split(planet_name: String, layer: Dictionary) -> Dictionary:
+func _extraction_split(planet_name: String, layer: Dictionary,
+		bulk_floor: float = EXTRACTION_BULK_FLOOR) -> Dictionary:
+	var mass: float = 0.0
+	for compound: String in layer:
+		mass += maxf(float(layer[compound]), 0.0)
+	if mass <= 0.0:
+		return {}
+	var aimed: Dictionary = _steered_allocation(planet_name, layer)
+	var f: float = clampf(bulk_floor, 0.0, 1.0)
+	var out: Dictionary = {}
+	for compound: String in layer:
+		var abundance: float = maxf(float(layer[compound]), 0.0) / mass
+		# An allocation that targets nothing present here falls back to abundance, so a
+		# misconfigured world still mines something rather than silently producing nothing.
+		var steered: float = float(aimed.get(compound, 0.0)) if not aimed.is_empty() else abundance
+		var share: float = f * abundance + (1.0 - f) * steered
+		if share > 0.0:
+			out[compound] = share
+	return out
+
+## The player's allocation over what is present in `layer`, normalised to sum to 1 — the part of
+## the throughput that can be steered.  {} when there is none, or none of it names anything here.
+func _steered_allocation(planet_name: String, layer: Dictionary) -> Dictionary:
 	var focus: Dictionary = extraction_focus.get(planet_name, {})
-	var weights: Dictionary = {}
+	var out: Dictionary = {}
 	var total: float = 0.0
 	for compound: String in layer:
-		var w: float = float(focus.get(compound, 0.0)) if not focus.is_empty() \
-			else float(layer[compound])
+		var w: float = float(focus.get(compound, 0.0))
 		if w > 0.0:
-			weights[compound] = w
+			out[compound] = w
 			total += w
-	# An allocation that targets nothing present here falls back to abundance, so a misconfigured
-	# world still mines something rather than silently producing nothing.
-	if total <= 0.0:
-		weights.clear()
-		for compound: String in layer:
-			weights[compound] = float(layer[compound])
-			total += float(layer[compound])
 	if total <= 0.0:
 		return {}
-	for compound: String in weights:
-		weights[compound] = float(weights[compound]) / total
-	return weights
+	for compound: String in out:
+		out[compound] = float(out[compound]) / total
+	return out
 
 ## Split `mass` grams across one composition layer and deposit the result in the world's
 ## inventory.  `mirror` also adds that mass to the Matter aggregate -- set it only for sources
@@ -6339,7 +6367,8 @@ func _extract_layer(planet_name: String, layer: Dictionary, mass: float, mirror:
 	if layer.is_empty() or mass <= 0.0:
 		return 0.0
 	var inv: Dictionary = _planet_inv(planet_name)
-	var split: Dictionary = _extraction_split(planet_name, layer)
+	var split: Dictionary = _extraction_split(planet_name, layer,
+		EXTRACTION_BULK_FLOOR if layer_name == "crust" else 0.0)
 	if split.is_empty():
 		return 0.0
 	var taken: float = 0.0
@@ -6757,18 +6786,24 @@ func extraction_data(planet_name: String) -> Dictionary:
 	# fleet left this page still advertising full output.
 	var mine_rate: float = _planet_mine_rate(planet_name)
 	var focus: Dictionary = extraction_focus.get(planet_name, {})
-	# The mining's own split.  With an allocation set, anything absent from it is getting NOTHING,
-	# and an allocation whose deposits are all gone falls back to abundance, as the mining does.
+	# The mining's own split: the floor every compound gets from the ground as it lies, plus its
+	# part of the steered rest.  An allocation whose deposits are all gone falls back to
+	# abundance, as the mining does.
 	var split: Dictionary = _extraction_split(planet_name, crust)
+	var aimed: Dictionary = _steered_allocation(planet_name, crust)
 	var rows: Array = []
 	for compound: String in crust:
 		var abundance: float = float(crust[compound]) / total_crust if total_crust > 0.0 else 0.0
 		rows.append({
 			"compound": compound,
 			"abundance": abundance,
+			# The least it can get, and its share of the part that can be steered.
+			"floor": EXTRACTION_BULK_FLOOR * abundance,
+			"alloc": float(aimed.get(compound, 0.0)) if not aimed.is_empty() else abundance,
 			"weight": float(split.get(compound, 0.0)),
 		})
-	return {"rows": rows, "mine_rate": mine_rate, "focused": not focus.is_empty()}
+	return {"rows": rows, "mine_rate": mine_rate, "focused": not focus.is_empty(),
+		"bulk_floor": EXTRACTION_BULK_FLOOR}
 
 ## Store a world's extraction allocation (weights are normalised by the panel).  An allocation
 ## for no world is refused: it would be saved under "" and steer nothing.

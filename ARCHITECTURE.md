@@ -284,6 +284,26 @@ the Automated Mine, the Factory, the Data Center, the Radio Telescope Array or t
 does the same job for less per tonne. Tier II of each stays, because it is the chip-free option
 before Microprocessors. `verify_retired_tiers` covers both rules.
 
+### A mine lifts the rock around the deposit
+
+Mines split their yield across what is left of a world's crust (`_extraction_split`, the one
+definition the mining, the Extraction tab and the planet page all read). The Extraction tab
+steers that split, but only part of it: `EXTRACTION_BULK_FLOOR` = 0.5 of every mine's yield is the
+crust as it lies, so each compound gets at least half its crustal share and the allocation steers
+the other half. All-in on coal, Earth's mines give 50 % coal and 50 % crust — 28 % silica, 7 %
+alumina, 3 % iron oxide and so on. It used to be 100 % coal from a crust that is 0.05 % coal.
+
+`extraction_focus` stores the STEERED allocation (`_steered_allocation` normalises it over what is
+present). The tab shows each compound's whole share, its slider running from the floor to the
+floor plus the steerable half, and converts back before it sends — sending the shown shares would
+floor them twice. Condensers have no floor: fractionating air into one gas is what an
+air-separation plant does.
+
+The 1945 start was sized around this. Its fleet burns about 20 Mt/day of coal and oil, so Earth
+starts with 4 000 mines (≈ 40 Mt/day, half of it steerable) instead of 2 000, and 5 000 depots
+to bank the bulk rock. The extra mines' upkeep is about 0.5 TW: the start's net energy is about
+1.2 TW rather than 1.8 TW, which is the cost of lifting the overburden. `verify_extraction_floor`.
+
 ### Power: build cost against fuel
 
 Every plant used to cost the same ~2.0e-6 g per watt to build, so the Solar Farm, which needs no

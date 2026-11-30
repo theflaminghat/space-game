@@ -726,6 +726,9 @@ static func _mechanics_page(key: String, game: Node) -> String:
 		"matter":
 			t += _p("Each world keeps its own inventory; a moon shares its parent planet's. The Matter total in the top bar is the mass of every inventory combined.")
 			t += _li("Mines divide their yield across the crust and condensers across the atmosphere, by the Extraction tab's allocation where it names a compound and by natural abundance otherwise.")
+			t += _li("A mine lifts the rock around a deposit with it: %d %% of its yield is the crust in its natural proportions whatever the allocation, so each compound receives at least %d %% of its share of the crust, and the allocation steers the remaining %d %%. Condensers have no such floor." % [
+				int(round(float(g.EXTRACTION_BULK_FLOOR) * 100.0)), int(round(float(g.EXTRACTION_BULK_FLOOR) * 100.0)),
+				int(round((1.0 - float(g.EXTRACTION_BULK_FLOOR)) * 100.0))])
 			t += _li("Matter capacity: %s per held world plus matter-storage buildings. Anything above the cap is lost." % _g(float(g._PLANET_BASE_STORAGE["minerals"])))
 			t += _li("The Inventory tab can set a standing limit on any compound, discarding the excess as it arrives, or dump a quantity at once.")
 		"manufacturing":
