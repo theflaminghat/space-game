@@ -2390,6 +2390,10 @@ func _ready() -> void:
 	_build_galaxy()   # galactic basis + procedural star field + intra-galactic landmarks
 	_build_launch_ui()
 	_build_layer_ui()
+	# The star sprites, baked now with the rest of the scene load rather than on the map's first
+	# frame, where their tenth of a second was a visible stall on opening it.
+	_star_texture()
+	_core_texture()
 	resized.connect(queue_redraw)
 
 # ── Layer filter: what the map draws ──────────────────────────────────────────
@@ -3970,7 +3974,14 @@ static func _star_label_shown(selected: bool, in_named_set: bool, alpha: float) 
 ## sprite, a soft white glow, gives the hot core the tint alone cannot, and only stars big enough
 ## for it to show get that one — which is the whole of the level of detail that remains, the rest
 ## having moved into the point cloud below.
-const STAR_TEX_SIZE:   int   = 64
+##
+## Baked at 512 px with mipmaps, and sampled through mipmaps.  It was 64 px with none: a star drawn
+## close — near the eye, a giant, the selection — is a quad several hundred pixels wide, and from 64
+## texels its disc came out soft and its rim stepped; and a distant star drawn a dozen pixels wide
+## skipped most of the texels it was shrunk from, so its edge shimmered as the map turned.  At 512
+## the biggest star on the map is drawn about 1:1, and the mipmaps give every smaller one a
+## pre-filtered copy at its own size.
+const STAR_TEX_SIZE:   int   = 512
 ## Fraction of the sprite's half-width taken by the solid disc; the rest is corona.
 const STAR_TEX_DISC:   float = 0.40
 ## Opacity of the glow just outside the disc, and how fast it falls off (in sprite half-widths
@@ -3998,43 +4009,69 @@ const CORE_HEAT_FULL:  float = 0.9
 ## of near-white discs; the curve lifts a pale star the most and can never overshoot a vivid one.
 const STAR_SATURATION_POW: float = 2.0
 
-static var _star_tex: ImageTexture = null
-static var _core_tex: ImageTexture = null
+static var _star_tex: Texture2D = null
+static var _core_tex: Texture2D = null
+
+## Bake a radially symmetric sprite: `profile(u)` gives [brightness, alpha] at `u`, the distance
+## from the centre in sprite half-widths.  One quadrant is worked out and mirrored into the other
+## three, straight into the image's bytes — set_pixel over every texel of a 512 px sprite was most
+## of a second's stall the first time the map was drawn — and mipmaps are built from it.
+##
+## Returned inside a CanvasTexture that samples it through its mipmaps.  That is the texture's own
+## filter, not the panel's, so the map's text and lines are drawn exactly as they were.
+static func _bake_radial(profile: Callable) -> Texture2D:
+	var n: int = STAR_TEX_SIZE
+	var h: int = n / 2
+	var c: float = float(h)
+	var data := PackedByteArray()
+	data.resize(n * n * 4)
+	for y in range(h):
+		var dy: float = float(y) + 0.5
+		var row_lo: int = (h - 1 - y) * n
+		var row_hi: int = (h + y) * n
+		for x in range(h):
+			var dx: float = float(x) + 0.5
+			var p: Vector2 = profile.call(sqrt(dx * dx + dy * dy) / c)
+			var lum: int = clampi(int(round(p.x * 255.0)), 0, 255)
+			var a: int = clampi(int(round(p.y * 255.0)), 0, 255)
+			# The same texel in all four quadrants.
+			var i0: int = (row_hi + h + x) * 4
+			var i1: int = (row_hi + h - 1 - x) * 4
+			var i2: int = (row_lo + h + x) * 4
+			var i3: int = (row_lo + h - 1 - x) * 4
+			data[i0] = lum; data[i0 + 1] = lum; data[i0 + 2] = lum; data[i0 + 3] = a
+			data[i1] = lum; data[i1 + 1] = lum; data[i1 + 2] = lum; data[i1 + 3] = a
+			data[i2] = lum; data[i2 + 1] = lum; data[i2 + 2] = lum; data[i2 + 3] = a
+			data[i3] = lum; data[i3 + 1] = lum; data[i3 + 2] = lum; data[i3 + 3] = a
+	var img := Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, data)
+	img.generate_mipmaps()
+	var tex := CanvasTexture.new()
+	tex.diffuse_texture = ImageTexture.create_from_image(img)
+	tex.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return tex
 
 ## The core is white all the way out and only its opacity falls, to nothing and with no slope at
 ## the edge, so it fades into the star's own colour.  It used to be a shrunk copy of the star
 ## sprite, whose limb-darkened rim and hard edge drew a grey ring around the white.
-static func _core_texture() -> ImageTexture:
-	if _core_tex != null:
-		return _core_tex
-	var n: int = STAR_TEX_SIZE
-	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
-	var c: float = float(n) * 0.5
-	for y in n:
-		for x in n:
-			var u: float = minf(Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c).length() / c, 1.0)
-			var a: float = (1.0 - u * u) * (1.0 - u * u)
-			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
-	_core_tex = ImageTexture.create_from_image(img)
+static func _core_texture() -> Texture2D:
+	if _core_tex == null:
+		_core_tex = _bake_radial(func(u: float) -> Vector2:
+			var v: float = minf(u, 1.0)
+			return Vector2(1.0, (1.0 - v * v) * (1.0 - v * v)))
 	return _core_tex
 
-static func _star_texture() -> ImageTexture:
-	if _star_tex != null:
-		return _star_tex
-	var n: int = STAR_TEX_SIZE
-	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
-	var c: float = float(n) * 0.5
-	var feather: float = 1.4 / float(n)      # a texel and a half, so the rim is not a staircase
-	for y in n:
-		for x in n:
-			var u: float = Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c).length() / c
+static func _star_texture() -> Texture2D:
+	if _star_tex == null:
+		# A texel and a half of anti-aliasing at the rim, so it is not a staircase at full size;
+		# the mipmaps soften it further for a star drawn small.
+		var feather: float = 1.4 / float(STAR_TEX_SIZE)
+		_star_tex = _bake_radial(func(u: float) -> Vector2:
 			var t: float = clampf(u / STAR_TEX_DISC, 0.0, 1.0)
 			var lum: float = lerpf(1.0, LIMB_DARKENING, t * t)
 			var body: float = clampf((STAR_TEX_DISC - u) / feather, 0.0, 1.0)
 			var corona: float = STAR_TEX_CORONA * exp(-maxf(u - STAR_TEX_DISC, 0.0) / STAR_CORONA_FALL)
 			var a: float = maxf(body, corona) * clampf((1.0 - u) * 6.0, 0.0, 1.0)
-			img.set_pixel(x, y, Color(lum, lum, lum, clampf(a, 0.0, 1.0)))
-	_star_tex = ImageTexture.create_from_image(img)
+			return Vector2(lum, clampf(a, 0.0, 1.0)))
 	return _star_tex
 
 ## How much of the white core a star of this colour gets, 0 to 1 (see CORE_HEAT_NONE).
@@ -4048,7 +4085,7 @@ static func _vivid(col: Color) -> Color:
 	return Color.from_hsv(col.h, s, col.v, col.a)
 
 func _draw_star_body(sp: Vector2, rad: float, col: Color) -> void:
-	var tex: ImageTexture = _star_texture()
+	var tex: Texture2D = _star_texture()
 	# The solid disc occupies STAR_TEX_DISC of the sprite's half-width, so a quad this wide puts
 	# the photosphere's edge at exactly `rad` and leaves the corona hanging outside it.
 	var w: float = rad / STAR_TEX_DISC * 2.0

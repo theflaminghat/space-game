@@ -470,6 +470,16 @@ stars, and it redraws **continuously while the simulation runs**, because `Game`
 progress and the energy readout every simulated day with the map open and each push queues a
 redraw. Three things keep it affordable, and all three are easy to undo by accident.
 
+**Every star is one sprite, and it is baked to be sharp.** A star body is a pre-baked radial
+sprite tinted by the star's colour (`_star_texture()`), plus a white core sprite for hot stars.
+It is 512 px with mipmaps, sampled through a `CanvasTexture` whose own filter is
+`LINEAR_WITH_MIPMAPS`: the largest star the map draws is a quad about 450 px wide, drawn from it
+about 1:1, and a star a dozen pixels wide reads a pre-filtered copy at its size. It was 64 px
+without mipmaps, which stretched the largest seven times and stepped the rims of the smallest.
+The filter is the texture's, not the panel's, so text and lines are untouched. Both sprites are
+baked in `_ready()`, one quadrant mirrored into four straight into the image bytes (about 120 ms
+for the pair, inside the scene load). `verify_star_sprite`.
+
 **Visibility is decided before any transform.** `_rel()` rotates into the galactic basis and
 remaps onto the log radial scale; `_detail_alpha()` only ever wanted the *length* of that
 result, which is `_display_radius()` of the plain distance. Testing first and transforming after
