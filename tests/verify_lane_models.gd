@@ -13,11 +13,16 @@ extends SceneTree
 ## None of these constraints is visible from looking at the model, which is why they are
 ## pinned here rather than left to whoever next opens Blender:
 ##
-##   ONE SURFACE, NO TEXTURE - the lane sets mmi.material_override, which replaces every
-##       surface's material.  A second surface would render identically to the first, so an
-##       exporter that split the mesh by material would cost draw calls for nothing.
+##   ONE SURFACE, NO TEXTURE - for a model built by tools/build_models.sh.  The lane sets
+##       mmi.material_override, which replaces every surface's material.  A second surface would
+##       render identically to the first, so an exporter that split the mesh by material would
+##       cost draw calls for nothing.
+##   OR ITS OWN MATERIALS - for a model in planet.gd's LANE_MODEL_IMPORT, exported straight from
+##       Blender with flat named materials and no maps.  Merged on load into a surface per
+##       material; the lane lays NO override over it, because its materials are its colour.
+##       Turned, centred and scaled on load, so it meets the same size and axis rules below.
 ##   UVs - the override's albedo_texture is sampled with them.  A mesh without UVs reads as
-##       flat colour.
+##       flat colour.  (Not for a model with its own materials: they are flat colour.)
 ##   COLOUR FROM THE MAP, LIGHT FROM THE SUN - the maps carry the hardware's own colour, so
 ##       albedo_color stays WHITE (it MULTIPLIES through the texture, and tinting a blue
 ##       solar panel amber gives mud), and there is NO emission at all: everything in the
@@ -42,25 +47,22 @@ extends SceneTree
 const MODELS := [
 	{
 		"type": "Orbital Compute Core", "kind": "compute_core",
-		"model": "res://models/orbital_compute_core.glb",
-		"texture": "res://models/orbital_compute_core_albedo.png",
-		# A rack block with its dish outward and its power module inward: it runs along the
-		# radial axis, its radiator wings out to either side of it.
-		"y_is": "long",
+		"model": "res://orbital_compute_core.glb", "texture": "", "own": true,
+		# Compute modules stacked up the radial axis between two solar wings five times their
+		# height: the wings make it far wider across than deep.
+		"y_is": "shallow",
 	},
 	{
 		"type": "Orbital Vault", "kind": "depot",
-		"model": "res://models/orbital_depot.glb",
-		"texture": "res://models/orbital_depot_albedo.png",
-		# A satellite bus: its body runs along the radial axis.
+		"model": "res://orbital_depot.glb", "texture": "", "own": true,
+		# A spine of cargo containers: it runs along the radial axis, docking node outward.
 		"y_is": "long",
 	},
 	{
 		"type": "Orbital Battery", "kind": "battery",
-		"model": "res://models/orbital_battery.glb",
-		"texture": "res://models/orbital_battery_albedo.png",
-		# A rack of cell slabs: it stacks along the radial axis.
-		"y_is": "long",
+		"model": "res://orbital_battery.glb", "texture": "", "own": true,
+		# Two banks of upright cells either side of a truss, a dish at one end: a platform.
+		"y_is": "shallow",
 	},
 	{
 		"type": "Core Mixing Array", "kind": "core_mixer",
@@ -85,17 +87,17 @@ const MODELS := [
 	},
 	{
 		"type": "Orbital Habitat", "kind": "habitat",
-		"model": "res://models/orbital_habitat.glb",
-		"texture": "res://models/orbital_habitat_albedo.png",
-		# A spun cylinder stood end-on: its drum runs along the radial axis.
-		"y_is": "long",
+		"model": "res://orbital_habitat.glb", "texture": "", "own": true,
+		# A spun ring with its spin axis radial: wider across than it is deep.
+		"y_is": "shallow",
 	},
 	{
 		"type": "Orbital Laser", "kind": "laser",
-		"model": "res://models/orbital_laser.glb",
-		"texture": "res://models/orbital_laser_albedo.png",
-		# A gun aimed outward: its barrel runs along the radial axis.
-		"y_is": "long",
+		"model": "res://orbital_laser.glb", "texture": "", "own": true,
+		# A gun aimed outward: its barrel runs along the radial axis, its arrays across it.
+		"y_is": "upright",
+		# The red emitter is at the muzzle.
+		"glow_at": 1,
 	},
 	{
 		"type": "Orbital Power Grid", "kind": "grid",
@@ -135,10 +137,9 @@ const MODELS := [
 	},
 	{
 		"type": "Space Telescope", "kind": "telescope",
-		"model": "res://models/orbital_telescope.glb",
-		"texture": "res://models/orbital_telescope_albedo.png",
-		# Optics on a mast over a sunshield: it stands along the radial axis, looking out.
-		"y_is": "long",
+		"model": "res://chandra_lowpoly.glb", "texture": "", "own": true,
+		# An optical bench looking out along the radial axis, its arrays across it.
+		"y_is": "upright",
 	},
 	{
 		"type": "Swarm Relay Network", "kind": "swarm_relay",
@@ -149,11 +150,11 @@ const MODELS := [
 	},
 	{
 		"type": "Star Lifter", "kind": "lifter",
-		"model": "res://models/orbital_star_lifter.glb",
-		"texture": "res://models/orbital_star_lifter_albedo.png",
-		# A nozzle: its mouth is wider than the nozzle is deep, so it presents an aperture
-		# rather than a spike - but it is a bell, not a disc.
-		"y_is": "shallow",
+		"model": "res://stellar_lifter.glb", "texture": "", "own": true,
+		# A spar with a funnel at one end: it runs along the radial axis.
+		"y_is": "long",
+		# The glowing coils are at the funnel, and the funnel points at the star.
+		"glow_at": -1,
 	},
 	{
 		"type": "Superconducting Storage Ring", "kind": "sc_ring",
@@ -263,20 +264,54 @@ func _run() -> void:
 			continue
 		meshes[kind] = mesh
 		check(not (mesh is BoxMesh), "%s: got the model, not its box fallback" % what)
-		check(mesh.get_surface_count() == 1,
-			"%s: one surface, because material_override replaces them all: %d"
-				% [what, mesh.get_surface_count()])
-
+		var own: bool = bool(entry.get("own", false))
+		check(own == P.LANE_MODEL_IMPORT.has(kind),
+			"%s: planet.gd agrees whether it brings its own materials" % what)
 		var arrays: Array = mesh.surface_get_arrays(0)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var uvs = arrays[Mesh.ARRAY_TEX_UV]
-		check(uvs != null and uvs.size() == verts.size(),
-			"%s: every vertex is unwrapped" % what)
+		if own:
+			# A surface per material, each its own colour, none of them lit from within.
+			check(mesh.get_surface_count() > 1,
+				"%s: a surface per material: %d" % [what, mesh.get_surface_count()])
+			var spread: float = 0.0
+			for i in range(mesh.get_surface_count()):
+				var om := mesh.surface_get_material(i) as StandardMaterial3D
+				check(om != null, "%s: surface %d has a material" % [what, i])
+				if om == null:
+					continue
+				check(not om.emission_enabled and om.emission_energy_multiplier == 0.0,
+					"%s: surface %d (%s) does not light itself" % [what, i, om.resource_name])
+				check(om.albedo_texture == null, "%s: surface %d is flat colour" % [what, i])
+				var c: Color = om.albedo_color
+				spread = maxf(spread, maxf(c.r, maxf(c.g, c.b)) - minf(c.r, minf(c.g, c.b)))
+			check(spread > 0.04, "%s: its materials carry colour, not only grey: %.3f" % [what, spread])
+			# Which way it faces: where its glowing material — now unlit, but still red or
+			# purple — ended up along the radial axis.
+			if entry.has("glow_at"):
+				var gy: float = 0.0
+				var found: bool = false
+				for i in range(mesh.get_surface_count()):
+					var gm := mesh.surface_get_material(i) as StandardMaterial3D
+					if gm == null or gm.resource_name != "Glow":
+						continue
+					found = true
+					for v: Vector3 in (mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+						gy += v.y
+				check(found and signf(gy) == float(entry["glow_at"]),
+					"%s: its %s end faces %s" % [what, "emitting" if int(entry["glow_at"]) > 0 else "intake",
+						"outward" if int(entry["glow_at"]) > 0 else "the body it orbits"])
+		else:
+			check(mesh.get_surface_count() == 1,
+				"%s: one surface, because material_override replaces them all: %d"
+					% [what, mesh.get_surface_count()])
+			var uvs = arrays[Mesh.ARRAY_TEX_UV]
+			check(uvs != null and uvs.size() == verts.size(),
+				"%s: every vertex is unwrapped" % what)
 
 		# The .glb carries no materials, but Godot's glTF importer synthesises a default
 		# StandardMaterial3D for a surface that has none.  So the assertion is not "no
 		# material", it is "nothing authored that anyone could expect to see".
-		for i in range(mesh.get_surface_count()):
+		for i in range(mesh.get_surface_count() if not own else 0):
 			var sm: Material = mesh.surface_get_material(i)
 			if sm == null:
 				continue
@@ -311,6 +346,17 @@ func _run() -> void:
 				check(size.y < size.x and size.y < size.z,
 					"%s: wider across than it is deep along +Y: y %.3f vs x %.3f, z %.3f"
 						% [what, size.y, size.x, size.z])
+			"upright":
+				# Along the radial axis further than its depth along the orbit, with something
+				# — arrays — out to the sides wider still.
+				check(size.y > size.x,
+					"%s: it stands along +Y deeper than it is thick: y %.3f vs x %.3f"
+						% [what, size.y, size.x])
+
+		if own:
+			print("%s: %d surfaces, bounds %.3f x %.3f x %.3f" % [
+				what, mesh.get_surface_count(), size.x, size.y, size.z])
+			continue
 
 		# ── Texture ───────────────────────────────────────────────────────────────────────
 		var tpath: String = str(entry["texture"])
@@ -356,7 +402,7 @@ func _run() -> void:
 	for entry: Dictionary in MODELS:
 		var nwhat: String = str(entry["type"])
 		var npath: String = str(entry["texture"]).replace("_albedo.png", "_normal.png")
-		if not ResourceLoader.exists(npath):
+		if npath == "" or not ResourceLoader.exists(npath):
 			continue
 		with_normals += 1
 		var ntex: Texture2D = P._lane_normal(str(entry["texture"]))
@@ -422,6 +468,10 @@ func _run() -> void:
 		check((lane["mm"] as MultiMesh).mesh == meshes.get(kind),
 			"%s: that lane's MultiMesh carries the modelled mesh — the same cached resource, "
 				% what + "so every body and lane shares one")
+		if bool(entry.get("own", false)):
+			check((lane["mmi"] as MultiMeshInstance3D).material_override == null,
+				"%s: the lane lays nothing over the model's own materials" % what)
+			continue
 		var std_m := (lane["mmi"] as MultiMeshInstance3D).material_override as StandardMaterial3D
 		check(std_m != null, "%s: the lane has a StandardMaterial3D override" % what)
 		if std_m != null:

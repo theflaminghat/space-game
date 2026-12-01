@@ -1784,6 +1784,30 @@ The belt's lanes ring the Sun rather than a body, so they have no scale to be pr
 `asteroid_belt._infra_size()` takes three quarters of its own lane gap, which is the same rule
 arriving at a much bigger number because its lanes are half a world unit apart.
 
+### Two kinds of lane model
+
+Most lane models are `tools/build_models.sh` output: one surface, no material, UV-unwrapped,
+authored to the band's conventions, and coloured by a baked albedo map the lane lays over them as
+`material_override`. Seven are not: the Space Telescope, Orbital Laser, Orbital Vault, Orbital
+Battery, Orbital Habitat, Orbital Compute Core and Star Lifter come straight from Blender
+(`build_*.py` and the `.glb` files in the project root) as several objects with flat named
+materials — gold foil, blue cells, white tankage — in metres, each pointed as suited it.
+
+They are listed in `Planet.LANE_MODEL_IMPORT`, and `_merge_model()` turns them into lane meshes on
+load: every object merged into one mesh with a surface per material; turned so the axis that
+belongs radially outward is +Y (the telescope's boresight and the laser's barrel look out, the
+lifter's funnel points at the body it orbits); centred; and scaled to 0.3 units on its longest
+side, the size the band's own models are authored at. Two effect meshes are left out — the
+laser's beam and the lifter's plasma stream, drawn as if permanently firing — and emission is
+stripped from every material, because everything is lit by the sun. The lane lays no override
+over them (`lane_material_override`). The merge applies only the turn through `SurfaceTool` and
+scales by hand afterwards, because `append_from` carries a transform's basis onto the normals and
+would have shrunk them to a fiftieth of a unit.
+
+Since lanes size a model by its longest dimension, these read smaller than the compact old
+hulls: the compute core's solar wings are four times its module stack. `verify_lane_models`
+holds both kinds to their contracts, including which way the laser and the lifter face.
+
 ### Orbital structures are right-handed
 
 `Planet.infra_orientation()` builds each orbital structure's basis: up-axis outward, +Y radial,

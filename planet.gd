@@ -155,17 +155,13 @@ static func infra_band_outer(body_scale: float) -> float:
 const INFRA_PLANE_ANGLE: float = 2.399963229728653
 
 const INFRA_LANES := [
-	{"type": "Orbital Laser",         "order": 3, "color": Color(1.00, 0.45, 0.40),
-		"mesh": "laser", "texture": "res://models/orbital_laser_albedo.png"},
-	{"type": "Space Telescope",       "order": 5, "color": Color(0.60, 0.85, 1.00),
-		"mesh": "telescope", "texture": "res://models/orbital_telescope_albedo.png"},
+	{"type": "Orbital Laser",         "order": 3, "color": Color(1.00, 0.45, 0.40), "mesh": "laser"},
+	{"type": "Space Telescope",       "order": 5, "color": Color(0.60, 0.85, 1.00), "mesh": "telescope"},
 	{"type": "Thermal Radiator",      "order": 6, "color": Color(0.95, 0.75, 0.40),
 		"mesh": "thermal", "ground": true,
 		"texture": "res://models/orbital_thermal_radiator_albedo.png"},
-	{"type": "Orbital Vault",         "order": 7, "color": Color(0.72, 0.74, 0.80), "mesh": "depot",
-		"texture": "res://models/orbital_depot_albedo.png"},
-	{"type": "Orbital Battery",       "order": 8, "color": Color(0.50, 0.95, 0.62),
-		"mesh": "battery", "texture": "res://models/orbital_battery_albedo.png"},
+	{"type": "Orbital Vault",         "order": 7, "color": Color(0.72, 0.74, 0.80), "mesh": "depot"},
+	{"type": "Orbital Battery",       "order": 8, "color": Color(0.50, 0.95, 0.62), "mesh": "battery"},
 	# Power link: receiving and transmitting apertures.
 	{"type": "Microwave Uplink",      "order": 9, "color": Color(0.55, 0.80, 0.95),
 		"mesh": "uplink", "texture": "res://models/orbital_uplink_albedo.png"},
@@ -191,18 +187,15 @@ const INFRA_LANES := [
 	{"type": "Orbital Ring Store",    "order": 18, "color": Color(0.55, 0.85, 0.78),
 		"mesh": "ring_store", "texture": "res://models/orbital_ring_store_albedo.png"},
 	# People.
-	{"type": "Orbital Habitat",       "order": 19, "color": Color(0.70, 0.95, 0.65),
-		"mesh": "habitat", "texture": "res://models/orbital_habitat_albedo.png"},
+	{"type": "Orbital Habitat",       "order": 19, "color": Color(0.70, 0.95, 0.65), "mesh": "habitat"},
 	# Thinking: the densest compute there is, flown where cooling is free.  Outermost, as the
 	# newest lane: putting it anywhere else moves every lane outside it.
-	{"type": "Orbital Compute Core",  "order": 20, "color": Color(0.45, 0.90, 0.90),
-		"mesh": "compute_core", "texture": "res://models/orbital_compute_core_albedo.png"},
+	{"type": "Orbital Compute Core",  "order": 20, "color": Color(0.45, 0.90, 0.90), "mesh": "compute_core"},
 	# Industry and its stores, flown out to a build site that has no ground.
 	{"type": "Orbital Construction Station", "order": 4, "color": Color(0.85, 0.88, 0.95),
 		"mesh": "station", "texture": "res://models/orbital_construction_station_albedo.png"},
 	# Stellar engineering: the lifters hang closest of anything here, because they have to.
-	{"type": "Star Lifter",           "order": 1, "color": Color(1.00, 0.85, 0.45),
-		"mesh": "lifter", "texture": "res://models/orbital_star_lifter_albedo.png"},
+	{"type": "Star Lifter",           "order": 1, "color": Color(1.00, 0.85, 0.45), "mesh": "lifter"},
 	{"type": "Sunshade Constellation","order": 2, "color": Color(0.70, 0.78, 0.95),
 		"mesh": "sunshade", "texture": "res://models/orbital_sunshade_albedo.png"},
 	{"type": "Core Mixing Array",     "order": 0, "color": Color(0.95, 0.60, 0.95),
@@ -1075,10 +1068,11 @@ func _infra_mesh(kind: String) -> Mesh:
 
 ## Modelled lane meshes, shared by every lane on every body that draws one.
 ##
-## Built by tools/build_models.sh out of the matching tools/*.py — single-surface,
+## Most are built by tools/build_models.sh out of the matching tools/*.py — single-surface,
 ## material-free meshes with real UVs, because the lane applies its own material_override and
-## would discard anything the .glb carried anyway.  Each one's +Y is the radial-outward axis,
-## which is the column _update_infra() hands the instance basis.
+## would discard anything the .glb carried anyway.  The rest bring their own materials and are
+## merged and turned on load (LANE_MODEL_IMPORT).  Either way each one's +Y is the
+## radial-outward axis, which is the column _update_infra() hands the instance basis.
 ##
 ## A kind listed here takes its model; anything else falls through to the primitives below.
 ## All five stand-in primitives are gone, retired one at a time as their last users got
@@ -1100,14 +1094,14 @@ func _infra_mesh(kind: String) -> Mesh:
 ## of a star.  It is built as a plain spherical cap instead — see "The Shkadov mirror" below.
 ## res://models/orbital_shkadov.glb and its two maps are no longer loaded by anything.
 const LANE_MODELS := {
-	"battery": "res://models/orbital_battery.glb",
-	"compute_core": "res://models/orbital_compute_core.glb",
+	"battery": "res://orbital_battery.glb",
+	"compute_core": "res://orbital_compute_core.glb",
 	"core_mixer": "res://models/orbital_core_mixer.glb",
-	"depot":   "res://models/orbital_depot.glb",
+	"depot":   "res://orbital_depot.glb",
 	"grid":    "res://models/orbital_power_grid.glb",
-	"habitat": "res://models/orbital_habitat.glb",
-	"laser":   "res://models/orbital_laser.glb",
-	"lifter":  "res://models/orbital_star_lifter.glb",
+	"habitat": "res://orbital_habitat.glb",
+	"laser":   "res://orbital_laser.glb",
+	"lifter":  "res://stellar_lifter.glb",
 	"rad_swarm": "res://models/orbital_radiator_swarm.glb",
 	"radiator": "res://models/orbital_radiator_array.glb",
 	"rect_grid": "res://models/orbital_rectenna_grid.glb",
@@ -1119,9 +1113,42 @@ const LANE_MODELS := {
 	"sunshade": "res://models/orbital_sunshade.glb",
 	"swarm_relay": "res://models/orbital_swarm_relay.glb",
 	"thermal": "res://models/orbital_thermal_radiator.glb",
-	"telescope": "res://models/orbital_telescope.glb",
+	"telescope": "res://chandra_lowpoly.glb",
 	"uplink":  "res://models/orbital_uplink.glb",
 }
+
+## The lane models that bring their own materials, and how each is turned into the band's frame.
+##
+## These are built differently from the rest.  The others are tools/build_models.sh output: one
+## surface, no material, UV-unwrapped, coloured by a baked albedo map the lane lays over them as
+## material_override, and authored to the band's conventions — +Y radial, about 0.3 units across,
+## centred.  These come straight out of Blender as several objects, each with flat named
+## materials (gold foil, blue cells, white tankage) and no maps, in metres, pointed however suited
+## the model.  So on load (_merge_model) their objects are merged into one mesh, a surface per
+## material, and turned, centred and scaled to the same conventions; and the lane leaves their
+## materials alone (lane_material_override).
+##
+##   up    the axis of the model, as exported, that goes radially outward.  The telescope's
+##         boresight and the laser's barrel look out; the lifter's funnel points at the star,
+##         so its outward axis is the one opposite it.
+##   drop  objects left out: the laser's beam and the lifter's plasma stream are effects shown
+##         as if permanently firing, and in the band they would be a glowing rod for ever.
+##
+## Their materials lose any emission (_lane_surface_material): everything in the system is lit
+## by the sun and nothing else, which the laser's muzzle and the lifter's coils would break.
+const LANE_MODEL_IMPORT := {
+	"telescope":    {"up": Vector3.RIGHT},
+	"laser":        {"up": Vector3.RIGHT, "drop": ["Beam"]},
+	"depot":        {"up": Vector3.RIGHT},
+	"habitat":      {"up": Vector3.RIGHT},
+	"lifter":       {"up": Vector3.LEFT, "drop": ["PlasmaStream"]},
+	"battery":      {"up": Vector3.UP},
+	"compute_core": {"up": Vector3.UP},
+}
+## The longest dimension a LANE_MODEL_IMPORT model is baked to: the size the band's own models
+## were authored at, so every lane model reaches infra_model_norm() at the same scale.
+const LANE_MODEL_IMPORT_SIZE: float = 0.3
+
 static var _model_mesh_cache: Dictionary = {}
 static var _model_scale_cache: Dictionary = {}
 
@@ -1167,11 +1194,14 @@ static func _model_mesh(kind: String) -> Mesh:
 		var packed: PackedScene = load(path) as PackedScene
 		if packed != null:
 			var root: Node = packed.instantiate()
-			for n: Node in root.find_children("*", "MeshInstance3D", true, false):
-				var mi := n as MeshInstance3D
-				if mi != null and mi.mesh != null:
-					mesh = mi.mesh
-					break
+			if LANE_MODEL_IMPORT.has(kind):
+				mesh = _merge_model(root, LANE_MODEL_IMPORT[kind])
+			else:
+				for n: Node in root.find_children("*", "MeshInstance3D", true, false):
+					var mi := n as MeshInstance3D
+					if mi != null and mi.mesh != null:
+						mesh = mi.mesh
+						break
 			root.free()
 	if mesh == null:
 		push_warning("planet.gd: no mesh for lane model \"%s\" (%s) — falling back to a box."
@@ -1181,6 +1211,86 @@ static func _model_mesh(kind: String) -> Mesh:
 		mesh = b
 	_model_mesh_cache[kind] = mesh
 	return mesh
+
+## One mesh from a LANE_MODEL_IMPORT model's objects: a surface per material, turned so `up`
+## is +Y, centred on the origin and scaled so its longest dimension is LANE_MODEL_IMPORT_SIZE.
+## Null if nothing in it is a mesh.
+##
+## Merged with the turn alone and only then scaled, by hand: SurfaceTool carries a transform's
+## basis straight onto the normals, so the scale would have shrunk every normal to a fiftieth of
+## a unit.  The normals are renormalised anyway, in case an object was exported scaled.
+static func _merge_model(root: Node, spec: Dictionary) -> Mesh:
+	var up: Vector3 = (spec.get("up", Vector3.UP) as Vector3).normalized()
+	var turn := Basis.IDENTITY if up.is_equal_approx(Vector3.UP) \
+		else Basis(Quaternion(up, Vector3.UP))
+	var drop: Array = spec.get("drop", [])
+	var groups: Dictionary = {}   # material (or "none") → SurfaceTool
+	var order: Array = []
+	var bounds := AABB()
+	var any: bool = false
+	for n: Node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null or drop.has(str(mi.name)):
+			continue
+		var xf: Transform3D = Transform3D(turn, Vector3.ZERO) * _relative_transform(mi, root)
+		var box: AABB = xf * mi.mesh.get_aabb()
+		bounds = bounds.merge(box) if any else box
+		any = true
+		for si in range(mi.mesh.get_surface_count()):
+			var mat: Material = mi.get_active_material(si)
+			var key: Variant = mat if mat != null else "none"
+			if not groups.has(key):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				groups[key] = st
+				order.append(key)
+			(groups[key] as SurfaceTool).append_from(mi.mesh, si, xf)
+	if not any:
+		return null
+	var centre: Vector3 = bounds.get_center()
+	var k: float = LANE_MODEL_IMPORT_SIZE / maxf(maxf(bounds.size.x, bounds.size.y), maxf(bounds.size.z, 0.0001))
+	var out := ArrayMesh.new()
+	for key: Variant in order:
+		var arrays: Array = (groups[key] as SurfaceTool).commit_to_arrays()
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		for i in range(verts.size()):
+			verts[i] = (verts[i] - centre) * k
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		if arrays[Mesh.ARRAY_NORMAL] != null:
+			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			for i in range(normals.size()):
+				normals[i] = normals[i].normalized()
+			arrays[Mesh.ARRAY_NORMAL] = normals
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.surface_set_material(out.get_surface_count() - 1,
+			_lane_surface_material(key as Material if key is Material else null))
+	return out
+
+## A node's transform relative to `root`, through every Node3D between them.
+static func _relative_transform(n: Node3D, root: Node) -> Transform3D:
+	var t: Transform3D = n.transform
+	var p: Node = n.get_parent()
+	while p != null and p != root:
+		if p is Node3D:
+			t = (p as Node3D).transform * t
+		p = p.get_parent()
+	return t
+
+## A LANE_MODEL_IMPORT model's own material as the band draws it: as authored, without emission.
+static func _lane_surface_material(src: Material) -> Material:
+	var m: StandardMaterial3D = (src.duplicate() as StandardMaterial3D) if src is StandardMaterial3D \
+		else StandardMaterial3D.new()
+	m.emission_enabled = false
+	m.emission_energy_multiplier = 0.0
+	return m
+
+## What a lane lays over its model: the baked map as _infra_material, or nothing at all for a
+## model that brings its own materials (LANE_MODEL_IMPORT) — the override replaces every
+## surface's, and theirs are the point.
+func lane_material_override(spec: Dictionary) -> Material:
+	if LANE_MODEL_IMPORT.has(str(spec.get("mesh", ""))):
+		return null
+	return _infra_material(str(spec.get("texture", "")))
 
 ## Material for one orbital lane: its own baked map, lit enough to read in a scene that is
 ## mostly shadow.
@@ -1249,7 +1359,7 @@ func _create_infra_lanes() -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "%s_infra_%s" % [name, str(spec["type"]).replace(" ", "_")]
 		mmi.multimesh = mm
-		mmi.material_override = _infra_material(str(spec.get("texture", "")))
+		mmi.material_override = lane_material_override(spec)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var ext: float = infra_lane_radius(int(spec["order"]), body_scale) + 0.5
 		mmi.custom_aabb = AABB(Vector3(-ext, -ext, -ext), Vector3(ext * 2.0, ext * 2.0, ext * 2.0))
