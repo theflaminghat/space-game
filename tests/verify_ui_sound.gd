@@ -10,8 +10,16 @@ extends SceneTree
 ##
 ## The source file holds two sounds, not six: the hit at 0.045 s is repeated five more times
 ## between 0.907 and 1.549 s, and only the one at 1.624 s is a different waveform. So three
-## roles are built out of two samples, and that is asserted here rather than left as a comment
-## nobody checks — a third sample appearing would mean somebody had invented a sound.
+## roles are built out of two sounds, four variants each, and that is asserted here rather than
+## left as a comment nobody checks: every MOVE variant is the 523 Hz blip and every SELECT one
+## the 262 Hz, measured off the samples themselves — a variant at any other pitch would mean
+## somebody had invented a sound.
+##
+## And the variants are asserted to be what tools/cut_ui_sounds.py says it made of them: each
+## role plays through four, never one twice running, a little off pitch each time; each starts
+## at once, with none of the mp3 pre-echo that made the old click 16 ms late; each decays to
+## silence instead of being cut while still ringing; and each is stored uncompressed, because the
+## importer's default codec is lossy and grain in a quiet tail is what the cleaning removed.
 
 var fails := 0
 func check(ok: bool, msg: String) -> void:
@@ -34,25 +42,48 @@ func _run() -> void:
 		quit()
 		return
 
-	# ── Two samples, three roles ──
-	var streams: Array = []
+	# ── Two sounds, four variants each, three roles ──
+	var by_role: Dictionary = {}
 	for role: String in us.VOICES:
-		var voice: Array = us.VOICES[role]
-		var st: AudioStream = voice[0]
-		check(st != null, "%s has a sound" % role)
-		check(st.get_length() > 0.05 and st.get_length() < 0.3,
-			"%s is a blip rather than a tune: %.3f s" % [role, st.get_length()])
-		if not streams.has(st):
-			streams.append(st)
-	check(streams.size() == 2,
-		"three roles are made out of the two sounds in the file: %d" % streams.size())
-	check(us.VOICES[us.BACK][0] == us.VOICES[us.SELECT][0],
-		"leaving is the same sample as choosing")
+		var variants: Array = us.VOICES[role][0]
+		by_role[role] = variants
+		check(variants.size() >= 3, "%s has variants: %d" % [role, variants.size()])
+		var seen: Dictionary = {}
+		for st: AudioStream in variants:
+			check(st != null and st.get_length() > 0.05 and st.get_length() < 0.3,
+				"%s: every variant is a blip rather than a tune: %.3f s" % [role, st.get_length() if st else 0.0])
+			var wav := st as AudioStreamWAV
+			check(wav != null and wav.format == AudioStreamWAV.FORMAT_16_BITS,
+				"%s: stored as plain 16-bit PCM, not the importer's lossy default" % role)
+			if wav != null and wav.format == AudioStreamWAV.FORMAT_16_BITS:
+				seen[wav.data.hex_encode().hash()] = true
+		check(seen.size() == variants.size(), "%s: no two variants are the same file" % role)
+	check(by_role[us.BACK] == by_role[us.SELECT], "leaving is the same sound as choosing")
 	check(float(us.VOICES[us.BACK][1]) < float(us.VOICES[us.SELECT][1]),
 		"pitched down, so it falls away instead of landing: %f vs %f" % [
 			float(us.VOICES[us.BACK][1]), float(us.VOICES[us.SELECT][1])])
-	check(us.VOICES[us.MOVE][0] != us.VOICES[us.SELECT][0],
-		"and going somewhere does not sound like doing something")
+	for st: AudioStream in by_role[us.MOVE]:
+		check(not (by_role[us.SELECT] as Array).has(st),
+			"and going somewhere does not sound like doing something")
+
+	# The sounds themselves: still the take's two, cleaned.
+	for spec: Array in [[us.MOVE, 523.0], [us.SELECT, 262.0]]:
+		for st: AudioStream in by_role[str(spec[0])]:
+			var a: Dictionary = _analyse(st as AudioStreamWAV)
+			if a.is_empty():
+				continue
+			var f: float = float(a["hz"])
+			check(absf(f - float(spec[1])) / float(spec[1]) < 0.04,
+				"%s variant %s is the take's %d Hz blip, not a new sound: %.0f Hz" % [
+					str(spec[0]), st.resource_path.get_file(), int(spec[1]), f])
+			check(float(a["attack_ms"]) < 3.0,
+				"%s: it sounds at once, with no pre-roll in front of the attack: %.1f ms" % [
+					st.resource_path.get_file(), float(a["attack_ms"])])
+			# 3 ms from the end: inside a fade that began once the decay was 54 dB down. The old
+			# samples, faded over 8 ms from -46 dB, read -58 to -63 here; these read under -71.
+			check(float(a["tail_db"]) < -68.0,
+				"%s: it decays to silence rather than being cut off ringing: %.0f dB" % [
+					st.resource_path.get_file(), float(a["tail_db"])])
 
 	# ── A player per role, and they run while the game does not ──
 	#
@@ -64,6 +95,18 @@ func _run() -> void:
 		if p != null:
 			check(p.process_mode == Node.PROCESS_MODE_ALWAYS,
 				"%s plays while the game is paused" % role)
+			# Varied on every play: one of the four, never the last one again, a little off pitch.
+			var r := p.stream as AudioStreamRandomizer
+			check(r != null and r.streams_count == (by_role[role] as Array).size(),
+				"%s plays through all its variants" % role)
+			if r != null:
+				check(r.playback_mode == AudioStreamRandomizer.PLAYBACK_RANDOM_NO_REPEATS,
+					"%s never plays the same variant twice running" % role)
+				check(r.random_pitch > 1.0 and r.random_pitch <= 1.06,
+					"%s strays a little in pitch, not into another role's: %.3f" % [role, r.random_pitch])
+				check(r.random_volume_offset_db > 0.0 and r.random_volume_offset_db <= 2.0,
+					"%s and a little in level: %.1f dB" % [role, r.random_volume_offset_db])
+			check(p.max_polyphony >= 2, "%s: a quick double press is two sounds" % role)
 	check(us.process_mode == Node.PROCESS_MODE_ALWAYS, "and so does the autoload holding them")
 
 	# ── Every button is connected, once ──
@@ -194,5 +237,65 @@ func _run() -> void:
 			"and wiring the strip twice does not play it twice: %d" % (
 				int(us.plays[us.MOVE]) - again))
 
+	# ── A row picked out of a list, and a slider let go of ──
+	var list := ItemList.new()
+	list.add_item("a")
+	list.add_item("b")
+	g.add_child(list)
+	var slider := HSlider.new()
+	g.add_child(slider)
+	await process_frame
+	var l0: int = int(us.plays[us.MOVE])
+	list.select(1)
+	check(int(us.plays[us.MOVE]) == l0, "a row selected in code is silent")
+	list.item_selected.emit(1)
+	check(int(us.plays[us.MOVE]) == l0 + 1, "a row the player picks is not")
+	var s0: int = int(us.plays[us.MOVE])
+	slider.value_changed.emit(0.3)
+	slider.value_changed.emit(0.4)
+	check(int(us.plays[us.MOVE]) == s0, "a slider is silent while it is dragged")
+	slider.drag_ended.emit(false)
+	check(int(us.plays[us.MOVE]) == s0, "and when it is let go where it started")
+	slider.drag_ended.emit(true)
+	check(int(us.plays[us.MOVE]) == s0 + 1, "and sounds once when it is let go having moved")
+	list.queue_free()
+	slider.queue_free()
+
 	print("FAILS: %d" % fails)
 	quit()
+
+
+## What a sample is: its pitch, from zero crossings over the loud part (both are near-pure sine
+## tones); how long it takes to reach a tenth of its peak; and its level 3 ms from the end against
+## its peak.
+func _analyse(wav: AudioStreamWAV) -> Dictionary:
+	if wav == null or wav.format != AudioStreamWAV.FORMAT_16_BITS:
+		return {}
+	var d: PackedByteArray = wav.data
+	var n: int = d.size() / 2
+	var x := PackedFloat32Array()
+	x.resize(n)
+	var peak: float = 0.0
+	for i in range(n):
+		x[i] = float(d.decode_s16(i * 2)) / 32768.0
+		peak = maxf(peak, absf(x[i]))
+	var sr: float = float(wav.mix_rate)
+	var attack: int = 0
+	while attack < n and absf(x[attack]) < peak * 0.1:
+		attack += 1
+	var span: int = mini(n, attack + int(sr * 0.06))
+	var crossings: int = 0
+	for i in range(attack + 1, span):
+		if (x[i - 1] < 0.0) != (x[i] < 0.0):
+			crossings += 1
+	var tail: float = 0.0
+	var tn: int = int(sr * 0.002)
+	var tc: int = n - int(sr * 0.003)
+	for i in range(tc - tn / 2, tc + tn / 2):
+		tail += x[i] * x[i]
+	tail = sqrt(tail / float(tn))
+	return {
+		"hz": float(crossings) / 2.0 / (float(span - attack - 1) / sr),
+		"attack_ms": float(attack) / sr * 1000.0,
+		"tail_db": 20.0 * log(maxf(tail, 1e-9) / peak) / log(10.0),
+	}
