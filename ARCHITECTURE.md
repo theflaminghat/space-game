@@ -2565,14 +2565,40 @@ lower one at 1.624 s. **That is two sounds, not seven.** The six are the same 52
 they correlate at 0.99–1.00 against the first once the lag between them is taken out, and share
 their four strongest partials — and only the last is another, an octave below at 262 Hz, which
 correlates at 0.07. The right channel carries the same hits a shade quieter with nothing hidden
-in it. `tools/cut_ui_sounds.py` measured that and cut the two samples (`sounds/ui_move.wav`,
-`sounds/ui_select.wav`), normalising from the take's −26 dBFS up to −3 with a 1 ms fade in and an
-8 ms fade out so each starts and ends on silence rather than on a click. Re-running it prints the
-table again and writes the same bytes; the .wav files are committed, so nobody needs ffmpeg.
+in it. `tools/cut_ui_sounds.py` measured that and cuts, cleans and varies the samples. Re-running
+it prints the table again and writes the same bytes; the .wav files are committed, so nobody needs
+ffmpeg.
 
-Three roles come out of those two, because `BACK` is the `SELECT` sample a fourth lower: a click
-that closes something should fall away rather than land. There is no third sample, because there
-was no third sound in the file to cut one from.
+**Four variants of each** (`sounds/ui_move_1..4.wav`, `sounds/ui_select_1..4.wav`), because a
+sound heard identically a thousand times is the one that wears first. MOVE's are four separate
+takes of the repeated blip; SELECT's are its one hit four ways. Each also gets one small
+treatment — as it is, a tighter decay, a softer attack with a longer decay, a faint second
+harmonic — envelope and overtone rather than EQ, because both blips are near-pure sine tones and
+filtering them changed nothing measurable. A play never repeats the variant before it.
+
+**Cleaned.** The old cuts started on 16 ms of mp3 pre-echo (the take's silence is digital zero,
+so the smear ahead of the attack was the coder's, and it made the click late), and stopped at
+122 ms while still ringing at −46 dBFS. Each now starts half a millisecond before its attack,
+follows its decay down 54 dB before a 15 ms fade, loses DC and anything under 40 Hz, and is
+stored as 16-bit PCM — the importer's default, QOA, is lossy, and grain in a quiet tail is what
+the cleaning removed.
+
+**In tune, as a progression.** Pitch comes from `UIHarmony` (`ui_harmony.gd`), not from a random
+detune: C major — both samples already are C — in just intonation, so the triads are 4:5:6 and
+10:12:15, consecutive members of a harmonic series, and pure tones beat against nothing. The
+harmony moves I – vi – IV – V every four sounds and goes back to I after three quiet seconds; V
+only ever goes to I. `MOVE` arpeggiates the chord, `SELECT` lands on its root, `BACK` plays a bass
+note — the root or fifth below where `SELECT` lands — so leaving falls away. Now and then `MOVE`
+steps off the chord, to a neighbour tone or (over V) the dominant's seventh; whatever sounds next
+resolves it by step, the seventh down to the tonic's third with the harmony moving to I to take
+it, and if nothing is pressed within 0.45 s the resolution is played anyway, a little quieter.
+Notes are given out from a pool of players: one player per role could not hold two pitches,
+since a player's `pitch_scale` bends every voice it is still sounding. `verify_ui_harmony`
+checks the rules over twenty thousand presses.
+
+Three roles come out of the two sounds, because `BACK` is the `SELECT` sound in a lower register:
+a click that closes something should fall away rather than land. There is no third sample,
+because there was no third sound in the file to cut one from.
 
 | role | what it is | where |
 |---|---|---|
@@ -2587,11 +2613,12 @@ unmarked moves, which is why there are forty-odd marks rather than two hundred a
 **Controls are connected through `SceneTree.node_added`, not at the places they are built.** Half
 the buttons in this game are made in a rebuild — every recipe row, research node, cargo line and
 star-map entry is thrown away and made again when its panel refreshes — so a list of call sites
-would have been a list to keep up to date for ever. Three kinds answer a click: `BaseButton`
+would have been a list to keep up to date for ever. Five kinds answer a click: `BaseButton`
 (`pressed`), a `TabContainer`'s `TabBar` (`tab_clicked`, **not** `tab_changed` — the game switches
-tabs itself and that is not a click), and the `PopupMenu` a dropdown opens (`index_pressed`,
-which settles a choice). A slider is deliberately none of them: a sound per step of a drag is a
-machine gun.
+tabs itself and that is not a click), the `PopupMenu` a dropdown opens (`index_pressed`, which
+settles a choice), an `ItemList`'s rows (`item_selected`, which code selecting a row does not
+emit), and a slider let go of (`drag_ended`, only when the drag moved it). A slider never sounds
+per step: a sound per step of a drag is a machine gun.
 
 Two things the wiring has to get right, both of them asserted in `verify_ui_sound.gd`:
 
@@ -2602,9 +2629,10 @@ Two things the wiring has to get right, both of them asserted in `verify_ui_soun
   through a lambda, and a fresh lambda is never equal to the last one, so without the
   `ui_sound_wired` mark those two would sound twice per click for ever.
 
-The players are `PROCESS_MODE_ALWAYS`: the pause menu is a menu too, and the game is paused
-behind it. Levels are set in one table (`VOICES`) — `MOVE` lowest, at −14 dB, because it fires on
-nearly everything and is the one that would wear first.
+The players, and the clock that resolves a hanging dissonance, are `PROCESS_MODE_ALWAYS`: the
+pause menu is a menu too, and the game is paused behind it. Levels are set in one table
+(`VOICES`) — `MOVE` lowest, at −14 dB, because it fires on nearly everything and is the one that
+would wear first — and each play strays up to a decibel from its role's.
 
 **A `Tree` is none of those three**, and the two pickers built on one (`LaunchBodyPicker`,
 `CargoPicker`) sound for themselves: `SELECT` on a pick, `MOVE` on a fold — from `item_collapsed`,

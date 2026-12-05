@@ -59,9 +59,10 @@ func _run() -> void:
 				seen[wav.data.hex_encode().hash()] = true
 		check(seen.size() == variants.size(), "%s: no two variants are the same file" % role)
 	check(by_role[us.BACK] == by_role[us.SELECT], "leaving is the same sound as choosing")
-	check(float(us.VOICES[us.BACK][1]) < float(us.VOICES[us.SELECT][1]),
-		"pitched down, so it falls away instead of landing: %f vs %f" % [
-			float(us.VOICES[us.BACK][1]), float(us.VOICES[us.SELECT][1])])
+	var H = load("res://ui_harmony.gd")
+	check(int(H.REGISTERS[us.BACK][1]) < int(H.REGISTERS[us.SELECT][1])
+			and int(H.REGISTERS[us.BACK][0]) < int(H.REGISTERS[us.SELECT][0]),
+		"in a lower register, so it falls away instead of landing")
 	for st: AudioStream in by_role[us.MOVE]:
 		check(not (by_role[us.SELECT] as Array).has(st),
 			"and going somewhere does not sound like doing something")
@@ -85,29 +86,69 @@ func _run() -> void:
 				"%s: it decays to silence rather than being cut off ringing: %.0f dB" % [
 					st.resource_path.get_file(), float(a["tail_db"])])
 
-	# ── A player per role, and they run while the game does not ──
+	# ── A pool of voices, and they run while the game does not ──
 	#
 	# The pause menu is a menu too. A player left on the default process mode is silent exactly
-	# when the player is looking at the menu that pauses the game.
-	for role: String in us.VOICES:
-		var p: AudioStreamPlayer = us._players.get(role)
-		check(p != null, "%s has a player" % role)
-		if p != null:
-			check(p.process_mode == Node.PROCESS_MODE_ALWAYS,
-				"%s plays while the game is paused" % role)
-			# Varied on every play: one of the four, never the last one again, a little off pitch.
-			var r := p.stream as AudioStreamRandomizer
-			check(r != null and r.streams_count == (by_role[role] as Array).size(),
-				"%s plays through all its variants" % role)
-			if r != null:
-				check(r.playback_mode == AudioStreamRandomizer.PLAYBACK_RANDOM_NO_REPEATS,
-					"%s never plays the same variant twice running" % role)
-				check(r.random_pitch > 1.0 and r.random_pitch <= 1.06,
-					"%s strays a little in pitch, not into another role's: %.3f" % [role, r.random_pitch])
-				check(r.random_volume_offset_db > 0.0 and r.random_volume_offset_db <= 2.0,
-					"%s and a little in level: %.1f dB" % [role, r.random_volume_offset_db])
-			check(p.max_polyphony >= 2, "%s: a quick double press is two sounds" % role)
+	# when the player is looking at the menu that pauses the game. And a pool rather than a player
+	# per role, because a player's pitch applies to every voice it is still sounding: one player
+	# per role would bend the tail of each note to the pitch of the next.
+	check(us._pool.size() >= 4, "notes have voices of their own: %d" % us._pool.size())
+	for p: AudioStreamPlayer in us._pool:
+		check(p.process_mode == Node.PROCESS_MODE_ALWAYS, "%s plays while the game is paused" % p.name)
 	check(us.process_mode == Node.PROCESS_MODE_ALWAYS, "and so does the autoload holding them")
+	check(us._resolve_timer != null and us._resolve_timer.process_mode == Node.PROCESS_MODE_ALWAYS,
+		"and so does the clock that resolves a hanging dissonance")
+
+	# ── Every note is in tune with the harmony, on a voice of its own, a different variant ──
+	var voices_used: Dictionary = {}
+	var streams: Array = []
+	for _k in range(us._pool.size()):
+		var before_voice: int = us._next_voice
+		us.play(us.MOVE)
+		var v: AudioStreamPlayer = us._pool[before_voice]
+		voices_used[v] = true
+		streams.append(v.stream)
+		check(is_equal_approx(v.pitch_scale, float(us.last_note["ratio"])),
+			"a note is played at the harmony's pitch: %f vs %f" % [v.pitch_scale, float(us.last_note["ratio"])])
+		check(is_equal_approx(v.pitch_scale, H.ratio(int(us.last_note["step"]))),
+			"which is a just-tuned degree of the key")
+	check(voices_used.size() == us._pool.size(),
+		"a pool's worth of notes, each on a voice of its own: %d" % voices_used.size())
+	var repeats: int = 0
+	for k in range(1, streams.size()):
+		if streams[k] == streams[k - 1]:
+			repeats += 1
+	check(repeats == 0, "never the same variant twice running: %d repeats" % repeats)
+
+	# ── A dissonance left hanging is resolved anyway ──
+	var hung: bool = false
+	for _k in range(400):
+		us.play(us.MOVE)
+		if us.harmony.pending() >= 0:
+			hung = true
+			break
+		await process_frame   # a resolution in this loop plays and stops the clock normally
+	check(hung, "a dissonance is reached")
+	if hung:
+		var moves: int = int(us.plays[us.MOVE])
+		var autos: int = int(us.auto_resolutions)
+		check(not us._resolve_timer.is_stopped(), "its resolution is on the clock")
+		await create_timer(us.RESOLVE_AFTER_SEC + 0.3).timeout
+		check(us.harmony.pending() < 0, "and nothing is left hanging when it runs out")
+		check(int(us.auto_resolutions) == autos + 1, "resolved once, unprompted")
+		check(bool(us.last_note.get("resolves", false)), "by a note that resolves it")
+		check(int(us.plays[us.MOVE]) == moves, "which is not counted as a press")
+		# A press in time resolves it instead, and the clock does nothing.
+		for _k in range(400):
+			us.play(us.MOVE)
+			if us.harmony.pending() >= 0:
+				break
+		var autos2: int = int(us.auto_resolutions)
+		us.play(us.SELECT)
+		check(us.harmony.pending() < 0 and bool(us.last_note["resolves"]),
+			"a press of any kind resolves a hanging dissonance")
+		await create_timer(us.RESOLVE_AFTER_SEC + 0.3).timeout
+		check(int(us.auto_resolutions) == autos2, "and then nothing more is played")
 
 	# ── Every button is connected, once ──
 	var buttons: Array = g.get_node("main_ui").find_children("*", "BaseButton", true, false)

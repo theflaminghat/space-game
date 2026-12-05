@@ -25,7 +25,8 @@ so everything here is cut from the left.
 
 Every press used to play one file at one pitch, and a sound heard identically a thousand times
 is the one that wears first. So each role has four, and ui_sound.gd plays them in a random order
-that never repeats one twice running, each a few percent off pitch. They are the take's two
+that never repeats one twice running, each at the pitch the UI's harmony gives it (ui_harmony.gd:
+a just-tuned chord progression, its dissonances always resolved). They are the take's two
 sounds varied, not new sounds:
 
     sounds/ui_move_1..4.wav    523 Hz — four separate hits of the repeated blip, which is to say

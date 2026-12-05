@@ -25,17 +25,25 @@ extends Node
 ## has the measurements, and what cleaning them took — the mp3 pre-echo in front of the attack
 ## that made the old click 16 ms late, and tails that were cut while still ringing.
 ##
-## ── Varied, so it does not wear ──
+## ── Varied, so it does not wear, and in tune, so it makes music ──
 ##
 ## A sound heard identically a thousand times is the one that wears first, and MOVE fires on
-## nearly everything. So each role plays through an AudioStreamRandomizer: one of its four, never
-## the same one twice running, a few percent off pitch (PITCH_SPREAD) and a decibel or so off
-## level (VOLUME_SPREAD_DB). Small enough that the three roles stay three sounds.
+## nearly everything. So every play takes one of its sound's four variants, never the same one
+## twice running, a decibel or so off level (VOLUME_SPREAD_DB) — and its pitch from UIHarmony,
+## which turns one press after another into a chord progression: I - vi - IV - V in just-tuned C
+## major, MOVE arpeggiating, SELECT landing on the root, BACK on the root below it. When a note
+## steps off the chord, the next sound resolves it by step; if nothing is pressed in
+## RESOLVE_AFTER_SEC, the resolution is played anyway (_on_resolve_due), so no dissonance is
+## ever left hanging. ui_harmony.gd has the rules.
+##
+## Each note gets a player of its own from a small pool. One player per role could not do it: a
+## player's pitch_scale applies to every voice it is still sounding, so the next note would bend
+## the tail of the last one to its own pitch.
 ##
 ## ── Which control gets which ──
 ##
-## Three roles out of those two sounds. BACK is SELECT a fourth lower, because a click that
-## closes something should fall away rather than land:
+## Three roles out of those two sounds. BACK is SELECT's sound in a lower register, because a
+## click that closes something should fall away rather than land:
 ##
 ##   MOVE    going somewhere — a sidebar page, a tab, a speed, a row, a picker. The default.
 ##   SELECT  doing something — building, launching, researching, trading, saving, confirming.
@@ -79,65 +87,63 @@ const SELECT_VARIANTS: Array = [
 	preload("res://sounds/ui_select_3.wav"), preload("res://sounds/ui_select_4.wav"),
 ]
 
-## role -> [variants, pitch, volume in dB].
+## role -> [variants, volume in dB].
 ##
 ## MOVE sits lowest because it fires on nearly everything: it is the sound of using the game at
-## all, and the one that would wear first. BACK is the SELECT variants at a fourth below (262 Hz
-## down to 196), which is the whole of the difference between the two — there is no third
-## sound, because there was no third sound in the file to cut one from.
+## all, and the one that would wear first. BACK is the SELECT variants in a lower register
+## (UIHarmony.REGISTERS), which is the whole of the difference between the two — there is no
+## third sound, because there was no third sound in the file to cut one from.
 const VOICES: Dictionary = {
-	MOVE:   [MOVE_VARIANTS,   1.00, -14.0],
-	SELECT: [SELECT_VARIANTS, 1.00, -10.0],
-	BACK:   [SELECT_VARIANTS, 0.75, -12.0],
+	MOVE:   [MOVE_VARIANTS,   -14.0],
+	SELECT: [SELECT_VARIANTS, -10.0],
+	BACK:   [SELECT_VARIANTS, -12.0],
 }
 
-## How far a play strays from its role's pitch: AudioStreamRandomizer.random_pitch, the largest
-## multiplier either way.  1.035 is about a third of a semitone — enough that two presses in a
-## row are not one sound played twice, nowhere near enough to blur MOVE into SELECT, an octave
-## apart, or SELECT into BACK, a fourth.
-const PITCH_SPREAD: float = 1.035
-## And from its level, in dB either way.
+## How far a play strays from its role's level, in dB either way.
 const VOLUME_SPREAD_DB: float = 1.0
-## Plays a role's player will overlap: a quick double press is two sounds, not the second
-## cutting the first off at its attack.
-const POLYPHONY: int = 3
+## Notes that can sound at once: a quick run of presses rings on rather than each cutting the
+## last off at its attack.
+const POOL_SIZE: int = 6
+## How long a dissonance may hang before its resolution is played without a press.
+const RESOLVE_AFTER_SEC: float = 0.45
+## How much quieter that unprompted resolution is: it finishes a phrase, it is not an event.
+const RESOLVE_QUIETER_DB: float = 4.0
 
-## role -> AudioStreamPlayer.  One each rather than one shared, so a press that closes one panel
-## and opens another is two sounds instead of the second cutting the first off.
-var _players: Dictionary = {}
+## The players notes are given out from, in turn.
+var _pool: Array[AudioStreamPlayer] = []
+var _next_voice: int = 0
+## Variants list -> the index played last, so no variant plays twice running.
+var _last_variant: Dictionary = {}
+## The harmony every note is pitched by.
+var harmony := UIHarmony.new()
+var _resolve_timer: Timer = null
 
 ## role -> how many times it has played.  For the tests: there is no way to ask the audio server
-## what it heard, and in a headless run there is no audio server to ask.
+## what it heard, and in a headless run there is no audio server to ask.  A resolution played
+## without a press is not a play of anything; it is counted apart, in auto_resolutions.
 var plays: Dictionary = {}
+var auto_resolutions: int = 0
+## The last note played, as UIHarmony.next() gave it.
+var last_note: Dictionary = {}
 
 
 func _ready() -> void:
 	# The pause menu is a menu too, and the game is paused behind it.
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	for role: String in VOICES:
+	for i in range(POOL_SIZE):
 		var p := AudioStreamPlayer.new()
-		p.name = "ui_%s" % role
-		p.stream = varied(VOICES[role][0])
-		p.pitch_scale = float(VOICES[role][1])
-		p.volume_db = float(VOICES[role][2])
-		p.max_polyphony = POLYPHONY
+		p.name = "ui_voice_%d" % i
 		p.process_mode = Node.PROCESS_MODE_ALWAYS
 		add_child(p)
-		_players[role] = p
+		_pool.append(p)
+	for role: String in VOICES:
 		plays[role] = 0
+	_resolve_timer = Timer.new()
+	_resolve_timer.one_shot = true
+	_resolve_timer.process_mode = Node.PROCESS_MODE_ALWAYS
+	_resolve_timer.timeout.connect(_on_resolve_due)
+	add_child(_resolve_timer)
 	get_tree().node_added.connect(_wire)
-
-
-## One role's variants as one stream: a different one each play, never the same twice running,
-## each a little off pitch and level.
-static func varied(variants: Array) -> AudioStreamRandomizer:
-	var r := AudioStreamRandomizer.new()
-	r.playback_mode = AudioStreamRandomizer.PLAYBACK_RANDOM_NO_REPEATS
-	for v: AudioStream in variants:
-		r.add_stream(-1, v)
-	r.random_pitch = PITCH_SPREAD
-	r.random_volume_offset_db = VOLUME_SPREAD_DB
-	return r
 
 
 ## Say what a control sounds like.  Takes a button or any ancestor of one: marking a panel marks
@@ -159,11 +165,45 @@ func role_of(control: Node) -> String:
 
 ## Play a role outright, for an action that is not a button press.
 func play(role: String) -> void:
-	var p: AudioStreamPlayer = _players.get(role)
-	if p == null:
+	if not VOICES.has(role):
 		return
 	plays[role] = int(plays.get(role, 0)) + 1
+	_sound(role, harmony.next(role, _now()), 0.0)
+
+
+## Sound one note: a variant of the role's sound, at the harmony's pitch, on the next free voice.
+func _sound(role: String, note: Dictionary, quieter_db: float) -> void:
+	last_note = note
+	var variants: Array = VOICES[role][0]
+	var last: int = int(_last_variant.get(variants, -1))
+	var pick: int = randi() % variants.size()
+	if variants.size() > 1 and pick == last:
+		pick = (pick + 1 + randi() % (variants.size() - 1)) % variants.size()
+	_last_variant[variants] = pick
+	var p: AudioStreamPlayer = _pool[_next_voice]
+	_next_voice = (_next_voice + 1) % _pool.size()
+	p.stream = variants[pick]
+	p.pitch_scale = float(note["ratio"])
+	p.volume_db = float(VOICES[role][1]) - quieter_db + randf_range(-VOLUME_SPREAD_DB, VOLUME_SPREAD_DB)
 	p.play()
+	# A dissonance starts the clock on its resolution; anything resolving it stops it.
+	if bool(note.get("dissonant", false)):
+		_resolve_timer.start(RESOLVE_AFTER_SEC)
+	elif harmony.pending() < 0:
+		_resolve_timer.stop()
+
+
+## Nothing was pressed after a dissonance: resolve it anyway, a little quieter.
+func _on_resolve_due() -> void:
+	var note: Dictionary = harmony.resolve(_now())
+	if note.is_empty():
+		return
+	auto_resolutions += 1
+	_sound(MOVE, note, RESOLVE_QUIETER_DB)
+
+
+func _now() -> float:
+	return float(Time.get_ticks_msec()) / 1000.0
 
 
 ## Connect anything that can be pressed, as it enters the tree.
