@@ -1296,6 +1296,7 @@ func _add_launch_row(launch: Dictionary) -> void:
 	row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	row.tooltip_text = "Show this flight's path"
 	row.set_meta("launch_id", id)
+	UISound.mark(row, UISound.ROW)       # a row of a list, though it is a button
 	launch_list.add_child(row)
 
 	# A Button is not a container, so the three columns are an HBox anchored across it, inset

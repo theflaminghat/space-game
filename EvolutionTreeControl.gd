@@ -217,6 +217,8 @@ func _gui_input(event: InputEvent) -> void:
 			for key: Variant in _node_rects.keys():
 				var id: String = str(key)
 				if (_node_rects[id] as Rect2).has_point(event.position):
+					# A node of a tree, as a research node is: going somewhere.
+					UISound.play(UISound.MOVE)
 					selected_id = id
 					node_selected.emit(id)
 					queue_redraw()

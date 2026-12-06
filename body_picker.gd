@@ -187,6 +187,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed \
 			and event.button_index == MOUSE_BUTTON_LEFT:
 		if _hover_body != null:
+			UISound.play(UISound.ROW)
 			var cam := get_viewport().get_camera_3d()
 			var pivot := cam.get_parent() if cam else null
 			if pivot and pivot.has_method("focus_node"):

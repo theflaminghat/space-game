@@ -321,6 +321,8 @@ func _gui_input(event: InputEvent) -> void:
 					# A press that never became a drag is a click: select (or clear).
 					if not _drag_moved:
 						_selected = _pick_region(mb.position)
+						if _selected != "":
+							UISound.play(UISound.ROW)
 						_refresh_info()
 						queue_redraw()
 				accept_event()

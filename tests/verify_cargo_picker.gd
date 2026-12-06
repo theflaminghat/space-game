@@ -156,7 +156,7 @@ func _run() -> void:
 	if made == null or food == null:
 		print("FAILS: %d" % fails); quit(); return
 	var was: bool = made.collapsed
-	var moves0: int = int(us.plays["move"])
+	var moves0: int = int(us.plays["row"])
 	await _click(win, tree, made)
 	for _i in range(2): await process_frame
 	check(made.collapsed != was, "a click on the heading opens it")
@@ -166,11 +166,11 @@ func _run() -> void:
 	await _click(win, tree, made)
 	for _i in range(2): await process_frame
 	check(made.collapsed != was, "and a third opens it: it is not stuck on either")
-	check(int(us.plays["move"]) - moves0 == 3, "one MOVE per fold: %d" % (int(us.plays["move"]) - moves0))
+	check(int(us.plays["row"]) - moves0 == 3, "one ROW per fold: %d" % (int(us.plays["row"]) - moves0))
 	check(win.visible, "folding does not close the menu")
 	# The arrow folds it too — the Tree does that one itself — and sounds the same.
 	var food_was: bool = food.collapsed
-	moves0 = int(us.plays["move"])
+	moves0 = int(us.plays["row"])
 	var arrow: Rect2 = tree.get_item_area_rect(food, 0)
 	var at_arrow: Vector2 = tree.position + Vector2(arrow.position.x + 6.0, arrow.get_center().y)
 	for down in [true, false]:
@@ -182,8 +182,8 @@ func _run() -> void:
 		win.push_input(e)
 		await process_frame
 	check(food.collapsed != food_was, "the fold arrow works")
-	check(int(us.plays["move"]) - moves0 == 1, "and makes the same one sound: %d"
-		% (int(us.plays["move"]) - moves0))
+	check(int(us.plays["row"]) - moves0 == 1, "and makes the same one sound: %d"
+		% (int(us.plays["row"]) - moves0))
 	food.collapsed = food_was
 
 	# ── A pick lands in the model, closes the menu, and sounds like a menu pick ──
@@ -191,13 +191,13 @@ func _run() -> void:
 	check(chip != null, "Microchip is under Manufactured Goods")
 	if chip == null:
 		print("FAILS: %d" % fails); quit(); return
-	var sel0: int = int(us.plays["select"])
+	var sel0: int = int(us.plays["pick"])
 	await _click(win, tree, chip, 1)       # on the holding, not the name: the row is one target
 	for _i in range(3): await process_frame
 	check(lp._cargo_pick.get_item_text(lp._cargo_pick.selected) == "Microchip",
 		"the pick is the list's selection: %s" % lp._cargo_pick.get_item_text(lp._cargo_pick.selected))
 	check(not win.visible, "and the menu closes")
-	check(int(us.plays["select"]) - sel0 == 1, "with one SELECT: %d" % (int(us.plays["select"]) - sel0))
+	check(int(us.plays["pick"]) - sel0 == 1, "with one PICK: %d" % (int(us.plays["pick"]) - sel0))
 	check(picker.text.begins_with(str(cd.NAMES["Microchip"])), "the button says so: '%s'" % picker.text)
 
 	# Choosing what is already chosen closes the menu and clicks, as any dropdown does.  It used to
@@ -206,11 +206,11 @@ func _run() -> void:
 	for _i in range(4): await process_frame
 	var again: TreeItem = _child(_heading(tree, "Manufactured"), "Microchip")
 	check(again != null and again.is_selected(0), "the current pick is highlighted on opening")
-	sel0 = int(us.plays["select"])
+	sel0 = int(us.plays["pick"])
 	await _click(win, tree, again)
 	for _i in range(3): await process_frame
 	check(not win.visible, "re-choosing it closes the menu")
-	check(int(us.plays["select"]) - sel0 == 1, "with a SELECT: %d" % (int(us.plays["select"]) - sel0))
+	check(int(us.plays["pick"]) - sel0 == 1, "with a PICK: %d" % (int(us.plays["pick"]) - sel0))
 
 	# Moving the highlight is not choosing: arrow keys walk the list and leave the menu open.
 	picker.emit_signal("pressed")
@@ -284,11 +284,11 @@ func _run() -> void:
 	tp.emit_signal("pressed")
 	for _i in range(3): await process_frame
 	var body: TreeItem = tp._tree.get_root().get_first_child().get_next()
-	sel0 = int(us.plays["select"])
+	sel0 = int(us.plays["pick"])
 	await _click(tp._popup, tp._tree, body)
 	for _i in range(3): await process_frame
-	check(int(us.plays["select"]) - sel0 == 1,
-		"a body pick plays SELECT, as the OptionButton it replaced did: %d" % (int(us.plays["select"]) - sel0))
+	check(int(us.plays["pick"]) - sel0 == 1,
+		"a body pick plays PICK, as the OptionButton it replaced did: %d" % (int(us.plays["pick"]) - sel0))
 
 	# ── The standing Supply Run rule has the same menu ──
 	for k: String in stocked:

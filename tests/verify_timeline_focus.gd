@@ -66,8 +66,11 @@ func _run() -> void:
 	var ev := InputEventMouseButton.new()
 	ev.button_index = MOUSE_BUTTON_LEFT
 	ev.pressed = true
+	var us: Node = root.get_node("UISound")
+	var rows0: int = int(us.plays[us.ROW])
 	card.gui_input.emit(ev)
 	for _i in range(10): await process_frame
+	check(int(us.plays[us.ROW]) - rows0 == 1, "the click sounds as a row picked: %d" % (int(us.plays[us.ROW]) - rows0))
 
 	check(sm.visible, "clicking the card opens the star map")
 	check(sm.selected_star() == star,

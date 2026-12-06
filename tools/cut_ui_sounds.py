@@ -23,11 +23,9 @@ so everything here is cut from the left.
 
 ── Variations ──
 
-Every press used to play one file at one pitch, and a sound heard identically a thousand times
-is the one that wears first. So each role has four, and ui_sound.gd plays them in a random order
-that never repeats one twice running, each at the pitch the UI's harmony gives it (ui_harmony.gd:
-a just-tuned chord progression, its dissonances always resolved). They are the take's two
-sounds varied, not new sounds:
+Eight samples out of two sounds, so that every kind of control in ui_sound.gd can have a sound of
+its own: each kind takes one of these, at one fixed pitch on the C major triad, the same every
+time. They are the take's two sounds varied, not new sounds:
 
     sounds/ui_move_1..4.wav    523 Hz — four separate hits of the repeated blip, which is to say
                                four real takes of it, each also given one of the treatments below
@@ -81,11 +79,11 @@ SRC = os.path.join(ROOT, "models", "freesound_community-menu-select-sound-100466
 OUT_DIR = os.path.join(ROOT, "sounds")
 SR = 48000
 
-## The 523 Hz hits used for MOVE: the first four, which stand clear of each other. (The fifth
-## and sixth overlap, so neither has a tail of its own.) Approximate onsets in seconds; the
-## attack is found exactly within a few ms of each.
+## The 523 Hz hits, for the higher kinds of sound (MOVE and up): the first four, which stand clear
+## of each other. (The fifth and sixth overlap, so neither has a tail of its own.) Approximate
+## onsets in seconds; the attack is found exactly within a few ms of each.
 MOVE_HITS = [0.035, 0.907, 1.071, 1.225]
-## The 262 Hz hit, the only one, used for SELECT (and BACK, which is SELECT pitched down).
+## The 262 Hz hit, the only one, for the lower kinds (ADJUST and down).
 SELECT_HIT = 1.624
 ## Each hit is cut no further than this, or the next hit's onset, whichever is first.
 MAX_LEN_S = 0.30

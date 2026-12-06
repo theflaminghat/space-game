@@ -2885,6 +2885,7 @@ func _dlg_dist() -> float:
 ## Clicking the dimmed area outside the dialog cancels it.
 func _on_backdrop_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+		UISound.play(UISound.BACK)
 		_close_action_dialog()
 
 ## Recompute the dialog's live cost/summary readout and enable/disable Confirm on affordability.
@@ -5493,6 +5494,8 @@ func _try_set_frame(mouse: Vector2) -> void:
 			best_d = dg
 			best_pos = gpos
 			best_name = str(g["name"])
+	if best_name != _ref_name and (best_name != "" or _ref_name != "Sol"):
+		UISound.play(UISound.ROW)
 	if best_name != "":
 		_ref_pos = best_pos
 		_ref_name = best_name
@@ -5560,6 +5563,9 @@ func _try_select(mouse: Vector2) -> void:
 	else:
 		_selected = best
 		_selected_cluster = -1
+	# A click that lands on something is a row picked out of the sky; one on nothing is silent.
+	if _selected >= 0 or _selected_cluster >= 0:
+		UISound.play(UISound.ROW)
 	_update_launch_ui()
 	queue_redraw()
 	star_selected.emit(selected_star())

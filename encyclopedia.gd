@@ -218,6 +218,7 @@ func _build_ui() -> void:
 	backdrop.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventMouseButton and (e as InputEventMouseButton).pressed \
 				and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			UISound.play(UISound.BACK)
 			close())
 	root.add_child(backdrop)
 

@@ -350,6 +350,7 @@ func _make_card(ev: Dictionary, cx: float, cy: float, ch: float) -> void:
 		panel.gui_input.connect(func(e: InputEvent) -> void:
 			if e is InputEventMouseButton and (e as InputEventMouseButton).pressed \
 					and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				UISound.play(UISound.ROW)
 				star_focus_requested.emit(star)
 				accept_event())
 	var style := UIPalette.inset()

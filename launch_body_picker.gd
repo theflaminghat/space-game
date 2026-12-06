@@ -33,6 +33,8 @@ func _ready() -> void:
 	_popup = PopupPanel.new()
 	add_child(_popup)
 	_tree = Tree.new()
+	# Its rows are a dropdown's entries, and it plays their sound itself.
+	UISound.own_sound(_tree)
 	_tree.hide_root = true
 	_tree.custom_minimum_size = Vector2(POPUP_SIZE)
 	_tree.item_mouse_selected.connect(func(_at: Vector2, button: int) -> void:
@@ -129,10 +131,9 @@ func _choose() -> void:
 		return
 	var idx: int = int(it.get_metadata(0))
 	_popup.hide()
-	# What the OptionButton this stands in for plays on a pick.  UISound wires buttons, tab
-	# strips and popup menus, and a Tree is none of those, so choosing a body was silent while
-	# every other dropdown in the panel clicked.
-	UISound.play(UISound.SELECT)
+	# What the OptionButton this stands in for plays on a pick: a dropdown's entry, not a tree's
+	# row, though it is drawn as one.
+	UISound.play(UISound.PICK)
 	if idx == option.selected:
 		return
 	option.select(idx)

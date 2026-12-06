@@ -22,6 +22,8 @@ var option: OptionButton = null
 var _held: Dictionary = {}
 var _popup: PopupPanel = null
 var _tree: Tree = null
+## The frame the tree last took a click or a key in: a fold made in any other is the game's.
+var _input_frame: int = -1
 const EMPTY: String = "\u0001"
 ## Neither a key nor EMPTY, so the first frame always writes the label.  Not "\u0000": Godot will
 ## not hold a NUL in a string, and swapped it for U+FFFD with a warning every time this loaded.
@@ -46,6 +48,8 @@ func _ready() -> void:
 	_popup = PopupPanel.new()
 	add_child(_popup)
 	_tree = Tree.new()
+	# Its rows are a dropdown's entries and its headings folds, and it says which itself.
+	UISound.own_sound(_tree)
 	_tree.hide_root = true
 	_tree.columns = 2
 	# The whole row lights up, name and holding together: it is one choice, not two cells.
@@ -59,6 +63,10 @@ func _ready() -> void:
 			_choose())
 	_tree.item_activated.connect(_on_activated)
 	_tree.item_collapsed.connect(_on_folded)
+	# Emitted before the tree handles the event, so the frame is marked by the time it folds.
+	_tree.gui_input.connect(func(e: InputEvent) -> void:
+		if (e is InputEventMouseButton or e is InputEventKey) and e.is_pressed():
+			_input_frame = Engine.get_process_frames())
 	_popup.add_child(_tree)
 
 
@@ -173,7 +181,7 @@ func _choose() -> void:
 		return
 	_popup.hide()
 	# The sound an OptionButton's own menu makes for a pick, every pick — this replaced one.
-	UISound.play(UISound.SELECT)
+	UISound.play(UISound.PICK)
 	# By KEY, not by a stored index: the panel can repopulate the option while this is open.
 	var idx: int = -1
 	for i in range(option.item_count):
@@ -195,9 +203,9 @@ func _on_activated() -> void:
 		_choose()
 
 
-## Every fold sounds once, however it was made: a click on the heading's name, on its arrow (which
-## the Tree handles itself and reports only here), or a key.  Not while the menu is being built,
-## when the folds are set up and nobody has done anything.
+## Every fold the player makes sounds once, however it was made: a click on the heading's name, on
+## its arrow (which the Tree handles itself and reports only here), or a key.  Not one the game
+## makes — building the menu sets folds up, and nobody has done anything.
 func _on_folded(_item: TreeItem) -> void:
-	if _popup != null and _popup.visible:
-		UISound.play(UISound.MOVE)
+	if _popup != null and _popup.visible and _input_frame == Engine.get_process_frames():
+		UISound.play(UISound.ROW)

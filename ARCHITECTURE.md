@@ -2565,16 +2565,15 @@ lower one at 1.624 s. **That is two sounds, not seven.** The six are the same 52
 they correlate at 0.99–1.00 against the first once the lag between them is taken out, and share
 their four strongest partials — and only the last is another, an octave below at 262 Hz, which
 correlates at 0.07. The right channel carries the same hits a shade quieter with nothing hidden
-in it. `tools/cut_ui_sounds.py` measured that and cuts, cleans and varies the samples. Re-running
+in it. `tools/cut_ui_sounds.py` measured that and cuts and cleans the samples. Re-running
 it prints the table again and writes the same bytes; the .wav files are committed, so nobody needs
 ffmpeg.
 
-**Four variants of each** (`sounds/ui_move_1..4.wav`, `sounds/ui_select_1..4.wav`), because a
-sound heard identically a thousand times is the one that wears first. MOVE's are four separate
-takes of the repeated blip; SELECT's are its one hit four ways. Each also gets one small
-treatment — as it is, a tighter decay, a softer attack with a longer decay, a faint second
-harmonic — envelope and overtone rather than EQ, because both blips are near-pure sine tones and
-filtering them changed nothing measurable. A play never repeats the variant before it.
+**Eight samples**: `sounds/ui_move_1..4.wav` are four separate takes of the repeated blip and
+`sounds/ui_select_1..4.wav` the one low hit four ways, each with one small treatment — as it is, a
+tighter decay, a softer attack with a longer decay, a faint second harmonic — envelope and
+overtone rather than EQ, because both blips are near-pure sine tones and filtering them changed
+nothing measurable. Every one is a single blip: one attack, one decay to silence.
 
 **Cleaned.** The old cuts started on 16 ms of mp3 pre-echo (the take's silence is digital zero,
 so the smear ahead of the attack was the coder's, and it made the click late), and stopped at
@@ -2583,60 +2582,69 @@ follows its decay down 54 dB before a 15 ms fade, loses DC and anything under 40
 stored as 16-bit PCM — the importer's default, QOA, is lossy, and grain in a quiet tail is what
 the cleaning removed.
 
-**In tune, as a progression.** Pitch comes from `UIHarmony` (`ui_harmony.gd`), not from a random
-detune: C major — both samples already are C — in just intonation, so the triads are 4:5:6 and
-10:12:15, consecutive members of a harmonic series, and pure tones beat against nothing. The
-harmony moves I – vi – IV – V every four sounds and goes back to I after three quiet seconds; V
-only ever goes to I. `MOVE` arpeggiates the chord, `SELECT` lands on its root, `BACK` plays a bass
-note — the root or fifth below where `SELECT` lands — so leaving falls away. Now and then `MOVE`
-steps off the chord, to a neighbour tone or (over V) the dominant's seventh; whatever sounds next
-resolves it by step, the seventh down to the tonic's third with the harmony moving to I to take
-it, and if nothing is pressed within 0.45 s the resolution is played anyway, a little quieter.
-Notes are given out from a pool of players: one player per role could not hold two pitches,
-since a player's `pitch_scale` bends every voice it is still sounding. `verify_ui_harmony`
-checks the rules over twenty thousand presses.
+**One kind of control, one sound.** Each kind has a sound of its own — one sample, one pitch, one
+level, in `UISound.SOUNDS` — set on a player of its own once and never changed. Nothing is drawn
+at random and nothing plays later on its own, so a tab sounds like a tab every time and like
+nothing else:
 
-Three roles come out of the two sounds, because `BACK` is the `SELECT` sound in a lower register:
-a click that closes something should fall away rather than land. There is no third sample,
-because there was no third sound in the file to cut one from.
-
-| role | what it is | where |
+| kind | note | what it is |
 |---|---|---|
-| `MOVE` | going somewhere | sidebar pages, tabs, speeds, rows, pickers — **the default** |
-| `SELECT` | doing something | build, demolish, launch, research, trade, automate, save, confirm |
-| `BACK` | leaving | cancel, close, back, dismiss, quit |
+| `TOGGLE` | C6 | a check box, a switch, a button that stays down |
+| `TAB` | G5 | a tab; one of a radio group of buttons (the speeds) |
+| `ROW` | E5 | a list or tree row, a fold, a link, a timeline card, a star, a world, a launch row |
+| `MOVE` | C5 | going somewhere — sidebar pages, research nodes, a dropdown opening — **the default** |
+| `ADJUST` | G4 | a slider let go of, a spin box's arrow |
+| `PICK` | E4 | an entry chosen out of a dropdown (and the two tree pickers that stand in for one) |
+| `SELECT` | C4 | doing something — build, demolish, launch, research, trade, automate, save, confirm |
+| `BACK` | G3 | leaving — cancel, close, back, dismiss, quit, a click outside a dialog |
+| `DENIED` | G3 | a press on a switched-off button: the tighter sample, 5 dB down |
 
-A control says which it is with `UISound.mark()`, and the mark is read **up the ancestor chain**,
-so marking a panel marks everything in it and a button's own mark wins over the panel's. Anything
-unmarked moves, which is why there are forty-odd marks rather than two hundred and fifty.
+**All one chord.** Every note is a C, an E or a G — the C major triad, both samples being Cs
+already — in just tuning (4:5:6), since between pure tones an equal-tempered third beats. Any two
+of them make a third, fourth, fifth, sixth or octave, so every run of presses in any order is a
+sequence of tones of one chord, and there is no dissonance to resolve. Lighter things sit higher,
+weightier ones lower.
+
+**One press, one pulse.** A click can reach more than one signal — a tree heading clicked is both
+selected and folded, a button's handler may play something itself — so `UISound.play()` sounds
+at most one note a frame, the first.
+
+The class of a control says its kind (`UISound.kind_of()`); what it cannot say is whether a plain
+button goes somewhere, does something or leaves, so a button says `SELECT` or `BACK` with
+`UISound.mark()`. A mark is read up the ancestor chain, so marking a panel marks the plain buttons
+in it, and a control's own mark wins over everything. A dropdown's button is in toggle mode, to
+stay down while its menu is open, and is told apart from a real toggle by its class.
 
 **Controls are connected through `SceneTree.node_added`, not at the places they are built.** Half
 the buttons in this game are made in a rebuild — every recipe row, research node, cargo line and
 star-map entry is thrown away and made again when its panel refreshes — so a list of call sites
-would have been a list to keep up to date for ever. Five kinds answer a click: `BaseButton`
-(`pressed`), a `TabContainer`'s `TabBar` (`tab_clicked`, **not** `tab_changed` — the game switches
-tabs itself and that is not a click), the `PopupMenu` a dropdown opens (`index_pressed`, which
-settles a choice), an `ItemList`'s rows (`item_selected`, which code selecting a row does not
-emit), and a slider let go of (`drag_ended`, only when the drag moved it). A slider never sounds
-per step: a sound per step of a drag is a machine gun.
+would have been a list to keep up to date for ever. What answers a click: `BaseButton`
+(`pressed`, and `gui_input` for a click on a switched-off one), a `TabContainer`'s `TabBar`
+(`tab_clicked`, **not** `tab_changed` — the game switches tabs itself and that is not a click),
+the `PopupMenu` a dropdown opens (`index_pressed`), an `ItemList`'s rows (`item_clicked`), a
+`Tree`'s rows (`item_mouse_selected`, `button_clicked`) and its fold arrows (`item_collapsed`, but
+only in a frame the tree took a click or a key in — building a tree folds things too), a slider let go of
+(`drag_ended`, only when the drag moved it — a sound per step of a drag is a machine gun), a
+`SpinBox`'s arrows (a press on the box itself; one on its text goes to the LineEdit inside), a
+link in a `RichTextLabel` (`meta_clicked`), and an `AcceptDialog`'s title-bar close
+(`close_requested`). The few things clicked that are not controls — a timeline card, an evolution
+node, a star or region on a map, a world in the 3-D view, the dim backdrop behind the
+encyclopedia and the star map's dialog — call `UISound.play()` themselves, and the two tree pickers
+(`LaunchBodyPicker`, `CargoPicker`) take `UISound.own_sound()` and play `PICK` and `ROW`
+themselves.
 
 Two things the wiring has to get right, both of them asserted in `verify_ui_sound.gd`:
 
 - **Nothing is connected to `mouse_entered` or `focus_entered`.** A menu that sounds when the
   pointer crosses it is a menu that sounds continuously.
 - **A control that re-enters the tree is not wired twice.** A button is safe either way, since
-  Godot refuses a second identical connection — but the tab strip and the popup are connected
-  through a lambda, and a fresh lambda is never equal to the last one, so without the
-  `ui_sound_wired` mark those two would sound twice per click for ever.
+  Godot refuses a second identical connection — but most of the rest are connected through a
+  lambda, and a fresh lambda is never equal to the last one, so without the `ui_sound_wired` mark
+  they would gain a connection every time they moved.
 
-The players, and the clock that resolves a hanging dissonance, are `PROCESS_MODE_ALWAYS`: the
-pause menu is a menu too, and the game is paused behind it. Levels are set in one table
-(`VOICES`) — `MOVE` lowest, at −14 dB, because it fires on nearly everything and is the one that
-would wear first — and each play strays up to a decibel from its role's.
-
-**A `Tree` is none of those three**, and the two pickers built on one (`LaunchBodyPicker`,
-`CargoPicker`) sound for themselves: `SELECT` on a pick, `MOVE` on a fold — from `item_collapsed`,
-because the fold arrow is handled inside the Tree and reports nothing else.
+The players are `PROCESS_MODE_ALWAYS`: the pause menu is a menu too, and the game is paused behind
+it. Each rings up to four notes at once, so a quick run of presses rings on rather than each
+cutting the last off.
 
 ### Pickers that drive a hidden OptionButton
 
