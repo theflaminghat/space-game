@@ -1,0 +1,200 @@
+extends SceneTree
+
+## A planet's motion-blur ring is lit by the Sun, and only its near surface is seen.
+##
+## ── What was asked ──
+##
+## The blur rings should be dark where they face away from the Sun, and the player should see only
+## the parts of a ring they have a line of sight to: facing the Sun with a ring in between, only
+## its dark side — and the other way round.
+##
+## ── What it was ──
+##
+## The ring was an unlit tube drawn from both sides at 0.06 opacity each: the same flat tint all
+## round, and from any angle the far wall of the tube showed through the near one. Edge-on, the
+## far stretch of the ring showed through the near stretch as well.
+##
+## ── What is asserted ──
+##
+## Rendering can't be looked at headless, so this pins what makes it look right (checked by eye
+## in windowed shots when it was made):
+##   LIT. The ring's colour is lit, Lambert, no highlight, by the Sun's lamps, which reach it.
+##   NORMALS OUT. Each vertex's normal points out of the tube, so the half facing the Sun is the
+##   half whose normals point at it, and is the half the lamps light.
+##   ONE SURFACE. Every triangle is wound with its front outward (Godot's fronts run clockwise:
+##   the winding's cross product points into the surface), and both passes cull back faces.
+##   NEAREST ONLY. Ahead of the colour pass is a depth-only pass — writes depth, adds no colour —
+##   at a lower priority than the colour pass, so every ring's depth is down before any ring's
+##   colour. No other material in the scene sorts at or after it, so nothing else is hidden by it.
+##   HOW BRIGHT. The colour carries BLUR_ALPHA, scaled so the lit side adds BLUR_GLOW of its tint.
+
+var fails := 0
+func check(ok: bool, msg: String) -> void:
+	if not ok:
+		fails += 1
+		print("FAIL: ", msg)
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _all_geometry(n: Node, out: Array) -> void:
+	if n is GeometryInstance3D:
+		out.append(n)
+	for c: Node in n.get_children():
+		_all_geometry(c, out)
+
+
+func _materials_of(gi: GeometryInstance3D) -> Array:
+	var mats: Array = []
+	if gi.material_override != null:
+		mats.append(gi.material_override)
+	if gi is MeshInstance3D and (gi as MeshInstance3D).mesh != null:
+		var mesh: Mesh = (gi as MeshInstance3D).mesh
+		for i in range(mesh.get_surface_count()):
+			if (gi as MeshInstance3D).get_surface_override_material(i) != null:
+				mats.append((gi as MeshInstance3D).get_surface_override_material(i))
+			if mesh.surface_get_material(i) != null:
+				mats.append(mesh.surface_get_material(i))
+	var chained: Array = []
+	for m: Material in mats:
+		var cur: Material = m
+		while cur != null:
+			chained.append(cur)
+			cur = cur.next_pass
+	return chained
+
+
+func _run() -> void:
+	seed(20261209)
+	root.get_node("GameSession").should_load_on_start = false
+	change_scene_to_file("res://node_3d.tscn")
+	for _i in range(40): await process_frame
+	var g: Node = current_scene
+	var planets: Node3D = g.get_node("WorldRoot/Planets")
+	var P: Script = load("res://planet.gd")
+	var sun: Node3D = g._body_node("sun")
+	var lamps: Array = []
+	for c: Node in sun.get_children():
+		if c is OmniLight3D:
+			lamps.append(c)
+	check(lamps.size() == 6, "the Sun's six lamps are there: %d" % lamps.size())
+
+	var rings: Array = []
+	for n: Node in planets.get_children():
+		if str(n.name).ends_with("_blur_torus"):
+			rings.append(n)
+	check(rings.size() >= 8, "every planet has its ring: %d" % rings.size())
+
+	for r: MeshInstance3D in rings:
+		var nm: String = str(r.name)
+		var mesh: ArrayMesh = r.mesh as ArrayMesh
+		var depth: StandardMaterial3D = mesh.surface_get_material(0) as StandardMaterial3D
+		var color: StandardMaterial3D = depth.next_pass as StandardMaterial3D if depth != null else null
+		check(depth != null and color != null, "%s: a depth pass and a colour pass" % nm)
+		if depth == null or color == null:
+			continue
+
+		# ── LIT ──
+		check(color.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL,
+			"%s: lit, not unshaded" % nm)
+		check(color.diffuse_mode == BaseMaterial3D.DIFFUSE_LAMBERT
+			and color.specular_mode == BaseMaterial3D.SPECULAR_DISABLED,
+			"%s: plain diffuse, no highlight" % nm)
+		check(color.emission_enabled == false, "%s: gives no light of its own" % nm)
+		for l: OmniLight3D in lamps:
+			check((l.light_cull_mask & r.layers) != 0, "%s: in reach of %s" % [nm, str(l.name)])
+			check(l.omni_range > 1000.0, "%s: the lamps reach the outermost orbit" % nm)
+
+		# ── HOW BRIGHT ──
+		check(is_equal_approx(color.albedo_color.a, P.BLUR_ALPHA),
+			"%s: covers BLUR_ALPHA of what is behind it: %.3f" % [nm, color.albedo_color.a])
+		check(color.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA, "%s: translucent" % nm)
+
+		# ── ONE SURFACE ──
+		check(color.cull_mode == BaseMaterial3D.CULL_BACK and depth.cull_mode == BaseMaterial3D.CULL_BACK,
+			"%s: both passes draw front faces only" % nm)
+
+		# ── NEAREST ONLY ──
+		check(depth.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS,
+			"%s: the first pass writes depth" % nm)
+		check(depth.albedo_color.a == 0.0 and depth.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA,
+			"%s: and adds no colour" % nm)
+		check(depth.render_priority == P.BLUR_DEPTH_PRIORITY
+			and color.render_priority == P.BLUR_DEPTH_PRIORITY + 1,
+			"%s: every depth pass sorts before every colour pass: %d, %d" % [
+				nm, depth.render_priority, color.render_priority])
+		check(color.depth_draw_mode != BaseMaterial3D.DEPTH_DRAW_DISABLED and not color.no_depth_test,
+			"%s: the colour pass is depth-tested" % nm)
+
+		# ── NORMALS OUT, and the winding with them ──
+		var arrs: Array = mesh.surface_get_arrays(0)
+		var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arrs[Mesh.ARRAY_NORMAL] if arrs[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		check(norms.size() == verts.size() and verts.size() > 0,
+			"%s: a normal for every vertex: %d of %d" % [nm, norms.size(), verts.size()])
+		if norms.size() != verts.size():
+			continue
+		# Where "out" is comes from the geometry, not the normals under test: each cross-section of
+		# the tube lies in the plane through the Sun's axis at one angle round it, so the vertices
+		# sharing an angle are one ring, and their centroid is the orbit's point at its middle.
+		var sun_local: Vector3 = r.to_local(sun.global_position)
+		var seen: Dictionary = {}
+		var sums: Dictionary = {}
+		for v: Vector3 in verts:
+			var vk: Vector3i = Vector3i((v * 1.0e4).round())
+			if seen.has(vk):
+				continue
+			seen[vk] = true
+			var az: int = roundi(atan2(v.x, v.z) * 1.0e4)
+			var acc: Array = sums.get(az, [Vector3.ZERO, 0])
+			sums[az] = [(acc[0] as Vector3) + v, int(acc[1]) + 1]
+		var out_of: Callable = func(v: Vector3) -> Vector3:
+			var acc: Array = sums[roundi(atan2(v.x, v.z) * 1.0e4)]
+			return v - (acc[0] as Vector3) / float(acc[1])
+		var bad_wind: int = 0
+		var bad_out: int = 0
+		var sunward_lit: int = 0
+		var sunward: int = 0
+		for t in range(0, verts.size(), 3):
+			var a: Vector3 = verts[t]
+			var b: Vector3 = verts[t + 1]
+			var c: Vector3 = verts[t + 2]
+			var o: Vector3 = out_of.call(a) + out_of.call(b) + out_of.call(c)
+			if (b - a).cross(c - a).dot(o) >= 0.0:
+				bad_wind += 1
+		for i in range(verts.size()):
+			var v: Vector3 = verts[i]
+			var n: Vector3 = norms[i]
+			var o: Vector3 = (out_of.call(v) as Vector3).normalized()
+			if absf(n.length() - 1.0) > 0.01 or n.dot(o) < 0.99:
+				bad_out += 1
+				continue
+			# The inner side: out of the tube, towards the Sun.
+			var to_sun: Vector3 = (sun_local - v).normalized()
+			if o.dot(to_sun) > 0.5:
+				sunward += 1
+				if n.dot(to_sun) > 0.5:
+					sunward_lit += 1
+		check(bad_wind == 0, "%s: every triangle's front faces out: %d of %d wound in" % [
+			nm, bad_wind, verts.size() / 3])
+		check(bad_out == 0, "%s: every normal points out of the tube: %d wrong" % [nm, bad_out])
+		check(sunward > 0 and sunward_lit == sunward,
+			"%s: the inner side's normals face the Sun, so it is the side the lamps light: %d of %d"
+				% [nm, sunward_lit, sunward])
+
+	# ── NEAREST ONLY, for everything else ──
+	# The depth the rings write is a wall to anything sorted after them; nothing else may be.
+	var all: Array = []
+	_all_geometry(g, all)
+	var late: Array = []
+	for gi: GeometryInstance3D in all:
+		if str(gi.name).ends_with("_blur_torus"):
+			continue
+		for m: Material in _materials_of(gi):
+			if m.render_priority >= P.BLUR_DEPTH_PRIORITY:
+				late.append(str(gi.get_path()))
+	check(late.is_empty(), "nothing else sorts with or after the rings: %s" % str(late))
+
+	print("FAILS: %d" % fails)
+	quit()

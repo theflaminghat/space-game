@@ -470,8 +470,36 @@ func _orbit_path_points(segments: int) -> PackedVector3Array:
 			pts[i] = Vector3(orbit_radius * sin(angle), 0.0, orbit_radius * cos(angle))
 	return pts
 
+## How much of what lies behind it the motion-blur ring's near surface covers.  Enough that its
+## night side reads as a dark band across the Sun, or another ring's lit face, beyond it.
+const BLUR_ALPHA: float = 0.30
+
+## How much light its day side adds, as a share of its colour (the colour is scaled by this over
+## BLUR_ALPHA).  Set so a lit ring against the sky is about as bright as the unlit one was, when
+## both faces of the tube were drawn at 0.06 each.
+const BLUR_GLOW: float = 0.20
+
+## The blur rings are drawn after every other translucent thing (orbit lines, the corona, lanes):
+## first a pass that only writes depth, then the coloured pass, which therefore lands only on the
+## nearest ring surface at each pixel.
+const BLUR_DEPTH_PRIORITY: int = 100
+
 ## Build a translucent tube swept along the orbit — the planet smeared into a ring
 ## once it is spinning round its orbit faster than the eye can follow (post-freeze).
+##
+## ── Lit like the planet it smears ──
+##
+## The tube carries outward normals and a lit material, so the Sun's lamps (init_planets'
+## _build_sunlight) light the half facing the Sun and leave the half facing away black, as they
+## do the planet's own night side — and it follows the star's colour and output with it.
+##
+## ── Only what the eye can reach ──
+##
+## The tube is drawn from outside only, its faces wound for that, so seen from beyond the orbit
+## with the Sun behind it the near, night side is all there is to see, and from inside it the lit
+## side.  Where one stretch of ring lies in front of another — this one's far side, or another
+## planet's ring, seen nearly edge-on — a depth-only pass at BLUR_DEPTH_PRIORITY marks the nearest
+## ring surface first, and the coloured pass after it is drawn there alone.
 func _create_blur_torus() -> void:
 	const PATH_SEGS: int = 128
 	const RING_SEGS: int = 8
@@ -483,6 +511,7 @@ func _create_blur_torus() -> void:
 	var up := Vector3(0.0, 1.0, 0.0)
 
 	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
 	var r_max: float = 0.0
 	for i in range(PATH_SEGS):
 		var p0: Vector3 = pts[i]
@@ -497,16 +526,21 @@ func _create_blur_torus() -> void:
 		for j in range(RING_SEGS):
 			var a0 := TAU * float(j)       / float(RING_SEGS)
 			var a1 := TAU * float(j + 1)   / float(RING_SEGS)
-			var o00 := p0 + (cos(a0) * s0 + sin(a0) * up) * tube_r
-			var o01 := p0 + (cos(a1) * s0 + sin(a1) * up) * tube_r
-			var o10 := p1 + (cos(a0) * s1 + sin(a0) * up) * tube_r
-			var o11 := p1 + (cos(a1) * s1 + sin(a1) * up) * tube_r
-			verts.append(o00); verts.append(o10); verts.append(o11)
-			verts.append(o00); verts.append(o11); verts.append(o01)
+			var n00 := cos(a0) * s0 + sin(a0) * up
+			var n01 := cos(a1) * s0 + sin(a1) * up
+			var n10 := cos(a0) * s1 + sin(a0) * up
+			var n11 := cos(a1) * s1 + sin(a1) * up
+			var o00 := p0 + n00 * tube_r
+			var o01 := p0 + n01 * tube_r
+			var o10 := p1 + n10 * tube_r
+			var o11 := p1 + n11 * tube_r
+			_blur_tri(verts, norms, o00, n00, o10, n10, o11, n11)
+			_blur_tri(verts, norms, o00, n00, o11, n11, o01, n01)
 
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
 	var tmesh := ArrayMesh.new()
 	tmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
@@ -516,13 +550,9 @@ func _create_blur_torus() -> void:
 	var grey: float = base.get_luminance()
 	var col := base.lerp(Color(grey, grey, grey), 0.75)   # heavily desaturated → duller
 	col = col.darkened(0.20)                               # dimmer
-	col.a = 0.06                                           # lower opacity
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode    = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_color = col
-	tmesh.surface_set_material(0, mat)
+	col = Color(col.r, col.g, col.b, 1.0) * (BLUR_GLOW / BLUR_ALPHA)
+	col.a = BLUR_ALPHA
+	tmesh.surface_set_material(0, _blur_depth_material(_blur_color_material(col)))
 
 	_blur_torus = MeshInstance3D.new()
 	_blur_torus.mesh        = tmesh
@@ -534,6 +564,52 @@ func _create_blur_torus() -> void:
 		Vector3(ext * 2.0, tube_r * 2.0, ext * 2.0))
 	_blur_torus.visible = false
 	get_parent().add_child(_blur_torus)
+
+## One triangle of the blur tube, wound so its front is the side its normals point to.  Godot's
+## front faces run clockwise as seen from the front, which makes the winding's cross product point
+## INTO the surface; the order the sweep happens to produce depends on which way the orbit's
+## points run, so it is checked rather than assumed.
+static func _blur_tri(verts: PackedVector3Array, norms: PackedVector3Array,
+		a: Vector3, na: Vector3, b: Vector3, nb: Vector3, c: Vector3, nc: Vector3) -> void:
+	if (b - a).cross(c - a).dot(na + nb + nc) > 0.0:
+		var t: Vector3 = b
+		b = c
+		c = t
+		t = nb
+		nb = nc
+		nc = t
+	verts.append(a); verts.append(b); verts.append(c)
+	norms.append(na); norms.append(nb); norms.append(nc)
+
+## The ring's colour: lit by the Sun's lamps with nothing else — no ambient (the scene has none),
+## no highlight — so its night side is black at BLUR_ALPHA, as dark as anything unlit here.
+static func _blur_color_material(col: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode  = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	mat.diffuse_mode  = BaseMaterial3D.DIFFUSE_LAMBERT
+	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	mat.roughness     = 1.0
+	mat.metallic      = 0.0
+	mat.disable_receive_shadows = true
+	mat.transparency  = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode     = BaseMaterial3D.CULL_BACK
+	mat.albedo_color  = col
+	mat.render_priority = BLUR_DEPTH_PRIORITY + 1
+	return mat
+
+## The pass ahead of it: nothing but depth, from the same faces.  Every ring's runs before any
+## ring's colour (BLUR_DEPTH_PRIORITY), so a colour fragment behind the nearest ring surface fails
+## the depth test, and one on it passes (the test is "as near or nearer").
+static func _blur_depth_material(color_pass: Material) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode    = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency    = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color    = Color(0.0, 0.0, 0.0, 0.0)
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+	mat.cull_mode       = BaseMaterial3D.CULL_BACK
+	mat.render_priority = BLUR_DEPTH_PRIORITY
+	mat.next_pass       = color_pass
+	return mat
 
 func _create_orbit_line() -> void:
 	# A thin, translucent 3-D torus swept along the orbit path: a tube with a small circular

@@ -253,6 +253,29 @@ Three things make this reliable, and all three were bugs first:
   super-linear function of the date so "late" and "fast" were the same thing. It was also one-way:
   once a run passed the year, the bodies never came back however far it slowed down.
 
+**The ring is lit like the planet it smears, and only its near surface is seen.** It was an
+unlit tube drawn from both sides at 0.06 each: one flat tint all round, with the far wall of the
+tube always showing through the near one, and edge-on the far stretch of the ring through the
+near stretch. Now:
+
+- The tube carries outward normals and a lit Lambert material with no highlight, so the Sun's
+  six lamps light the half facing the Sun and leave the other half black — the scene has no
+  ambient, so it is as dark as a planet's night side — and it follows the star's colour and output.
+- Its faces are wound front-outward and both passes cull back faces, so from beyond an orbit with
+  the Sun ahead only the night side shows, and from inside it only the lit side.
+- Two passes per ring: a depth-only one (writes depth, alpha 0) at `BLUR_DEPTH_PRIORITY`, then the
+  colour one at the next priority. Every ring's depth is down before any ring's colour, so the
+  colour lands only on the nearest ring surface at each pixel — one ring hides another, and its own
+  far side, edge-on. Rings sort after every other translucent material for this; nothing else may
+  sort with or after them, or the depth they write would hide it.
+- `BLUR_ALPHA` (0.30) is how much of what lies behind the ring it covers — enough that the night
+  side reads as a band across the Sun, and faintly against the sky. The colour is scaled by
+  `BLUR_GLOW / BLUR_ALPHA`, so the lit side adds about as much light as the old two faces did.
+
+Godot fronts run clockwise as seen from the front, so a front face's winding cross product points
+into the surface. The sweep's order depends on which way the orbit's points run, so `_blur_tri`
+checks each triangle against its normals rather than assuming. `verify_blur_ring_light`.
+
 ---
 
 ## 3. Economy
