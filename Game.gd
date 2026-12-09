@@ -1335,6 +1335,9 @@ var _res_row: HBoxContainer = null
 ## Merged planet panel: the info page, build panel, and population stats become tabs of one
 ## TabContainer (built in _setup_planet_tabs).  Game shows/hides the wrapper; tabs switch views.
 var _planet_tabs: TabContainer = null
+## The body whose orbital lane is drawn highlighted because the build panel has that structure's
+## card open (Planet.highlight_infra), or null.
+var _infra_focus_body: Node = null
 var _population_page: Control = null
 var _inventory_page: Control = null
 var _extraction_page: Control = null
@@ -1702,6 +1705,7 @@ func _ready() -> void:
 	build_panel.demolish_requested.connect(_on_demolish_requested)
 	build_panel.upgrade_requested.connect(_on_upgrade_requested)
 	build_panel.active_changed.connect(_on_active_changed)
+	build_panel.focus_changed.connect(_on_build_focus)
 	launch_panel.launch_requested.connect(_on_launch_requested)
 	launch_panel.colony_stock_changed.connect(_on_colony_stock_changed)
 	# A craft is part of the launch board's readout, so it is drawn with the board and put away
@@ -7544,6 +7548,18 @@ func _queued_count(planet_name: String, building_name: String) -> int:
 	return c
 
 ## Number of `building_name` currently standing on `planet_name`.
+## The build panel is pointing at `building_name` on `planet_name`, or at nothing (""): draw that
+## structure's lane highlighted if it is orbital there, and take the highlight off whatever had it.
+func _on_build_focus(planet_name: String, building_name: String) -> void:
+	if is_instance_valid(_infra_focus_body):
+		_infra_focus_body.highlight_infra("")
+	_infra_focus_body = null
+	if building_name == "":
+		return
+	var body: Node = _body_node(planet_name)
+	if body != null and body.has_method("highlight_infra") and body.highlight_infra(building_name):
+		_infra_focus_body = body
+
 func _count_building(planet_name: String, building_name: String) -> int:
 	# Read the tally the roster pass already built rather than rescanning thousands of entries —
 	# batch actions call this repeatedly, and at 10 000 buildings the scan dominated them.

@@ -2696,6 +2696,21 @@ availability — instead.
 
 Together: 1.9 s to about 35 ms.
 
+**One card open at a time, and an orbital one points at its lane.** Opening a card shuts the one
+open before it (`BuildPanel._set_open`): the list is long, two open cards are two screens of
+levels, and the card being read is the building in focus. The panel says which that is —
+`focus_changed`, the one open card while the panel is on screen, nothing when it is shut, hidden
+behind another tab or closed — and Game hands it to the body (`Planet.highlight_infra`). If the
+body has a lane for it, that lane's structures are washed light green through their
+`material_overlay` and the lane itself is traced in a light green line; a building with no lane
+there, including the two ground types on a rocky world, lights nothing. The line is what makes it
+findable: a structure is 7 % of its body across, a few pixels from anywhere the whole planet fits
+on screen, and before the first is built there is nothing to wash. Both are unshaded, against the
+sun-only rule, because they are the panel pointing at the scene rather than part of it. The open
+card survives a rebuild of the same world (research landing, the tab coming back) and is dropped
+for another. The belt's lanes ring the Sun under a key of their own, so Planet's lane loops leave
+them alone, and are found through `_lane_node()`. `verify_build_focus.gd`.
+
 ### Colonies have an economy, and can be shipped to
 
 Interstellar colonies could not be traded with at all: the star map's Trade button was greyed

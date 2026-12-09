@@ -252,6 +252,9 @@ func _create_infra_lanes() -> void:
 		_rocks.add_child(mmi)
 		_infra.append({
 			"mm":     mm,
+			# Not "mmi": Planet scales and hides the nodes under that key with the body, and
+			# these are laid out the belt's own way.  Read through _lane_node().
+			"draw":   mmi,
 			"type":   str(spec["type"]),
 			"r_vis":  log(a_au + 1.0) * ORBIT_RADIUS_MULT,
 			# Normalised like a planet's, to the belt's own gap rather than a body's. The models
@@ -289,6 +292,18 @@ func _update_infra(delta: float) -> void:
 		var count: int = mm.visible_instance_count
 		for i in range(count):
 			mm.set_instance_transform(i, infra_transform(lane, i, count))
+
+
+## A belt lane's node, kept under its own key (see _create_infra_lanes).
+func _lane_node(lane: Dictionary) -> GeometryInstance3D:
+	return lane.get("draw") as GeometryInstance3D
+
+
+## Where a belt lane runs at angle `th`: infra_position's curve, without the phase.
+func _lane_point(lane: Dictionary, th: float) -> Vector3:
+	var r: float = float(lane["r_vis"])
+	return Vector3(r * sin(th), r * sin(th - float(lane["node"])) * sin(float(lane["incl"])),
+		r * cos(th))
 
 
 ## Where structure `i` of `count` on `lane` is right now, in the orbit centre's frame: evenly

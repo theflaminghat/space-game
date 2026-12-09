@@ -7,6 +7,10 @@ signal demolish_requested(planet_name: String, building_name: String, count: int
 signal upgrade_requested(planet_name: String, building_name: String, count: int)
 ## How many of the standing copies are switched on.  Idle buildings cost nothing and do nothing.
 signal active_changed(planet_name: String, building_name: String, count: int)
+## Which building the panel is pointing at: the base name of the one open card while the panel is
+## on screen, "" when every card is shut or the panel is not showing.  Game draws that structure's
+## orbital lane highlighted, when it has one.  Said once per change.
+signal focus_changed(planet_name: String, building_name: String)
 
 @onready var build_list: VBoxContainer = $MarginContainer/VBoxContainer/ScrollContainer/BuildList
 
@@ -27,8 +31,16 @@ var _cost_items: Array = []
 var _rows: Dictionary = {}
 ## Per-FAMILY card state, keyed by base name: the header's total and construction badge, the body
 ## the levels go into, the latest catalogue entries for those levels, and whether they have been
-## built yet.  Each: { total, badge, detail, tiers, built }.
+## built yet, and the card's expander and body.  Each: { total, badge, detail, tiers, built,
+## toggle, body }.
 var _families: Dictionary = {}
+## The one card that is open, by base name, or "".  Opening a card shuts every other: the list is
+## long, two open cards are two screens of levels, and the one being read is the one in focus.
+## Kept across a rebuild of the same world — research landing, a tab coming back — and dropped
+## for a different one.
+var _open_card: String = ""
+## What focus_changed last said, as "planet|building", so it is said once.
+var _focus_sent: String = "|"
 ## The catalogue's shape when the list was last built — every level's name and whether it is
 ## available — so apply_counts knows when patching is not enough.  It used to tell by the number
 ## of rows matching the catalogue, which a card that has not been opened no longer has.
@@ -55,6 +67,12 @@ const LINE_HOLDS: Color = UIPalette.GOOD         ## what it adds to this world's
 const LINE_DRAWS: Color = UIPalette.LIFE         ## the power it draws just to stand
 
 
+func _ready() -> void:
+	# Hidden — another tab, the panel closed — the panel points at nothing, and shown again it
+	# points at its open card again.
+	visibility_changed.connect(_send_focus)
+
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index in [
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN,
@@ -63,6 +81,8 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func set_planet(planet_name: String, catalog: Array) -> void:
+	if planet_name != current_planet:
+		_open_card = ""
 	current_planet = planet_name
 	_populate(catalog)
 	# Visibility is managed by the parent TabContainer / Game (this is a tab page now).
@@ -291,6 +311,29 @@ func _populate(catalog: Array) -> void:
 			tiers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 				return int(a.get("level", 1)) < int(b.get("level", 1)))
 			_add_building_card(base, tiers)
+	# The card that was open before the rebuild, if this world still lists it.
+	_set_open(_open_card)
+
+## Open one card and shut every other — or, with "", shut them all.
+func _set_open(base_name: String) -> void:
+	_open_card = base_name if _families.has(base_name) else ""
+	for b: String in _families:
+		var f: Dictionary = _families[b]
+		var open: bool = b == _open_card
+		if open:
+			_fill_card(b)
+		(f["body"] as Control).visible = open
+		(f["toggle"] as Button).text = ("▼  " if open else "▶  ") + b
+	_send_focus()
+
+## Tell Game what the panel is pointing at, if that has changed.
+func _send_focus() -> void:
+	var focus: String = _open_card if is_visible_in_tree() else ""
+	var key: String = "%s|%s" % [current_planet, focus]
+	if key == _focus_sent:
+		return
+	_focus_sent = key
+	focus_changed.emit(current_planet, focus)
 
 ## Section heading above each group of buildings.
 func _add_category_header(cat: String, count: int) -> void:
@@ -364,13 +407,10 @@ func _add_building_card(base_name: String, tiers: Array) -> void:
 	card.add_child(body)
 
 	toggle.pressed.connect(func() -> void:
-		if not body.visible:
-			_fill_card(base_name)
-		body.visible = not body.visible
-		toggle.text = ("▼  " if body.visible else "▶  ") + base_name)
+		_set_open("" if body.visible else base_name))
 
 	_families[base_name] = {"total": total_label, "badge": badge, "detail": detail,
-		"tiers": tiers, "built": false}
+		"tiers": tiers, "built": false, "body": body, "toggle": toggle}
 	build_list.add_child(card)
 
 ## Build a card's levels, the first time it is opened, from the latest catalogue entries

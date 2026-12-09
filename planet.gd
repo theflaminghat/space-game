@@ -210,6 +210,9 @@ static var _placeholder_tex: ImageTexture = null
 
 ## Per-lane runtime state: [{ mm, type, radius, phase, motion, incl }].
 var _infra: Array = []
+## The orbital structure type drawn highlighted, because the build panel has its card open; ""
+## for none.  See highlight_infra().
+var _infra_highlight: String = ""
 var _infra_poll: float = 0.0
 ## Set once the star has had its orbital lanes created (it skips the planet build-out above).
 var _star_infra_built: bool = false
@@ -1387,6 +1390,102 @@ func _create_infra_lanes() -> void:
 			"incl":   fposmod(float(_infra.size()) * INFRA_PLANE_ANGLE, PI),
 		})
 	_update_infra(0.0)
+
+## The highlight's colour: a light green, the palette's GOOD lifted toward white so it reads
+## against the green that some of the hardware's own maps carry.
+const INFRA_HIGHLIGHT: Color = Color(0.62, 1.0, 0.62)
+## How much of the hardware's own colour the highlight lets through.
+const INFRA_HIGHLIGHT_ALPHA: float = 0.55
+## Segments in the line drawn round a highlighted lane.
+const INFRA_RING_SEGMENTS: int = 128
+
+static var _highlight_mat: StandardMaterial3D = null
+static var _highlight_ring_mat: StandardMaterial3D = null
+
+## Draw one orbital structure type on this body highlighted — every one of it washed light green,
+## and its lane traced in a light green line — and every other type as it is; "" for none.
+## Returns whether this body has a lane for the type: the ground types have none on a rocky world,
+## and those are not orbital here.
+##
+## The line is what makes it findable. A structure is 7 % of its body across, a few pixels from
+## any distance the whole planet fits in, and before the first one is built there is nothing to
+## wash at all; the lane says where they are, or will be.
+##
+## Both are UNSHADED, against the rule that everything here is lit by the sun alone. They are not
+## part of the scene: they are the build panel pointing at it, and a pointer that goes dark on the
+## night side points at nothing.
+func highlight_infra(type_name: String) -> bool:
+	_infra_highlight = type_name
+	var found: bool = false
+	for lane: Dictionary in _infra:
+		var node: GeometryInstance3D = _lane_node(lane)
+		if node == null:
+			continue
+		var on: bool = type_name != "" and str(lane["type"]) == type_name
+		found = found or on
+		node.material_overlay = infra_highlight_material() if on else null
+		var ring: MeshInstance3D = lane.get("ring")
+		if on and ring == null:
+			ring = _lane_ring(lane)
+			node.add_child(ring)
+			lane["ring"] = ring
+		if ring != null:
+			ring.visible = on
+	return found
+
+
+## The node a lane is drawn through: its MultiMeshInstance3D.
+func _lane_node(lane: Dictionary) -> GeometryInstance3D:
+	return lane.get("mmi") as GeometryInstance3D
+
+
+## Where a lane runs at angle `th`, in its node's frame: the curve _update_infra lays the
+## structures on, without the phase that turns them along it.
+func _lane_point(lane: Dictionary, th: float) -> Vector3:
+	var r: float = float(lane["radius"])
+	var incl: float = float(lane["incl"])
+	var z: float = r * sin(th)
+	return Vector3(r * cos(th), z * sin(incl), z * cos(incl))
+
+
+## The line traced round a highlighted lane, built the first time that lane is highlighted.
+func _lane_ring(lane: Dictionary) -> MeshInstance3D:
+	var pts := PackedVector3Array()
+	for k in range(INFRA_RING_SEGMENTS + 1):
+		pts.append(_lane_point(lane, TAU * float(k) / float(INFRA_RING_SEGMENTS)))
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = pts
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINE_STRIP, arrays)
+	var mi := MeshInstance3D.new()
+	mi.name = "highlight_lane"
+	mi.mesh = mesh
+	mi.material_override = infra_highlight_ring_material()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## The wash laid over a highlighted lane's structures, as their material_overlay: over whatever
+## they are drawn with, their own materials or the lane's.
+static func infra_highlight_material() -> StandardMaterial3D:
+	if _highlight_mat == null:
+		_highlight_mat = StandardMaterial3D.new()
+		_highlight_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_highlight_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_highlight_mat.albedo_color = Color(INFRA_HIGHLIGHT, INFRA_HIGHLIGHT_ALPHA)
+	return _highlight_mat
+
+
+static func infra_highlight_ring_material() -> StandardMaterial3D:
+	if _highlight_ring_mat == null:
+		_highlight_ring_mat = StandardMaterial3D.new()
+		_highlight_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_highlight_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		# Mostly opaque: a one-pixel line at half strength reads as dark green against space.
+		_highlight_ring_mat.albedo_color = Color(INFRA_HIGHLIGHT, 0.85)
+	return _highlight_ring_mat
+
 
 ## Show or hide every orbital-infrastructure lane on this body.
 ##
