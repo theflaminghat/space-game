@@ -321,6 +321,7 @@ func _build_ui() -> void:
 	backdrop.color = UIPalette.SHADE
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP     # modal: the map behind takes no input
+	backdrop.mouse_force_pass_scroll_events = false       # not even a wheel (see Encyclopedia)
 	root.add_child(backdrop)
 	var centre := CenterContainer.new()
 	centre.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -329,6 +330,7 @@ func _build_ui() -> void:
 
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = PANEL_SIZE
+	panel.mouse_force_pass_scroll_events = false
 	var sb := UIPalette.panel()
 	sb.set_content_margin_all(16)
 	panel.add_theme_stylebox_override("panel", sb)

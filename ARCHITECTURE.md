@@ -2669,6 +2669,18 @@ and silent where every OptionButton closes and clicks. `verify_cargo_picker.gd` 
 real mouse and key events pushed into the popup; a programmatic `select()` would not have shown
 either fault.
 
+### The wheel stays in the window it is over
+
+**A STOP control does not stop a scroll.** `mouse_force_pass_scroll_events` is on by default, so
+a wheel event goes on up the parents of the control under the mouse until one accepts it, and
+from the top of a CanvasLayer to `_unhandled_input`. A page, list or scrollbar takes a notch's
+press, to scroll, and not its release, and the camera zooms on the release (`camera_3d.gd`). So
+every notch over the encyclopedia zoomed the planet behind it, and so did every notch over its
+dimmed backdrop, which was meant to swallow exactly that. The two full-screen overlays, the
+encyclopedia and the trade window, turn the flag off on their backdrop and their window, and stop
+every wheel event that reaches them; the sidebar pages each accept wheel events in `_gui_input`
+for the same reason. `verify_overlay_wheel.gd`.
+
 ### Opening the Infrastructure tab
 
 It froze the game for about two seconds, and it was two things.

@@ -211,10 +211,14 @@ func _build_ui() -> void:
 	add_child(root)
 
 	# Dim everything behind, swallow its clicks and scrolls, and close on a click outside.
+	# A STOP control still hands scroll events on by default (mouse_force_pass_scroll_events), and
+	# the list and page take a wheel's press but not its release — which the camera zooms on — so
+	# the backdrop and the window stop them outright: nothing behind scrolls while this is open.
 	var backdrop := ColorRect.new()
 	backdrop.color = UIPalette.SHADE
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop.mouse_force_pass_scroll_events = false
 	backdrop.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventMouseButton and (e as InputEventMouseButton).pressed \
 				and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
@@ -227,6 +231,7 @@ func _build_ui() -> void:
 	panel.anchor_right = 0.93
 	panel.anchor_top = 0.06
 	panel.anchor_bottom = 0.94
+	panel.mouse_force_pass_scroll_events = false
 	var sb := UIPalette.panel()
 	sb.set_content_margin_all(14)
 	panel.add_theme_stylebox_override("panel", sb)
