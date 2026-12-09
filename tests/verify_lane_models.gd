@@ -138,8 +138,11 @@ const MODELS := [
 	{
 		"type": "Space Telescope", "kind": "telescope",
 		"model": "res://chandra_lowpoly.glb", "texture": "", "own": true,
-		# An optical bench looking out along the radial axis, its arrays across it.
+		# An optical bench along the radial axis, its arrays across it.
 		"y_is": "upright",
+		# The tube reaches out from the body, its white instrument end outermost: the tube is
+		# what reads as where a telescope points.
+		"tip": ["White", 1, "its tube reaches out, the instrument end outermost"],
 	},
 	{
 		"type": "Swarm Relay Network", "kind": "swarm_relay",
@@ -300,6 +303,19 @@ func _run() -> void:
 				check(found and signf(gy) == float(entry["glow_at"]),
 					"%s: its %s end faces %s" % [what, "emitting" if int(entry["glow_at"]) > 0 else "intake",
 						"outward" if int(entry["glow_at"]) > 0 else "the body it orbits"])
+			# Likewise a material that marks one end, for a model with no glow to go by.
+			if entry.has("tip"):
+				var tip: Array = entry["tip"]
+				var ty: float = 0.0
+				var tn: int = 0
+				for i in range(mesh.get_surface_count()):
+					var tm := mesh.surface_get_material(i) as StandardMaterial3D
+					if tm == null or tm.resource_name != str(tip[0]):
+						continue
+					for v: Vector3 in (mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+						ty += v.y
+						tn += 1
+				check(tn > 0 and signf(ty) == float(tip[1]), "%s: %s" % [what, tip[2]])
 		else:
 			check(mesh.get_surface_count() == 1,
 				"%s: one surface, because material_override replaces them all: %d"

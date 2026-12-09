@@ -1131,16 +1131,18 @@ const LANE_MODELS := {
 ## material, and turned, centred and scaled to the same conventions; and the lane leaves their
 ## materials alone (lane_material_override).
 ##
-##   up    the axis of the model, as exported, that goes radially outward.  The telescope's
-##         boresight and the laser's barrel look out; the lifter's funnel points at the star,
-##         so its outward axis is the one opposite it.
+##   up    the axis of the model, as exported, that goes radially outward.  The laser's barrel
+##         looks out; the lifter's funnel points at the star, so its outward axis is the one
+##         opposite it; and the telescope's tube reaches out, so it is turned the same way.
+##         Chandra's aperture is at the door end (+X), but its long thin tube is what reads as
+##         where it points, and with the door out it looked aimed at the planet.
 ##   drop  objects left out: the laser's beam and the lifter's plasma stream are effects shown
 ##         as if permanently firing, and in the band they would be a glowing rod for ever.
 ##
 ## Their materials lose any emission (_lane_surface_material): everything in the system is lit
 ## by the sun and nothing else, which the laser's muzzle and the lifter's coils would break.
 const LANE_MODEL_IMPORT := {
-	"telescope":    {"up": Vector3.RIGHT},
+	"telescope":    {"up": Vector3.LEFT},
 	"laser":        {"up": Vector3.RIGHT, "drop": ["Beam"]},
 	"depot":        {"up": Vector3.RIGHT},
 	"habitat":      {"up": Vector3.RIGHT},

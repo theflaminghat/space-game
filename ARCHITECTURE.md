@@ -1795,14 +1795,20 @@ materials — gold foil, blue cells, white tankage — in metres, each pointed a
 
 They are listed in `Planet.LANE_MODEL_IMPORT`, and `_merge_model()` turns them into lane meshes on
 load: every object merged into one mesh with a surface per material; turned so the axis that
-belongs radially outward is +Y (the telescope's boresight and the laser's barrel look out, the
-lifter's funnel points at the body it orbits); centred; and scaled to 0.3 units on its longest
+belongs radially outward is +Y (the laser's barrel looks out, the telescope's tube reaches out,
+the lifter's funnel points at the body it orbits); centred; and scaled to 0.3 units on its longest
 side, the size the band's own models are authored at. Two effect meshes are left out — the
 laser's beam and the lifter's plasma stream, drawn as if permanently firing — and emission is
 stripped from every material, because everything is lit by the sun. The lane lays no override
 over them (`lane_material_override`). The merge applies only the turn through `SurfaceTool` and
 scales by hand afterwards, because `append_from` carries a transform's basis onto the normals and
 would have shrunk them to a fiftieth of a unit.
+
+**The telescope points the way it looks, not the way it sees.** Chandra's aperture is at the end
+with the sunshade door, the bus and the arrays; behind them runs the long thin optical bench, the
+instruments at its tip. Turned the true way, aperture out, that bench reached in at the planet,
+and a long thin tube is what reads as where a telescope points: every one in orbit looked aimed
+at the ground. So it is turned the other way, the tube reaching out and the door against the body.
 
 Since lanes size a model by its longest dimension, these read smaller than the compact old
 hulls: the compute core's solar wings are four times its module stack. `verify_lane_models`
