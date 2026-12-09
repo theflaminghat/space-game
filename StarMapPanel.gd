@@ -3328,14 +3328,18 @@ func set_alien_intel(intel: Dictionary) -> void:
 ## Push the rival front: the cells it holds, as Sol-relative positions in light-years with the
 ## share of each.  Pushed on refresh, which is event-driven, not per frame.
 func set_front(cells: Array) -> void:
+	# Bumped only on a real change, as set_interstellar_state does: this is pushed on every
+	# refresh, and the version is what tells _draw_territory to project every cell again.
+	if cells != _front:
+		_front_version += 1
 	_front = cells
-	_front_version += 1
 	queue_redraw()
 
 ## Push our own regions, the same way: Sol-relative positions with the share of each that is ours.
 func set_held_regions(cells: Array) -> void:
+	if cells != _held_regions:
+		_held_regions_version += 1
 	_held_regions = cells
-	_held_regions_version += 1
 	queue_redraw()
 
 

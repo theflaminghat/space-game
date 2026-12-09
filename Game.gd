@@ -1743,7 +1743,7 @@ func _ready() -> void:
 		# and pushes the answer back, so the panel never shows an offer it would refuse.
 		sidebar.star_map.lineage_requested.connect(_on_lineage_requested)
 		sidebar.star_map.lineage_direct_requested.connect(_on_lineage_direct_requested)
-		sidebar.star_map.star_selected.connect(_on_star_selected_lineage)
+		sidebar.star_map.star_selected.connect(_on_star_selected_info)
 		sidebar.star_map.thrust_aim_requested.connect(func(star: String) -> void:
 			aim_star_thruster(star))
 	politics_page.policy_changed.connect(_on_policy_changed)
@@ -2769,6 +2769,10 @@ func _process(delta: float) -> void:
 				save_game()
 
 	if SolarSystem.paused or SolarSystem.ui_paused or game_over:
+		# The throttled refresh below is skipped while the clock is stopped, so a change marked
+		# by the tick that stopped it (a strike threat pausing the game) is shown here, once.
+		if _star_map_stale:
+			refresh_star_map()
 		return
 
 	time_accum += delta
@@ -4393,10 +4397,12 @@ func _check_lineage_transfers() -> void:
 	lineage_transfers = still
 
 
-## The map's selection moved — tell the info box about that world's lineage.
-func _on_star_selected_lineage(star: String) -> void:
+## The map's selection moved — tell the info box about that world's lineage and, if it is one of
+## ours, its infrastructure: both are sent for the selected star alone.
+func _on_star_selected_info(star: String) -> void:
 	if sidebar and sidebar.star_map:
 		sidebar.star_map.set_lineage_state(lineage_ui_state(star))
+		sidebar.star_map.set_colony_intel(_selected_colony_intel(star))
 
 
 ## The info box asked a colony for its lineage data.
@@ -4404,7 +4410,7 @@ func _on_lineage_requested(world: String) -> void:
 	var err: String = request_lineage(world)
 	if err != "":
 		push_warning("lineage request refused: %s" % err)
-	_on_star_selected_lineage(world)
+	_on_star_selected_info(world)
 	refresh_star_map()
 
 
@@ -4419,7 +4425,7 @@ func _on_lineage_direct_requested(world: String, trait_id: String) -> void:
 				StockData.trait_label(trait_id), _body_display_name(world),
 				Units.format_si(StockData.splice_years_needed(stock_of(world)), "yr")],
 			"splice_%s_%s_%d" % [world, trait_id, year])
-	_on_star_selected_lineage(world)
+	_on_star_selected_info(world)
 	refresh_star_map()
 
 
@@ -4638,6 +4644,11 @@ func believed_colonies() -> Array:
 		if not _news_knows_gone(star):
 			out.append(star)
 	return out
+
+
+## Whether `star` is in believed_colonies(), without building it.
+func _believed_colony(star: String) -> bool:
+	return _col_star_set.has(star) or (_seceded.has(star) and not _news_knows_gone(star))
 
 
 ## Whether the report in hand says this colony is gone.
@@ -7537,7 +7548,7 @@ func _complete_build(planet_name: String, job: Dictionary) -> void:
 	# (fast-forward) collapse into a single rebuild instead of one per building.
 	_build_ui_dirty = true
 	if building_name == "Orbital Laser" and sidebar and sidebar.star_map and sidebar.star_map.visible:
-		refresh_star_map()   # the laser is now available as a star-map weapon
+		_star_map_changed()   # the laser is now available as a star-map weapon
 
 ## How many of `building_name` are queued (under construction) on `planet_name`.
 func _queued_count(planet_name: String, building_name: String) -> int:
@@ -8448,7 +8459,7 @@ func _check_interstellar_arrivals() -> void:
 	_vn_work_queue()
 	_vn_resume()
 	_vn_check_milestone()
-	refresh_star_map()
+	_star_map_changed()
 
 ## Existing lineages keep trying.  An arrival used to be a probe's ONE chance to send the next
 ## generation: if the in-flight cap happened to be full at that instant, or the energy pool was
@@ -9179,24 +9190,61 @@ func _refresh_tile_presence() -> void:
 		return
 	_tile_presence_year = year
 	_tile_presence.clear()
+	# Everything that is not a colony star is in this system — Earth, the colony worlds and
+	# moons, the habitats in solar orbit — and is wherever Sol has been carried, not where the
+	# run began.
+	var sol_id: String = _region_id(SolarSystem.sol_position())
 	for w: String in _inhabited_worlds():
-		# Everything that is not a colony star is in this system — Earth, the colony worlds and
-		# moons, the habitats in solar orbit — and is wherever Sol has been carried, not where
-		# the run began.
-		var wp: Vector3 = _star_pos(w) if _col_star_set.has(w) else SolarSystem.sol_position()
-		var wid: String = _region_id(wp)
+		var wid: String = _star_region_id(w) if _col_star_set.has(w) else sol_id
 		# One settled system barely dents a region of billions, so a detailed colony registers
 		# as a visible floor rather than a true fraction — the point is that it is INHABITED.
 		_tile_presence[wid] = maxf(float(_tile_presence.get(wid, 0.0)), 0.35)
-	for c: Dictionary in StarMapPanel.star_clusters():
-		# Sol's own cluster is settled by definition; the rest report their colonised share.
-		var cf: float = clampf(float(cluster_colonized.get(str(c["name"]), 0.0)), 0.0, 1.0)
-		if bool(c.get("is_home", false)):
-			cf = 1.0
-		if cf <= 0.0:
-			continue
-		var cid: String = _region_id(c["pos"] as Vector3)
+	# Sol's own cluster is settled by definition; the rest report their colonised share.  Only
+	# the clusters with a share are visited, not the sixteen thousand in the patch.
+	_ensure_cluster_regions()
+	for cid: String in _home_cluster_regions:
+		_tile_presence[cid] = 1.0
+	for nm: Variant in cluster_colonized:
+		var cid: String = str(_cluster_region.get(str(nm), ""))
+		var cf: float = clampf(float(cluster_colonized[nm]), 0.0, 1.0)
+		if cid == "" or cf <= 0.0:
+			continue   # Sol's own (counted above), or a cluster outside the loaded patch
 		_tile_presence[cid] = maxf(float(_tile_presence.get(cid, 0.0)), cf)
+
+## The region tile a star stands in.  Stars do not move — the year only adds them — so each is
+## worked out once: _refresh_tile_presence asks after every colony each game year, and at five
+## thousand colonies doing the catalogue lookup and the hex rounding afresh was 20 ms a time.
+var _star_region: Dictionary = {}
+func _star_region_id(star: String) -> String:
+	var id: Variant = _star_region.get(star)
+	if id != null:
+		return id
+	var rec: Dictionary = _star_lookup(star)
+	if not rec.has("pos"):
+		return _region_id(_star_pos(star))   # not resolved yet: answered as _star_pos would, unkept
+	id = _region_id(rec["pos"] as Vector3)
+	_star_region[star] = id
+	return id
+
+## Region tile of each cluster in the loaded patch, and of Sol's own.  A cluster's position and
+## whether it is home are fixed when its tile is generated, so this is redone only when the patch
+## is (StarMapPanel.patch_version).
+var _cluster_region: Dictionary = {}       # cluster name → region id (not Sol's own)
+var _home_cluster_regions: Array[String] = []
+var _cluster_region_patch: int = -1
+func _ensure_cluster_regions() -> void:
+	var cl: Array = StarMapPanel.star_clusters()   # first: it may rebuild the patch
+	if _cluster_region_patch == StarMapPanel.patch_version():
+		return
+	_cluster_region_patch = StarMapPanel.patch_version()
+	_cluster_region.clear()
+	_home_cluster_regions.clear()
+	for c: Dictionary in cl:
+		var cid: String = _region_id(c["pos"] as Vector3)
+		if bool(c.get("is_home", false)):
+			_home_cluster_regions.append(cid)
+		else:
+			_cluster_region[str(c["name"])] = cid
 
 ## Full detail for one region tile (by id), for the galaxy map's selection sidebar.
 func galaxy_region_info(id: String) -> Dictionary:
@@ -9750,10 +9798,22 @@ const HUBBLE_TIME_YR: float = 1.44e10
 func _cosmic_scale() -> float:
 	return exp(minf(float(year - EXPANSION_EPOCH_YEAR) / HUBBLE_TIME_YR, 80.0))
 
+## Something the star map draws has moved on in the simulation — an arrival, a strike, a laser
+## finished.  Marked rather than pushed: while the clock runs the map is rebuilt four times a
+## second anyway (the UI_REFRESH_SEC pass in _process), which picks this up, and the events it
+## stands for fire every tick — the arrival checks on every tick whether anything arrived or not.
+## At ten thousand times speed that was one and a half full rebuilds a frame, each of them about
+## a hundred milliseconds at five thousand colonies.  An event that stops the clock is shown by
+## the paused pass in _process instead.  The player's own orders still call refresh_star_map().
+var _star_map_stale: bool = false
+func _star_map_changed() -> void:
+	_star_map_stale = true
+
 ## Push interstellar state (colonised stars, in-flight missions, energy) to the star map.
 func refresh_star_map() -> void:
 	if sidebar == null or sidebar.star_map == null:
 		return
+	_star_map_stale = false
 	# Skip the full rebuild while the map is closed — attack/arrival resolutions call this
 	# every tick, and in the late game (many in-flight strikes) that was the frame-rate drag.
 	# It's repopulated the moment the panel is opened (sidebar._on_starmap_pressed).
@@ -9827,11 +9887,13 @@ func refresh_star_map() -> void:
 	var sel: String = str(sidebar.star_map.selected_star())
 	if sel != "":
 		want[sel] = true
-	for c: Dictionary in all_cl:
-		var nm: String = str(c["name"])
-		if bool(c.get("is_home", false)) or not want.has(nm):
-			continue
-		calien[nm] = cluster_alien_share(nm)
+	# Only the wanted ones, each looked up in the patch (_ensure_cluster_regions keeps every cluster
+	# in it but Sol's own), rather than all sixteen thousand searched for them: 5 ms a refresh.
+	_ensure_cluster_regions()
+	for nm_v: Variant in want:
+		var nm: String = str(nm_v)
+		if _cluster_region.has(nm):
+			calien[nm] = cluster_alien_share(nm)
 	sidebar.star_map.set_cluster_aliens(calien)
 	sidebar.star_map.set_home_cluster_selectable(left_sol_cell)
 	sidebar.star_map.set_star_factions(_displayed_factions())
@@ -9892,7 +9954,7 @@ func refresh_star_map() -> void:
 	_push_observation_range()
 	sidebar.star_map.set_front(front_map_cells())
 	sidebar.star_map.set_held_regions(held_region_map_cells())
-	sidebar.star_map.set_colony_intel(_player_colony_intel())
+	sidebar.star_map.set_colony_intel(_selected_colony_intel(str(sidebar.star_map.selected_star())))
 	sidebar.star_map.set_interstellar_unlocked(ResearchTree.is_unlocked("relativistic_navigation"))
 
 ## Reveal procedural stars only within the player's observation reach: a naked-eye baseline,
@@ -9903,14 +9965,51 @@ func refresh_star_map() -> void:
 ## individually-placed star there is.  The old 4 000 ly baseline was set against a catalogue
 ## spread over the whole disk; against this one it would hand the player the entire
 ## neighbourhood before the first telescope was built.
+var _obs_colony_reach: float = 0.0       # the farthest any counted colony sees
+var _obs_counted: Dictionary = {}         # colonies already in _obs_colony_reach
+var _obs_sol: Vector3 = Vector3(INF, INF, INF)   # where Sol was when they were counted
+var _obs_next_year: float = -INF          # when the soonest of them fields another telescope
 func _push_observation_range() -> void:
 	var obs_range: float = 200.0
 	obs_range = maxf(obs_range, _telescope_power() * 250.0)
-	for cs in colonized_stars:
-		# Each colony resolves stars around it — its own orbital telescopes push the frontier out.
-		var cd: float = _star_distance_ly(str(cs))
-		var scopes: int = int(_colony_infra_at(str(cs))["telescopes"])
-		obs_range = maxf(obs_range, maxf(cd * 2.0, cd + float(scopes) * COLONY_TELESCOPE_REACH_LY))
+	# Each colony resolves stars around it — its own orbital telescopes push the frontier out.
+	#
+	# Kept between calls rather than worked out over every colony each time: this runs with each
+	# star map refresh, and at five thousand colonies the pass was 21 ms of it.  A colony's reach
+	# moves only when it is founded, when Sol moves, and once every COLONY_TELESCOPE_YEARS of its
+	# age, so the whole roster is gone over again only when Sol has moved or the soonest of those
+	# telescopes is due; otherwise only colonies founded since are added.  One lost is left in,
+	# as it may be: the range never shrinks (StarMapPanel.set_observation_range).
+	var sol: Vector3 = SolarSystem.sol_position()
+	var now: float = float(year)
+	if sol.distance_squared_to(_obs_sol) > 1.0 or now >= _obs_next_year:
+		_obs_sol = sol
+		_obs_next_year = INF
+		_obs_colony_reach = 0.0
+		_obs_counted.clear()
+	_ensure_star_index()
+	for cs: Variant in colonized_stars:
+		var star: String = str(cs)
+		if _obs_counted.has(star):
+			continue
+		_obs_counted[star] = true
+		# What _star_distance_ly and _colony_infra_at would say, worked out here: through the
+		# star index set up above rather than three catalogue calls a colony.
+		var rec: Variant = _indexed_record(star)
+		var cd: float
+		if rec == null:
+			cd = _star_distance_ly(star)
+		elif (rec as Dictionary).has("pos"):
+			cd = (((rec as Dictionary)["pos"] as Vector3) - sol).length()
+		else:
+			cd = float((rec as Dictionary).get("dist", 0.0))
+		var founded: float = float(_colony_year.get(star, now))
+		var scopes: int = int((now - founded) / COLONY_TELESCOPE_YEARS) if now > founded else 0
+		_obs_colony_reach = maxf(_obs_colony_reach,
+			maxf(cd * 2.0, cd + float(scopes) * COLONY_TELESCOPE_REACH_LY))
+		_obs_next_year = minf(_obs_next_year,
+			founded + float(scopes + 1) * COLONY_TELESCOPE_YEARS)
+	obs_range = maxf(obs_range, _obs_colony_reach)
 	StarMapPanel.set_observation_range(obs_range)
 
 ## What the star map should show: only DETECTED alien systems.  A detected system whose
@@ -10365,17 +10464,28 @@ func _colony_infra_at(star: String, obs_year: float = -1.0) -> Dictionary:
 func _player_colony_intel() -> Dictionary:
 	var out: Dictionary = {}
 	for s in believed_colonies():
-		var star: String = str(s)
-		var dist: float = _star_distance_ly(star)
-		# Seen as it was when the light left it.
-		var infra: Dictionary = _colony_infra_at(star, float(year) - dist)
-		var rep: Dictionary = colony_report(star)
-		infra["report_age"] = float(rep.get("age", 0.0))
-		infra["loyalty"] = float(rep.get("loyalty", 1.0))
-		infra["allegiance"] = str(rep.get("text", ""))
-		infra["pop_heard"] = float(rep.get("pop", 0.0))
-		out[star] = infra
+		out[str(s)] = _colony_intel_of(str(s))
 	return out
+
+## The colony readout as the star map is sent it: for the selected star alone, and only if it is a
+## colony we believe we hold — the info box reads one entry.  Built for every colony it took
+## 53 ms at five thousand of them, four times a second while the clock ran.
+func _selected_colony_intel(star: String) -> Dictionary:
+	if star == "" or not _believed_colony(star):
+		return {}
+	return {star: _colony_intel_of(star)}
+
+## One colony's entry in the readout.
+func _colony_intel_of(star: String) -> Dictionary:
+	var dist: float = _star_distance_ly(star)
+	# Seen as it was when the light left it.
+	var infra: Dictionary = _colony_infra_at(star, float(year) - dist)
+	var rep: Dictionary = colony_report(star)
+	infra["report_age"] = float(rep.get("age", 0.0))
+	infra["loyalty"] = float(rep.get("loyalty", 1.0))
+	infra["allegiance"] = str(rep.get("text", ""))
+	infra["pop_heard"] = float(rep.get("pop", 0.0))
+	return infra
 
 ## Systems that will fire on human worlds: the innately aggressive ones plus any the player
 ## has declared war on, minus any that are allied.
@@ -10836,7 +10946,7 @@ func _check_incoming_attacks() -> void:
 			else "%d worlds are annihilated by relativistic impacts." % worlds_lost.size()
 		_announce("Relativistic impact — colony lost", desc, "rkkv_hit_world_%d" % year)
 	if resolved:
-		refresh_star_map()
+		_star_map_changed()
 
 ## A relativistic impact on the home system destroys a chunk of Earth's infrastructure,
 ## durably lowering its energy/mineral output — and therefore carrying capacity — until the
@@ -11186,7 +11296,7 @@ func _check_probe_arrivals() -> void:
 		else:
 			still.append(m)
 	probe_missions = still
-	refresh_star_map()
+	_star_map_changed()
 
 ## Transmit a message to a detected alien system.  It (and any reply) travel at light speed,
 ## so the outcome resolves after a round trip of 2×distance years.
@@ -11231,7 +11341,7 @@ func _check_message_arrivals() -> void:
 		else:
 			still.append(m)
 	outgoing_messages = still
-	refresh_star_map()
+	_star_map_changed()
 
 ## A shipment between two of our own worlds, arriving.
 ##
@@ -11657,7 +11767,7 @@ func _check_interstellar_attacks() -> void:
 					("%d laser pulses" % n) if many else "The laser pulse",
 					"lance" if many else "lances", target, outcome],
 				"laser_hit_%s_%d" % [target, year])
-	refresh_star_map()
+	_star_map_changed()
 
 ## Hang the night sky on WorldRoot.
 ##
@@ -13570,7 +13680,7 @@ func _raise_strike_threat(a: Dictionary) -> bool:
 				"impactor" if str(a.get("kind", "missile")) == "missile" else "berserker swarm",
 				_body_display_name(sbody)],
 			"auto_intercept_%s_%d" % [sbody, year])
-		refresh_star_map()
+		_star_map_changed()
 		return true
 	_pending_threat = {"kind": "strike", "attack": a}
 	_impact_prev_ui_pause = SolarSystem.ui_paused
@@ -13918,7 +14028,7 @@ func _resolve_cluster_strike(cluster_name: String, kind: String, count: int) -> 
 				("%s of them held somebody" % Units.format_si(killed, "")) if killed > 0.0
 					else "all of them empty rock"],
 			"pmissile_hit_%s_%d" % [cluster_name, year])
-		refresh_star_map()
+		_star_map_changed()
 		return
 
 	if kind == "berserker":
@@ -13948,7 +14058,7 @@ func _resolve_cluster_strike(cluster_name: String, kind: String, count: int) -> 
 			"berserker_hit_%s_%d" % [cluster_name, year])
 		if lost > 0.0 or ours_before > 0.0:
 			_mark_prod_dirty()
-		refresh_star_map()
+		_star_map_changed()
 		return
 
 	# A laser pulse is a single beam at a single point: against thousands of stars it is a
@@ -13956,7 +14066,7 @@ func _resolve_cluster_strike(cluster_name: String, kind: String, count: int) -> 
 	_announce("Laser Strike",
 		"The pulse crosses into %s and burns out against one of its thousands of stars." % cluster_name,
 		"laser_hit_%s_%d" % [cluster_name, year])
-	refresh_star_map()
+	_star_map_changed()
 
 
 ## Chance an engineered plague breaks out in a year it is scheduled for, under CURRENT

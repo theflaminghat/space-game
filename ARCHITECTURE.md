@@ -1576,6 +1576,55 @@ something*. A push that changes nothing leaves the version alone; settling a sta
 appearing, and a **same-size swap** all still move it. The swap is the case the version exists
 for and the counts cannot see.
 
+### The late game: what a refresh cost, and how often it ran
+
+Reported later as "the star map lags while the game runs, especially late, and is fine paused".
+Paused, nothing is pushed and the map only draws; running, the throttled push above was still
+the cost, because what it did had grown with the roster and because it was not the only caller.
+Profiled on a real run grown to year 2600 (4 937 colonies, 779 flights), statement by statement:
+
+| per refresh | before | after |
+|---|---|---|
+| `_player_colony_intel()` — every colony's infrastructure | 53 ms | 0 (one star) |
+| `held_region_map_cells()` — tile presence, each game year | 25 ms | 8 ms (10 000x only) |
+| `_push_observation_range()` — every colony's reach | 21 ms | 1.4 ms |
+| cluster alien pass — 16 000 clusters searched | 5 ms | 0.04 ms |
+
+**The info box reads one colony.** `_colony_intel` is read by `_colony_infra_block()` for the
+selected star alone, so the map is sent `_selected_colony_intel()` — the selection's entry or
+nothing — on each refresh and from `_on_star_selected_info()` the moment the selection moves.
+
+**Stars do not move, so neither do their region tiles.** `_refresh_tile_presence()` keeps each
+colony star's tile (`_star_region_id`) and each patch cluster's (`_ensure_cluster_regions`, redone
+with `patch_version`), and visits only the clusters with a share.
+
+**A colony's reach changes rarely.** It moves when the colony is founded, when Sol moves and once
+every `COLONY_TELESCOPE_YEARS` of its age. `_push_observation_range()` keeps the farthest reach
+between calls, adds colonies founded since, and goes over the whole roster again only when Sol
+has moved a light-year or the soonest telescope is due. A lost colony is left in: the range
+never shrinks anyway.
+
+**Simulation events mark, they do not push.** Nine call sites — the arrival checks, strike
+resolution, a laser finished — called `refresh_star_map()` themselves, and the arrival checks did
+it on every tick whether anything had arrived or not: at 10 000x, one and a half full rebuilds a
+frame. They call `_star_map_changed()` now, which the four-a-second pass picks up; a change made
+by the tick that stops the clock is pushed once by the paused branch of `_process`. The player's
+own orders — launches, strikes, trades — still push at once.
+
+**Territory is re-projected only when it moved.** `set_front()` and `set_held_regions()` bump
+their versions on a real change, as `set_interstellar_state()` does, so `_draw_territory()` keeps
+its marks between refreshes.
+
+| year 2600, 4 937 colonies | ms/frame before | after |
+|---|---|---|
+| paused | 25 | 25 |
+| 1x | 46 | 33 |
+| 100x | 70 | 36 |
+| 10 000x | 275 | 68 (45 with the map shut) |
+
+What is left at 10 000x is real work: colonies are founded between most refreshes, and each one
+changes a star's colour, so the star and cluster draw caches rebuild with them. `verify_star_map_refresh`.
+
 ### Turning: the other half of that sentence
 
 "A map is read far more than it is turned" was true and was also an excuse. Turning still cost

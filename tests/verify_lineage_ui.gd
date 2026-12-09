@@ -44,7 +44,7 @@ func _run() -> void:
 	# ── Nothing of ours selected: the block stays out of the way ──
 	var plain: String = str(sm.all_stars()[1]["name"])
 	_select(sm, plain)
-	g._on_star_selected_lineage(plain)
+	g._on_star_selected_info(plain)
 	check(str(sm._lineage_text) == "", "an uncolonised star shows no lineage line")
 	check(not sm._lineage_btn.visible, "and no request button")
 
@@ -57,7 +57,7 @@ func _run() -> void:
 	g.world_pop[w] = g.COLONY_HABITAT_K
 	g.refresh_star_map()
 	_select(sm, w)
-	g._on_star_selected_lineage(w)
+	g._on_star_selected_info(w)
 	check(str(sm._lineage_text) != "", "a colony of ours shows its lineage")
 	check(str(sm._lineage_text).to_lower().find("unedited") >= 0,
 		"saying what its people are: %s" % str(sm._lineage_text))
@@ -75,7 +75,7 @@ func _run() -> void:
 	check(wrote.size() >= 1,
 		"the colony has worked something out: %s" % str(g.stock_of(w)))
 	var held: String = str(wrote[0]) if wrote.size() >= 1 else ""
-	g._on_star_selected_lineage(w)
+	g._on_star_selected_info(w)
 	check(not sm._lineage_btn.disabled, "the request is now offered")
 	check(sm._lineage_btn.text.find("yr") >= 0,
 		"and the button carries the wait: %s" % sm._lineage_btn.text)
@@ -98,7 +98,7 @@ func _run() -> void:
 	# ── When it lands, the offer is gone and the world can be bred ──
 	g.year = int(ceil(float((g.lineage_transfers[0] as Dictionary)["end_year"])))
 	g._check_lineage_transfers()
-	g._on_star_selected_lineage(w)
+	g._on_star_selected_info(w)
 	check(g.lineage_archive.has(held), "the data is in the archive")
 	check(sm._lineage_btn.disabled, "and there is nothing left to request here")
 	check(sm._lineage_btn.text.find("already holds") >= 0,
@@ -113,7 +113,7 @@ func _run() -> void:
 
 	# Earth does not carry it, so Earth is offered it.
 	_select(sm, "")
-	g._on_star_selected_lineage("earth")
+	g._on_star_selected_info("earth")
 	var st: Dictionary = g.lineage_ui_state("earth")
 	check(not (st.get("targets", []) as Array).is_empty(),
 		"Earth can be spliced for what the archive holds: %s" % str(st.get("targets")))
