@@ -28,7 +28,12 @@ const SWARM_LANES:    int   = 21
 const SWARM_INNER_AU: float = 0.10   # hugs the Sun, inside Mercury's orbit
 const SWARM_OUTER_AU: float = 0.147059
 const PANEL_W:    float = 0.30   # collector panel width (game units)
-const PANEL_THIN: float = 0.04   # panel thickness
+const PANEL_THIN: float = 0.04   # the fallback box's thickness (the model brings its own)
+## Each collector is this model: a square of solar tiles on a dark frame, a gold blanket behind.
+## It faces the star along +X, so its outward axis is -X; merged and turned as the Blender lane
+## models are (Planet._merge_model), and drawn in its own materials.
+const PANEL_MODEL: String = "res://dyson_swarm_panel.glb"
+const PANEL_MODEL_SPEC: Dictionary = {"up": Vector3.LEFT}
 ## Arc length each panel occupies on its ring (panel width + a clear gap), so a lane fits
 ## TAU·radius / this collectors without overlapping.  Bigger (outer) lanes hold more.
 const SWARM_PANEL_ARC: float = PANEL_W * 1.4
@@ -57,6 +62,7 @@ var _lane_motion: PackedFloat32Array = PackedFloat32Array()  # mean motion (rad/
 ## when each panel was revealed (advancing per-panel independently desynchronised them).
 var _lane_angle:  PackedFloat32Array = PackedFloat32Array()
 var _lane_basis:  Array[Basis] = []                          # incl+node rotation per lane
+var _panel_scale: float = 1.0   # takes the panel mesh to PANEL_W across (see _panel_mesh)
 var _swarm_poll_accum: float = 0.0
 
 
@@ -215,9 +221,10 @@ func _build_swarm() -> void:
 		_lane_start.append(_swarm_max)
 		_swarm_max += cap
 
-	# One shared thin panel mesh; a single MultiMesh → one draw call.
-	var panel := BoxMesh.new()
-	panel.size = Vector3.ONE
+	# One shared panel mesh; a single MultiMesh → one draw call per material.
+	var panel: Mesh = _panel_mesh()
+	var pa: AABB = panel.get_aabb()
+	_panel_scale = PANEL_W / maxf(maxf(pa.size.x, pa.size.z), 0.0001)
 
 	_swarm_mm = MultiMesh.new()
 	_swarm_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -228,7 +235,6 @@ func _build_swarm() -> void:
 	_swarm_mmi = MultiMeshInstance3D.new()
 	_swarm_mmi.name = "DysonSwarm"
 	_swarm_mmi.multimesh = _swarm_mm
-	_swarm_mmi.material_override = _make_panel_material()
 	_swarm_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Size the culling box for the swarm at its LARGEST — the outer lane scaled by the Sun's
 	# peak red-giant size (visual_mult ≈ 16) — so it never culls as the lanes grow.
@@ -326,8 +332,26 @@ func swarm_slot_world_pos(index: int, days: float = 0.0) -> Vector3:
 	var th: float = _slot_phase(lane, fill) + _lane_angle[lane] + _lane_motion[lane] * days
 	return to_global(_lane_basis[lane] * Vector3(rv * cos(th), 0.0, rv * sin(th)))
 
+## The collector mesh: PANEL_MODEL turned so +Y points away from the star (its tiles facing
+## it) and lying across X and Z, or — if the model is missing or not yet imported — the flat
+## blue box the swarm was drawn with before it, so a fresh checkout still draws a swarm.
+func _panel_mesh() -> Mesh:
+	if ResourceLoader.exists(PANEL_MODEL):
+		var packed := load(PANEL_MODEL) as PackedScene
+		if packed != null:
+			var root: Node = packed.instantiate()
+			var mesh: Mesh = Planet._merge_model(root, PANEL_MODEL_SPEC)
+			root.free()
+			if mesh != null:
+				return mesh
+	push_warning("init_planets.gd: no swarm panel model (%s) — drawing boxes." % PANEL_MODEL)
+	var box := BoxMesh.new()
+	box.size = Vector3(PANEL_W, PANEL_THIN, PANEL_W)
+	box.material = _make_panel_material()
+	return box
+
 ## Reposition every visible collector at its current orbital phase, oriented so the
-## flat panel faces the Sun (its thin axis points radially).
+## panel faces the Sun (its tiles toward it, its thin axis radial).
 func _update_swarm_transforms() -> void:
 	if _swarm_mm == null:
 		return
@@ -343,16 +367,16 @@ func _update_swarm_transforms() -> void:
 		var pos: Vector3 = lb * Vector3(rv * cos(th), 0.0, rv * sin(th))
 		# Orient the panel so its width runs ALONG the ring (the orbit tangent) and its
 		# thin axis points at the Sun, so each panel's along-track footprint is exactly
-		# PANEL_W — narrower than the slot spacing, so neighbours never overlap.
+		# PANEL_W — narrower than the slot spacing, so neighbours never overlap.  Scaled the
+		# same on every axis: the model is a real panel, with its own depth.
 		var radial:  Vector3 = (lb * Vector3(cos(th), 0.0, sin(th)))
 		var tangent: Vector3 = (lb * Vector3(-sin(th), 0.0, cos(th)))
 		# tangent x radial, so Basis(tangent, radial, across) is right-handed — see the note in
 		# Planet._update_infra.  Nothing visible changes here: a collector is a flat panel and
-		# mirroring one about its own plane gives the same quad in the same place.  It is fixed
-		# anyway because it is the same defect, and the day a panel stops being symmetrical is
-		# not the day to be discovering it.
+		# mirroring one about its own plane gave the same quad in the same place — until the
+		# panel became a model with tiles on one face and a blanket on the other.
 		var across:  Vector3 = tangent.cross(radial).normalized()
-		var b := Basis(tangent * PANEL_W, radial * PANEL_THIN, across * PANEL_W)
+		var b := Basis(tangent, radial, across).scaled(Vector3.ONE * _panel_scale)
 		_swarm_mm.set_instance_transform(i, Transform3D(b, pos))
 
 ## Current visual size multiple of the Sun (1.0 today, up to 16× at the red-giant tip), read
@@ -396,6 +420,7 @@ func _deployed_satellite_count() -> int:
 	var n: Variant = game.get("solar_satellites_deployed")
 	return int(n) if n != null else 0
 
+## The fallback box's material.
 func _make_panel_material() -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.16, 0.22, 0.42)        # dark blue photovoltaic
