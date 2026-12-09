@@ -167,12 +167,6 @@ const MODELS := [
 		"y_is": "flat",
 	},
 	{
-		"type": "Radiator Swarm", "kind": "rad_swarm",
-		"model": "res://models/orbital_radiator_swarm.glb",
-		"texture": "res://models/orbital_radiator_swarm_albedo.png",
-		"y_is": "flat",
-	},
-	{
 		"type": "Stellar Rectenna Grid", "kind": "rect_grid",
 		"model": "res://models/orbital_rectenna_grid.glb",
 		"texture": "res://models/orbital_rectenna_grid_albedo.png",

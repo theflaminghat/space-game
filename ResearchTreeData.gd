@@ -975,7 +975,7 @@ static func build() -> Array:
 		"megastructure_materials",
 		"Megastructure Materials",
 		"Materials and structural systems suitable for immense orbital and stellar engineering projects.",
-		# Stellar Power first: the swarm-scale radiators, rectennas and relays this opens outclass
+		# Stellar Power first: the swarm-scale radiator level, rectennas and relays this opens outclass
 		# that whole rung, and without the prerequisite they could be reached ahead of it, leaving
 		# the rung nothing to do.  The node moves a column right, and it and the eight that
 		# moved with it are divided by TIER_COST_GROWTH so each still costs what it did.

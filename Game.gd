@@ -1273,7 +1273,7 @@ func _planet_free_mc(planet: String) -> float:
 
 # ── Waste heat / thermodynamics ───────────────────────────────────────────────
 ## Every watt the civilisation uses ends as heat that must be radiated to the cold
-## universe.  Radiating capacity is a manual/biosphere base plus Thermal Radiators, and
+## universe.  Radiating capacity is a manual/biosphere base plus the radiators built, and
 ## rises as cosmic expansion cools the sink.  Power drawn beyond it is curtailed (you can't
 ## use energy you can't shed), so megastructures like the Dyson swarm demand radiators.
 const BASE_RADIATOR_W: float   = 8.0e12    # heat the base grid+biosphere sheds unaided (8 TW)
@@ -7398,7 +7398,7 @@ func _next_level_name(building_name: String) -> String:
 ##
 ## A generated tier needs its level's research AND the base building's own unlock.  It used to be
 ## the level's research alone, so a tier II came open with precision_manufacturing whatever its
-## base was gated on: an Orbital Power Grid II, an Orbital Compute Core II or a Radiator Swarm II
+## base was gated on: an Orbital Power Grid II, an Orbital Compute Core II or a Swarm Relay Network II
 ## could be built before the research that opens the building at all.
 func _unmet_requirement(def: Dictionary) -> String:
 	var base_req: String = str(BuildingUnlocks.BUILDING_UNLOCK_REQUIREMENTS.get(

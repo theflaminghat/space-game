@@ -225,7 +225,7 @@ tenth under the Flywheel Array (raised to a tenth over it, with no copper, in ex
 a rocky world), and the Orbital Rectenna and Power Relay Satellite on the Orbital Power Grid's
 node. The Grid now opens with `megastructure_materials`. It is the step between the 20–25 GW
 rectennas and relays and the swarm-scale links, and `megastructure_materials` requires Stellar
-Power (`stellar_energy_harvesting`), so the swarm-scale radiators and links can no longer be
+Power (`stellar_energy_harvesting`), so the swarm-scale radiator level and links can no longer be
 reached ahead of that rung. That moved nine nodes a column right. Each one's authored cost is
 divided by `TIER_COST_GROWTH`, so it costs exactly what it did.
 
@@ -281,8 +281,9 @@ checks each triangle against its normals rather than assuming. `verify_blur_ring
 ## 3. Economy
 
 **Buildings** (`buildings.gd`) are authored as fleet-scale entries, then divided by `units` and
-lifted by `Units.MASS_SCALE` into single structures, then tiered (I/II/III) by `LEVEL_*`. The
-expanded catalogue comes from `BuildingData.all()`; `Game._bdef_cache` indexes it by name.
+lifted by `Units.MASS_SCALE` into single structures, then tiered (I/II/III) by `LEVEL_*`, or up
+to V on a ladder of its own (below). The expanded catalogue comes from `BuildingData.all()`;
+`Game._bdef_cache` indexes it by name.
 
 Keys a building may carry: `production`, `consumption` (fuel drawn from the world's inventory),
 `storage`, `mc_capacity`, `radiator_capacity`, `beam_send`/`beam_recv`, `habitat`, `detection`,
@@ -306,6 +307,37 @@ Observatory and Battery Bank is retired. Each opens with `autonomous_factories`,
 the Automated Mine, the Factory, the Data Center, the Radio Telescope Array or the Orbital Battery
 does the same job for less per tonne. Tier II of each stays, because it is the chip-free option
 before Microprocessors. `verify_retired_tiers` covers both rules.
+
+**A ladder of its own: the Orbital Radiator Array.** There were three radiators: the Thermal
+Radiator (4 GW), the Orbital Radiator Array (4e14 W, to 4.9e15 at III) and the Radiator Swarm
+(2e21 W, to 2.45e22). Nothing filled the 400 000× gap between the last two, so a grid whose beam
+link held it anywhere in between had a hundred thousand Arrays to build or one structure sized for
+a swarm. The Swarm is gone and the Array climbs its own ladder instead. An authored entry may
+carry `"levels"` (up to five, the length of `LEVEL_SUFFIX`), `"level_output_mult"` in place of
+`LEVEL_OUTPUT_MULT`, and `"tier_research"`, the node each level needs, in place of
+`LEVEL_RESEARCH`. The bill still grows by `LEVEL_COST_MULT`. `all()` strips the three (with
+`build_levels`, together `LADDER_KEYS`) from every generated entry. The Array has five levels at
+100× each: 4e14, 4e16, 4e18, 4e20 and 4e22 W. Levels II and III ride the shared tier nodes;
+IV needs Megastructure Materials, the node that opens the swarm-scale links, and V Megastructure
+Fabrication. Five level IVs shed an inner swarm panel and about two dozen level Vs a full ring,
+where it took 39 Radiator Swarm IIIs. `BuildingData.RENAMES` loads every Radiator Swarm tier as an
+Array V, by full name, since the base-name rule would carry the suffix across. Level V sheds at
+least what each Swarm tier did. The research panel and the encyclopedia list the levels a node
+opens on such a ladder (`BuildingData.tiers_opened_by`). The shared "every structure at 3.5×"
+line gets a second line for the Array's step.
+
+Two things had to change to make room. `all()` retired every tier above `LEVEL_COUNT` unless the
+entry said otherwise, which would have made IV and V unbuildable; the default is now the building's
+own level count. And a lane drew only level I of its building, because it counted the exact name.
+That was already true of every tiered orbital structure: an Orbital Habitat II stood in orbit
+undrawn. It would have made the Array's working levels invisible. `Planet.lane_count` sums
+every level for the planets and the belt, and `infra_slot_world_pos` maps a tier to its
+building's lane.
+
+The Thermal Radiator is a field on the ground, so it is offered on rocky worlds only.
+`Game._fits_body` also refuses it elsewhere for automation rules. Copies an older save built on
+the Sun, a gas giant or the belt keep standing and keep their lane. `verify_radiator_ladder`
+covers all of this.
 
 ### A mine lifts the rock around the deposit
 
@@ -1824,8 +1856,8 @@ size in Blender changes nothing. The instance basis carries that scale and **not
 body's scale any more** — a structure is a fixed fraction of what it orbits, which is what keeps
 it inside a gap that is also a fraction of what it orbits.
 
-**The cap is what buys the inner system its room.** Twenty-one lanes a structure-and-a-third apart
-is a band 20 steps wide, and around the Sun that band has to fit between the Dyson swarm at 4.39 and
+**The cap is what buys the inner system its room.** Twenty lanes a structure-and-a-third apart
+is a band 19 steps wide (it was twenty-one until the Radiator Swarm's lane went), and around the Sun that band has to fit between the Dyson swarm at 4.39 and
 Mercury's perihelion at 8.58. Capping the star's hardware rather than everyone's lets the
 fraction be three times what it could otherwise be: Earth's structures are 0.0485 world units
 across rather than 0.0156, and the Sun's are the same 0.060 as Jupiter's.

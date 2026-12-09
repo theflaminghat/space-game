@@ -178,19 +178,17 @@ const INFRA_LANES := [
 	# Heat: the other half of any large power economy.
 	{"type": "Orbital Radiator Array","order": 15, "color": Color(1.00, 0.70, 0.35),
 		"mesh": "radiator", "texture": "res://models/orbital_radiator_array_albedo.png"},
-	{"type": "Radiator Swarm",        "order": 16, "color": Color(1.00, 0.62, 0.30),
-		"mesh": "rad_swarm", "texture": "res://models/orbital_radiator_swarm_albedo.png"},
 	# Storage.
-	{"type": "Superconducting Storage Ring", "order": 17, "color": Color(0.62, 0.90, 0.80),
+	{"type": "Superconducting Storage Ring", "order": 16, "color": Color(0.62, 0.90, 0.80),
 		"mesh": "sc_ring", "ground": true,
 		"texture": "res://models/orbital_storage_ring_albedo.png"},
-	{"type": "Orbital Ring Store",    "order": 18, "color": Color(0.55, 0.85, 0.78),
+	{"type": "Orbital Ring Store",    "order": 17, "color": Color(0.55, 0.85, 0.78),
 		"mesh": "ring_store", "texture": "res://models/orbital_ring_store_albedo.png"},
 	# People.
-	{"type": "Orbital Habitat",       "order": 19, "color": Color(0.70, 0.95, 0.65), "mesh": "habitat"},
+	{"type": "Orbital Habitat",       "order": 18, "color": Color(0.70, 0.95, 0.65), "mesh": "habitat"},
 	# Thinking: the densest compute there is, flown where cooling is free.  Outermost, as the
 	# newest lane: putting it anywhere else moves every lane outside it.
-	{"type": "Orbital Compute Core",  "order": 20, "color": Color(0.45, 0.90, 0.90), "mesh": "compute_core"},
+	{"type": "Orbital Compute Core",  "order": 19, "color": Color(0.45, 0.90, 0.90), "mesh": "compute_core"},
 	# Industry and its stores, flown out to a build site that has no ground.
 	{"type": "Orbital Construction Station", "order": 4, "color": Color(0.85, 0.88, 0.95),
 		"mesh": "station", "texture": "res://models/orbital_construction_station_albedo.png"},
@@ -1172,6 +1170,8 @@ func _infra_mesh(kind: String) -> Mesh:
 ## mirror is now ONE sail a hundred times that across: a piece of satellite hardware the width
 ## of a star.  It is built as a plain spherical cap instead — see "The Shkadov mirror" below.
 ## res://models/orbital_shkadov.glb and its two maps are no longer loaded by anything.
+## Nor is res://models/orbital_radiator_swarm.glb: the Radiator Swarm became the Orbital Radiator
+## Array's top levels, which fly in the Array's lane, and the lanes outside its old one moved in.
 const LANE_MODELS := {
 	"battery": "res://orbital_battery.glb",
 	"compute_core": "res://orbital_compute_core.glb",
@@ -1181,7 +1181,6 @@ const LANE_MODELS := {
 	"habitat": "res://orbital_habitat.glb",
 	"laser":   "res://orbital_laser.glb",
 	"lifter":  "res://stellar_lifter.glb",
-	"rad_swarm": "res://models/orbital_radiator_swarm.glb",
 	"radiator": "res://models/orbital_radiator_array.glb",
 	"rect_grid": "res://models/orbital_rectenna_grid.glb",
 	"rectenna": "res://models/orbital_rectenna.glb",
@@ -1635,6 +1634,24 @@ static func infra_orbit_normal(incl: float) -> Vector3:
 	return Vector3(0.0, -cos(incl), sin(incl))
 
 
+## How many structures lane `lane_type` draws over `body`: every level of the building, not only
+## level I.  It read the exact name, so an Orbital Habitat II stood in orbit undrawn, and the
+## Orbital Radiator Array's levels IV and V — where a swarm's radiating is done — would have been
+## invisible.  The asteroid belt counts its lanes the same way.
+static func lane_count(game: Node, body: String, lane_type: String) -> int:
+	var names: Array = BuildingData.tiers(lane_type)
+	if names.is_empty():
+		names = [lane_type]
+	var n: int = 0
+	for t: String in names:
+		n += int(game._count_building(body, t))
+	return n
+
+## The lane a structure flies in: its building's, whatever level it is.
+static func lane_type_of(building_name: String) -> String:
+	return str(BuildingData.find(building_name).get("base_name", building_name))
+
+
 ## Poll how many of each orbital structure the planet has (throttled) and lay the visible
 ## instances out evenly around their lane, advancing the shared lane angle each frame.
 func _update_infra(delta: float) -> void:
@@ -1673,7 +1690,7 @@ func _update_infra(delta: float) -> void:
 				float(lane["phase"]) + float(lane["motion"]) * sim_delta, TAU)
 		if repoll and game and game.has_method("_count_building"):
 			mm.visible_instance_count = mini(
-				int(game._count_building(pname, str(lane["type"]))), INFRA_MAX_PER_LANE)
+				lane_count(game, pname, str(lane["type"])), INFRA_MAX_PER_LANE)
 		var count: int = mm.visible_instance_count
 		if count <= 0:
 			continue
@@ -1706,8 +1723,9 @@ func infra_slot_world_pos(type_name: String, index: int, total: int) -> Vector3:
 	# into the middle of the Sun.  The lanes are laid out the same whenever they are built.
 	if _infra.is_empty() and is_inside_tree():
 		_create_infra_lanes()
+	var lane_type: String = lane_type_of(type_name)
 	for lane: Dictionary in _infra:
-		if str(lane["type"]) != type_name:
+		if str(lane["type"]) != lane_type:
 			continue
 		var n: int = maxi(total, 1)
 		var r: float = float(lane["radius"])

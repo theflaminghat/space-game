@@ -811,6 +811,18 @@ func _format_unlocks(node: ResearchNode) -> String:
 		lines.append("  • every structure, at %.1f× output for %.1f× cost"
 			% [pow(BuildingData.LEVEL_OUTPUT_MULT, float(level)),
 				pow(BuildingData.LEVEL_COST_MULT, float(level))])
+		# A building on its own ladder takes this level at its own rate.
+		for b: Dictionary in BuildingData.own_ladders():
+			var tr: Array = b.get("tier_research", BuildingData.LEVEL_RESEARCH)
+			if level < tr.size() and str(tr[level]) == node.id:
+				lines.append("  • the %s at %.0f× output" % [str(b["name"]),
+					pow(BuildingData.level_output_mult(b), float(level))])
+	# A level of one building's own ladder, which the shared line above does not cover.
+	var own: Array = BuildingData.tiers_opened_by(node.id)
+	if not own.is_empty():
+		lines.append("Enables building levels:")
+		for t: String in own:
+			lines.append("  • " + t)
 
 	# Manufacturing recipes gated behind this node
 	var recipes: Array[String] = []

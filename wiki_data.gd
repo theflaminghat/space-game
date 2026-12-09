@@ -570,6 +570,9 @@ static func _research_page(id: String, game: Node) -> String:
 	var lvl: int = BuildingData.LEVEL_RESEARCH.find(n.id)
 	if lvl > 0:
 		fx.append("Unlocks level %d of every building with levels (%s)" % [lvl + 1, _link("Mechanics", "tiers", "Building levels")])
+	for tier: String in BuildingData.tiers_opened_by(n.id):
+		var tdef: Dictionary = BuildingData.find(tier)
+		fx.append("Unlocks level %d of the %s" % [int(tdef.get("level", 1)), _building_link(str(tdef.get("base_name", tier)))])
 	for r: Dictionary in RecipeData.RECIPES:
 		if str(r.get("requires", "")) == n.id:
 			fx.append("Unlocks the recipe %s" % _recipe_link(str(r["name"])))
@@ -745,6 +748,15 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			for i in range(1, BuildingData.LEVEL_RESEARCH.size()):
 				lr.append("level %d: %s" % [i + 1, _research_link(str(BuildingData.LEVEL_RESEARCH[i]))])
 			t += _li("Research gates: " + "; ".join(lr) + ".")
+			# The buildings on a ladder of their own: how many levels, at what step, behind what.
+			for b: Dictionary in BuildingData.own_ladders():
+				var gates: Array = []
+				var tr: Array = b.get("tier_research", BuildingData.LEVEL_RESEARCH)
+				for i in range(1, tr.size()):
+					gates.append("level %d: %s" % [i + 1, _research_link(str(tr[i]))])
+				t += _li("The %s has %d levels, each yielding %s× the one below for %s× the cost. Research gates: %s." % [
+					_building_link(str(b["name"])), int(b.get("levels", BuildingData.LEVEL_COUNT)),
+					_n(BuildingData.level_output_mult(b)), _n(BuildingData.LEVEL_COST_MULT), "; ".join(gates)])
 			t += _li("Upgrading a standing copy costs the difference in materials between the two levels and half the new level's construction work. The old structure keeps working until the retrofit completes.")
 		"population":
 			t += _p("Each inhabited world grows logistically toward its own carrying capacity at %s %% a year (times policy)." % _n(float(g.POP_GROWTH_PER_YEAR) * 100.0))

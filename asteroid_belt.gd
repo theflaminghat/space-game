@@ -288,7 +288,7 @@ func _update_infra(delta: float) -> void:
 		lane["phase"] = fposmod(float(lane["phase"]) + float(lane["motion"]) * delta_days, TAU)
 		if repoll and game and game.has_method("_count_building"):
 			mm.visible_instance_count = mini(
-				int(game._count_building(BODY_NAME, str(lane["type"]))), INFRA_MAX_PER_LANE)
+				Planet.lane_count(game, BODY_NAME, str(lane["type"])), INFRA_MAX_PER_LANE)
 		var count: int = mm.visible_instance_count
 		for i in range(count):
 			mm.set_instance_transform(i, infra_transform(lane, i, count))

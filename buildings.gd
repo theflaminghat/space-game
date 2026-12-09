@@ -66,6 +66,13 @@ class_name BuildingData
 ## it — the Mine, Workshop, Research Lab, Observatory and Battery Bank, all at tier III.
 ##
 ## A tier needs BOTH its level research and the base building's own unlock (Game._unmet_requirement).
+##
+## A building whose job spans more than three tiers at 3.5x reach can carry its own ladder.
+## "levels": N (up to LEVEL_SUFFIX's five) sets how many tiers it has, "level_output_mult" what
+## each one yields over the one below in place of LEVEL_OUTPUT_MULT, and "tier_research" the node
+## each level needs, indexed by level - 1, in place of LEVEL_RESEARCH.  The bill still grows by
+## LEVEL_COST_MULT.  The Orbital Radiator Array is the one that does: the heat it has to shed runs
+## from a fusion grid to a whole Dyson swarm, nine orders of magnitude, and one building covers it.
 const LEVEL_COUNT:       int   = 3
 const LEVEL_COST_MULT:   float = 3.0
 const LEVEL_OUTPUT_MULT: float = 3.5
@@ -73,6 +80,36 @@ const LEVEL_SUFFIX:      Array = ["", " II", " III", " IV", " V"]
 ## One research node per tier, shared by every building — a single breakthrough scales the
 ## whole industrial base rather than gating each structure separately.
 const LEVEL_RESEARCH: Array = ["", "precision_manufacturing", "autonomous_factories"]
+## Authored keys that shape the ladder and mean nothing on a generated tier: all() strips them.
+const LADDER_KEYS: Array = ["levels", "build_levels", "level_output_mult", "tier_research"]
+
+## What each level of `b` yields over the one below: its own "level_output_mult", or the shared one.
+static func level_output_mult(b: Dictionary) -> float:
+	return float(b.get("level_output_mult", LEVEL_OUTPUT_MULT))
+
+## The authored entries that climb their own ladder rather than the shared one.
+static func own_ladders() -> Array:
+	var out: Array = []
+	for b: Dictionary in BUILDINGS:
+		if b.has("tier_research") or b.has("level_output_mult"):
+			out.append(b)
+	return out
+
+## The tiers that `research_id` opens through a building's own ladder, by catalogue name — what
+## the shared LEVEL_RESEARCH line on a research node does not cover.  "megastructure_materials" →
+## ["Orbital Radiator Array IV"].
+static func tiers_opened_by(research_id: String) -> Array:
+	var out: Array = []
+	for b: Dictionary in all():
+		if int(b.get("level", 1)) <= 1 or not bool(b.get("buildable", true)):
+			continue
+		if str(b.get("level_research", "")) != research_id:
+			continue
+		if LEVEL_RESEARCH.has(research_id):
+			continue   # the shared line, which the node already describes as "every structure"
+		out.append(str(b["name"]))
+	return out
+
 ## The microchip grade each tier is built from.  A structure whose level-1 cost lists "Microchip"
 ## has that entry SUBSTITUTED for the chip of its tier, so levelling the industrial base means
 ## standing up a fabrication line for the better chip first — the research that unlocks the chip
@@ -92,9 +129,10 @@ const LEVEL_SCALAR_KEYS: Array = ["mc_capacity", "farm_capacity", "ranch_capacit
 	"mirror_coverage", "disassembly_rate"]
 
 # ── Renamed and replaced structures ──────────────────────────────────────────
-## Old name → the name a save written before the change should load it as.  Base names only:
-## every tier goes with its base (renamed_building), so "AI Research Hub II" comes back as
-## "Orbital Compute Core II" and keeps the output it was built at.
+## Old name → the name a save written before the change should load it as.  A base name takes
+## every tier with it (renamed_building), so "AI Research Hub II" comes back as "Orbital Compute
+## Core II" and keeps the output it was built at.  A full tier name is looked up first and wins,
+## for a line whose levels do not map one for one.
 const RENAMES: Dictionary = {
 	"Compute Core":  "Data Center",
 	"Biomass Grid":  "Biomass Burner",   # 1945 grids → real power plants
@@ -106,6 +144,13 @@ const RENAMES: Dictionary = {
 	# Replaced by its orbital successor one for one, at the same compute: a save keeps every
 	# FLOP it had, now flying overhead instead of standing on the ground.
 	"AI Research Hub": "Orbital Compute Core",
+	# Folded into the Orbital Radiator Array's ladder.  Every tier by its FULL name, because the
+	# base-name rule would carry the suffix across ("Radiator Swarm II" → "... Array II", a
+	# hundred-thousandth of it).  Level V sheds 4e22 W, at least what each swarm tier did (2e21,
+	# 7e21, 2.45e22), so a save loses none of the heat it could radiate.
+	"Radiator Swarm":     "Orbital Radiator Array V",
+	"Radiator Swarm II":  "Orbital Radiator Array V",
+	"Radiator Swarm III": "Orbital Radiator Array V",
 }
 
 ## What a building an older save names is called now: itself when nothing renamed it.
@@ -246,10 +291,12 @@ static func all() -> Array:
 			lv1["level"] = 1
 			lv1["base_name"] = str(b["name"])
 			lv1["level_research"] = ""
-			lv1.erase("levels")
-			lv1.erase("build_levels")
+			for k: String in LADDER_KEYS:
+				lv1.erase(k)
 			_expanded.append(lv1)
-			var buildable_to: int = int(b.get("build_levels", LEVEL_COUNT))
+			# Every tier it has, unless it says otherwise.  This was LEVEL_COUNT, which retired
+			# levels IV and V of a building authored with five.
+			var buildable_to: int = int(b.get("build_levels", _levels_for(b)))
 			for lv in range(2, _levels_for(b) + 1):
 				var tier: Dictionary = _scaled(b, lv)
 				if lv > buildable_to:
@@ -283,13 +330,14 @@ static func _levels_for(b: Dictionary) -> int:
 static func _scaled(base: Dictionary, level: int) -> Dictionary:
 	var d: Dictionary = base.duplicate(true)
 	var cost_f: float = pow(LEVEL_COST_MULT,   float(level - 1))
-	var out_f:  float = pow(LEVEL_OUTPUT_MULT, float(level - 1))
+	var out_f:  float = pow(level_output_mult(base), float(level - 1))
 	d["name"] = str(base["name"]) + str(LEVEL_SUFFIX[mini(level - 1, LEVEL_SUFFIX.size() - 1)])
 	d["base_name"] = str(base["name"])
 	d["level"] = level
-	d["level_research"] = str(LEVEL_RESEARCH[mini(level - 1, LEVEL_RESEARCH.size() - 1)])
-	d.erase("levels")
-	d.erase("build_levels")
+	var ladder: Array = base.get("tier_research", LEVEL_RESEARCH)
+	d["level_research"] = str(ladder[mini(level - 1, ladder.size() - 1)])
+	for k: String in LADDER_KEYS:
+		d.erase(k)
 	d.erase("min_count")   # the "always keep one running" floor belongs to the base tier only
 	var costs: Dictionary = d.get("cost", {})
 	for k: String in costs:
@@ -380,7 +428,7 @@ const DESCRIPTIONS: Dictionary = {
 	"Automated Factory": "Lights-out robotic plant; the densest source of factory capacity.",
 	"Orbital Laser": "Directed-energy array. With one standing on any world, the star map can fire light-speed pulses at other star systems, and inbound asteroids, relativistic missiles and berserker swarms can be destroyed on approach at the cost of one shot from the energy reserve. Laser strikes against human worlds cannot be intercepted.",
 	"Orbital Compute Core": "Server modules flown in orbit, each cooled by its own radiators straight to the cold of space. The densest compute a civilisation can put up; enough of them rival the population's own thinking. Built in orbit, so it stands over any world, out in the belt or in solar orbit.",
-	"Thermal Radiator": "Field of high-emissivity panels that sheds waste heat to space. Raises radiating capacity; power drawn beyond radiating capacity is curtailed.",
+	"Thermal Radiator": "Field of high-emissivity panels on the ground of a rocky world that sheds waste heat to space. Raises radiating capacity; power drawn beyond radiating capacity is curtailed.",
 	"Farm": "Open fields. Adds farm capacity; the crop is chosen as a recipe in the Production tab. Requires weather, so rocky bodies only.",
 	"Ranch": "Pens, pasture and handling. Adds ranch capacity, which livestock recipes draw on; the animal is chosen as a recipe.",
 	"Hydroponics Bay": "Sealed growing racks under lamps. Farm capacity without soil or sky. Draws power from the energy reserve every day.",
@@ -389,9 +437,8 @@ const DESCRIPTIONS: Dictionary = {
 	"Microwave Uplink": "Phased-array transmitter. Adds sending capacity to the power-beam network.",
 	"Orbital Rectenna": "Receiving aperture in orbit, where no atmosphere scatters the beam. Adds receiving capacity.",
 	"Power Relay Satellite": "Mirror-and-array platform with superconducting busbars. Adds sending capacity.",
-	"Orbital Radiator Array": "Free-flying radiator panels in high orbit, sized for a fusion-scale economy.",
+	"Orbital Radiator Array": "Free-flying radiator panels in high orbit. Each level sheds a hundred times the heat of the one below, from a fusion grid at level I to a finished Dyson swarm at level V.",
 	"Orbital Power Grid": "Receiving and relaying constellation around one world. Adds both sending and receiving capacity.",
-	"Radiator Swarm": "Radiator films co-orbiting the Dyson swarm, sized to shed a stellar economy's waste heat.",
 	"Stellar Rectenna Grid": "Receiving aperture at planetary-orbit scale, sized to land a Dyson swarm's output.",
 	"Swarm Relay Network": "Phased transmitting apertures strung between the swarm's collectors and the worlds that use the power.",
 	"Orbital Ring Store": "Superconducting loop of orbital diameter, holding current indefinitely. Stellar-scale energy storage.",
@@ -772,9 +819,14 @@ const BUILDINGS := [
 	# waste heat to space.  "radiator_capacity" (W) adds to how much power the grid can draw
 	# before it runs radiating-limited and its output is curtailed — essential once a Dyson
 	# swarm's tens of terawatts arrive.  Steel structure, ceramic-coated emitter surface.
+	#
+	# A field stands on GROUND, so only a rocky world has anywhere to put one: a gas giant has no
+	# surface, the Sun has nothing to stand on, and the belt is rubble.  Radiating there is the
+	# Orbital Radiator Array's job.  Copies an older save built on those keep standing and keep
+	# working, and Planet.INFRA_LANES still flies them, because a save is not rewritten.
 	{"name": "Thermal Radiator",
 		"category": "support",
-		"allowed_types": ["rocky", "gas_giant", "star", "belt"],
+		"allowed_types": ["rocky"],
 		"cost": {"Steel": 1_200_000, "Ceramic": 400_000, "Cu": 100_000, "energy": 200_000},
 		"production": {},
 		"radiator_capacity": 4.0e12},   # +4 TW of heat-shedding capacity
@@ -885,20 +937,41 @@ const BUILDINGS := [
 
 	# ── Orbital-scale infrastructure ──────────────────────────────────
 	# The rung between a planet and a star.  A mature fusion grid runs ~1e15 W, which needs
-	# 37 000 Thermal Radiators to shed and has no receiver to match at all — while the swarm-
-	# class structures below start at 2e21 and are absurd until a swarm actually exists.  These
-	# two fill a gap of eleven orders of magnitude that the player would otherwise cross one
-	# gigawatt at a time.
+	# 250 000 Thermal Radiators to shed and has no receiver to match at all — while the swarm-
+	# class links below start at 2e21 and are absurd until a swarm actually exists.  These two
+	# fill the gap between the gigawatt hardware above and the swarm, which the player would
+	# otherwise cross a few gigawatts at a time.
 
-	# Orbital Radiator Array — free-flying panels in high orbit, shedding a fusion economy's
-	# waste heat where there is no atmosphere to carry it and no night to wait for.
+	# Orbital Radiator Array — free-flying panels in high orbit, shedding waste heat where there
+	# is no atmosphere to carry it and no night to wait for.  Thermodynamics, not collection, is
+	# what caps a Dyson economy: every joule used has to leave again as heat or the grid cooks.
+	#
+	# The ONE orbital radiator, from a fusion grid to a finished swarm.  There used to be a second,
+	# the Radiator Swarm at 2e21 W, and between the Array's top tier (4.9e15) and it lay a gap of
+	# four hundred thousand times that nothing filled: a link throttled anywhere in it had either
+	# a hundred thousand Arrays to build or one swarm-class structure sized for something else.
+	# Now the Array climbs its own ladder — five levels, each shedding a HUNDRED times the one
+	# below for the usual three times the bill (see "level_output_mult" at the top):
+	#     I    4e14 W   fusion grid              Stellar Power
+	#     II   4e16                              precision_manufacturing (shared)
+	#     III  4e18     a link of Grids          autonomous_factories (shared)
+	#     IV   4e20     the first swarm panels   Megastructure Materials, with the swarm-scale links
+	#     V    4e22     a finished ring, ~24     Megastructure Fabrication
+	# A full ring (~9.5e23 W) takes about two dozen at level V, where it took 39 Radiator Swarm
+	# IIIs; a single 2e21 panel about five at level IV, where it took one Radiator Swarm.  A save
+	# that built Radiator Swarms loads them as level V (BuildingData.RENAMES), which sheds at least
+	# what each of them did.
 	{"name": "Orbital Radiator Array",
 		"category": "support",
 		"allowed_types": ["rocky", "gas_giant", "star", "belt"],
 		"cost": {"Steel": 900_000, "Ceramic": 400_000, "Graphene": 120_000,
 			"Superconductor": 60_000, "energy": 900_000},
 		"production": {},
-		"radiator_capacity": 4.0e14},
+		"radiator_capacity": 4.0e14,
+		"levels": 5,
+		"level_output_mult": 100.0,
+		"tier_research": ["", "precision_manufacturing", "autonomous_factories",
+			"megastructure_materials", "megastructure_fabrication"]},
 
 	# Orbital Power Grid — a receiving and relaying constellation around one world, the step
 	# between a rectenna farm and an aperture that can catch a fraction of a star.
@@ -913,25 +986,15 @@ const BUILDINGS := [
 
 
 	# ── Stellar-scale infrastructure ──────────────────────────────────
-	# A finished swarm delivers ~9.5e23 W.  Nothing built a gigawatt at a time can radiate,
-	# catch or hold that: it would take 2e14 Thermal Radiators, which is not a build order but
-	# a wall.  These four are the swarm's counterparts — structures of the same class as the
-	# collectors themselves, sized so a complete ring needs a few hundred of each rather than
-	# a few hundred trillion.  They are the reason a Dyson swarm is a PROJECT and not a button.
+	# A finished swarm delivers ~9.5e23 W.  Nothing built a gigawatt at a time can catch, move
+	# or hold that: it would take 2e14 Ground Rectennas, which is not a build order but a wall.
+	# These are the swarm's counterparts — structures of the same class as the collectors
+	# themselves, sized so a complete ring needs a few hundred of each rather than a few hundred
+	# trillion.  They are the reason a Dyson swarm is a PROJECT and not a button.  (Shedding its
+	# heat is the Orbital Radiator Array's top levels, above.)
 	#
-	# All four are built from the exotic materials the late tree unlocks; that is what those
-	# recipes were always for.
-
-	# Radiator Swarm — films co-orbiting the collectors, dumping the waste heat of everything
-	# the civilisation does.  Thermodynamics, not collection, is what caps a Dyson economy:
-	# every joule you use has to leave again as heat or you cook.
-	{"name": "Radiator Swarm",
-		"category": "support",
-		"allowed_types": ["rocky", "gas_giant", "star", "belt"],
-		"cost": {"Graphene": 12_000_000, "CarbonNanotube": 8_000_000, "Aerogel": 5_000_000,
-			"Steel": 20_000_000, "energy": 40_000_000},
-		"production": {},
-		"radiator_capacity": 2.0e21},
+	# They are built from the exotic materials the late tree unlocks; that is what those recipes
+	# were always for.
 
 	# Stellar Rectenna Grid — receiving aperture at planetary-orbit scale.  A ground station
 	# measured in kilometres cannot land a fraction of a percent of a star.

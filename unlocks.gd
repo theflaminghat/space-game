@@ -42,13 +42,13 @@ const BUILDING_UNLOCK_REQUIREMENTS := {
 	# Orbital apertures need the routing techniques that come with Stellar Power.
 	"Orbital Rectenna": "stellar_energy_harvesting",
 	"Power Relay Satellite": "stellar_energy_harvesting",
-	# The orbital rung between planetary hardware and swarm-class megastructures.
+	# The orbital radiator, from a fusion grid to the whole swarm.  Its levels IV and V need
+	# Megastructure Materials and Fabrication on top of this (its "tier_research" in buildings.gd).
 	"Orbital Radiator Array": "stellar_energy_harvesting",
 	# A step after the rectennas and relays, so they have a rung of their own before a 2 PW link
 	# outclasses them, and the step before the swarm-scale links outclass it in turn.
 	"Orbital Power Grid":     "megastructure_materials",
 	# Stellar-scale counterparts to the swarm itself — nothing smaller can service it.
-	"Radiator Swarm":        "megastructure_materials",
 	"Stellar Rectenna Grid": "megastructure_materials",
 	"Swarm Relay Network":   "megastructure_materials",
 	"Orbital Ring Store":    "megastructure_materials",
