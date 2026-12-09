@@ -9,7 +9,8 @@ extends SceneTree
 ## nothing filled.  The Swarm is gone, and the Array climbs a ladder of its own instead.
 ##
 ## What has to hold:
-##   the Radiator Swarm is nowhere: catalogue, unlocks, encyclopedia, sandbox, lanes, lane models
+##   the Radiator Swarm is nowhere: catalogue, unlocks, encyclopedia, sandbox, lanes, lane models,
+##     and its model and the script that built it are deleted
 ##   the lane orders still run 0..n-1 once each, which Planet.infra_band_outer reads the edge off
 ##   the Thermal Radiator is offered only on a rocky world, and try_build refuses it anywhere else
 ##   the Array has five levels, all buildable: 100x the radiating of the level below for 3x the
@@ -69,6 +70,9 @@ func _run() -> void:
 		check(str(spec["type"]) != OLD, "nor in the lanes")
 		orders.append(int(spec["order"]))
 	check(not P.LANE_MODELS.has("rad_swarm"), "nor in the lane models")
+	for f: String in ["res://models/orbital_radiator_swarm.glb", "res://models/orbital_radiator_swarm_albedo.png",
+			"res://models/orbital_radiator_swarm_normal.png", "res://tools/radiator_swarm.py"]:
+		check(not FileAccess.file_exists(f), "nor on disk: %s" % f)
 	orders.sort()
 	var want_orders: Array = []
 	for i in range(P.INFRA_LANES.size()):

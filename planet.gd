@@ -1170,8 +1170,8 @@ func _infra_mesh(kind: String) -> Mesh:
 ## mirror is now ONE sail a hundred times that across: a piece of satellite hardware the width
 ## of a star.  It is built as a plain spherical cap instead — see "The Shkadov mirror" below.
 ## res://models/orbital_shkadov.glb and its two maps are no longer loaded by anything.
-## Nor is res://models/orbital_radiator_swarm.glb: the Radiator Swarm became the Orbital Radiator
-## Array's top levels, which fly in the Array's lane, and the lanes outside its old one moved in.
+## The Radiator Swarm's lane and model are gone altogether: it became the Orbital Radiator Array's
+## top levels, which fly in the Array's lane, and the lanes outside its old one moved in.
 const LANE_MODELS := {
 	"battery": "res://orbital_battery.glb",
 	"compute_core": "res://orbital_compute_core.glb",
