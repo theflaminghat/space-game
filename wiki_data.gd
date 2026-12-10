@@ -884,7 +884,7 @@ static func _mechanics_page(key: String, game: Node) -> String:
 				Units.format_si(TradeData.PRE_SWARM_POWER_W, "W"), Units.format_si(TradeData.FULL_SWARM_POWER_W, "W")])
 			t += _li("Hostile civilisations, and any at war with this one, refuse every proposal. An accepted trade sets the standing to trading, unless already allied.")
 		"doctrine":
-			t += _p("The standing rule for answering attacks, chosen at the start of a run and changeable in the Automation panel. Retaliation fires crafted %s at the attacker automatically. Every strike the doctrine makes, an answer or a first strike, sends the default number of missiles set in the star map's missile dialog." % _item_link("Missile"))
+			t += _p("The standing rule for answering attacks, chosen at the start of a run and changeable in the Automation panel. Retaliation fires crafted %s at the attacker automatically. Every strike the doctrine makes, an answer or a first strike, sends the default number of missiles set in the star map's missile dialog, and is announced as the doctrine's rather than as an order of yours. Appeasement fires nothing." % _item_link("Missile"))
 			for d: Dictionary in DoctrineData.DOCTRINES:
 				t += _li("[b]%s[/b] — hostile strike rate ×%s; %s; %s; %s." % [
 					str(d["name"]), _n(float(d["provocation"])),

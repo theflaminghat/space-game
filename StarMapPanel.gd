@@ -4063,6 +4063,27 @@ func _target_pos(target_name: String, out: Array) -> bool:
 		return true
 	return false
 
+## Where a flight's track starts: {"sol": true} for one launched from home, which is every mission
+## the player sends directly; {"pos", "resolved"} for a probe replicated at a colony, which departs
+## from THAT star; {} when the colony cannot be placed at all.
+##
+## The map places only the stars it resolves around Sol and the clusters in its patch.  A frontier
+## colony is neither, and the track used to fall back to Sol's — so the late-game swarm, sending
+## from colonies hundreds of light-years out to the clusters beyond them, read as probes pouring
+## out of the Sun.  Game records where each one left from (`origin_pos`), and a flight with no
+## place to start from is not drawn rather than drawn from the wrong one.
+func _mission_source(m: Dictionary) -> Dictionary:
+	var origin := str(m.get("origin", ""))
+	if origin == "":
+		return {"sol": true}
+	var opos: Array = []
+	if _target_pos(origin, opos):
+		return {"pos": opos[0], "resolved": _endpoint_resolved(origin, opos[0])}
+	var known: Array = m.get("origin_pos", [])
+	if known.size() == 3:
+		return {"pos": Vector3(float(known[0]), float(known[1]), float(known[2])), "resolved": false}
+	return {}
+
 ## Whether a mission endpoint is somewhere the eye can actually resolve: a catalogued star
 ## inside STATUS_COLOR_LY of the reference frame.
 ##
@@ -5491,16 +5512,14 @@ func _draw() -> void:
 			continue
 		var dst := _project(_rel(tpos[0]), b, center, px_per_unit)
 		var dst_res: bool = _endpoint_resolved(str(m.get("target", "")), tpos[0])
-		# A probe replicated at a colony departs from THAT star, not from Sol.  Empty origin
-		# means it was launched from home, which is every mission the player sends directly.
+		var src: Dictionary = _mission_source(m)
+		if src.is_empty():
+			continue                       # nowhere to draw it from, and it did not leave the Sun
 		var src_px := sol_px
 		var src_res: bool = _endpoint_resolved("", SolarSystem.sol_position())
-		var origin := str(m.get("origin", ""))
-		if origin != "":
-			var opos: Array = []
-			if _target_pos(origin, opos):
-				src_px = _project(_rel(opos[0]), b, center, px_per_unit)
-				src_res = _endpoint_resolved(origin, opos[0])
+		if not src.has("sol"):
+			src_px = _project(_rel(src["pos"]), b, center, px_per_unit)
+			src_res = bool(src["resolved"])
 		# A colony ship and a self-replicating probe are not the same object and should not
 		# read as the same line.
 		if str(m.get("kind", "colony")) == "vn":

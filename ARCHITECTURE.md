@@ -2436,6 +2436,31 @@ calls `_vn_launch`, so moving the `we_are_bob` hook into `_vn_launch` had quietl
 probe the player sends *by hand* — the one the achievement is named for — from earning it. Both
 paths grant it now; `grant_achievement` is idempotent.
 
+### A colony's probes are drawn from the colony
+
+Late in a run the map showed a stream of probes and missiles leaving the Sun that the player had
+never sent. Nothing was leaving it; two things were being drawn or announced as if they were.
+
+**The probes were the swarm.** Each flight records the colony it left (`origin`), and the map drew
+its track from there — when `_target_pos` could place that colony. It can place only the stars it
+resolves around Sol and the clusters in its patch, and a frontier colony hundreds of light-years
+out is neither, so the track fell back to Sol's position. The swarm's frontier sends mostly to the
+clusters beyond it, which the map *can* place, so the late game drew thousands of lines from the
+Sun to the far clusters. `_vn_launch` now records where it left from as well (`origin_pos`, three
+numbers, which JSON keeps), and `StarMapPanel._mission_source` decides a track's start: Sol for
+an empty origin, the map's own position for a colony it resolves, the recorded one for a colony it
+does not, and *no track* for a flight with neither — never Sol's. A flight from an older save
+has its colony looked up once by `Game._mission_origin_pos`, which `_star_lookup` can do for any
+star including a chunk star, and keeps it on the mission.
+
+**The missiles were the doctrine.** Tit for Tat, the default, answers every strike with a salvo,
+and Pre-emption and Dark Forest open fire on what they detect. `_apply_doctrine` fired through
+`_on_missile_requested` like the dialog does, and that posted the same "Relativistic missiles
+launched" card, so the timeline could not tell a standing order from a command. It passes `why`
+now (`"answer"` or `"first"`) and the card is "Doctrine: missiles launched", naming the doctrine,
+the system and the reason, and saying the Contact Doctrine is set in the Automation panel. What
+the doctrine does is unchanged. `verify_flight_sources` checks both.
+
 ### Interstellar flights fail
 
 The interstellar medium is not empty: roughly one hydrogen atom per cubic centimetre and a dust

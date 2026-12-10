@@ -8712,6 +8712,10 @@ func _vn_launch(target_star: String, from_pos: Vector3, orders: Dictionary = {},
 		# which is halfway across the map from Sol — without this the star map drew every
 		# generation of the swarm as if it had come from home.
 		"origin": from_star,
+		# And WHERE that is.  The map can place only the stars it resolves around Sol and the
+		# clusters in its patch; a frontier colony is neither, so it fell back to drawing the
+		# probe out of the Sun.  Three numbers rather than a Vector3, which a save keeps as text.
+		"origin_pos": [from_pos.x, from_pos.y, from_pos.z] if from_star != "" else [],
 		"mission": mission, "doctrine": str(orders.get("doctrine", contact_doctrine)),
 		"start_year": float(year), "end_year": float(year) + float(plan["years"]),
 		"speed_c": float(plan["peak_beta"]), "gamma": float(plan["peak_gamma"]),
@@ -9911,6 +9915,7 @@ func refresh_star_map() -> void:
 		# probe is a front that keeps going, and the mission decides its colour.
 		var entry: Dictionary = {"target": str(m.get("target", "")), "progress": p,
 			"origin": str(m.get("origin", "")),
+			"origin_pos": _mission_origin_pos(m),
 			"kind": "vn" if bool(m.get("vn", false)) else "colony",
 			"mission": str(m.get("mission", "colonize"))}
 		# Every flight carries its own window so the map can place it per frame off its own
@@ -11221,7 +11226,13 @@ func _has_player_missiles() -> bool:
 ## Fire a relativistic kinetic missile at a star system: crosses at RKKV_BETA and annihilates
 ## whatever force is there on arrival.  Cost scales with distance² (aiming a relativistic mass
 ## across light-years is exacting).
-func _on_missile_requested(star_name: String, gamma_max: float, accel: float, count: int) -> void:
+## `why` is "" for a salvo the player fired, and "answer" or "first" for one the contact doctrine
+## fired on its own: answering a strike, or opening on a civilisation for having been found.  A
+## doctrine's salvo leaves Sol like any other, and was announced exactly like one the player had
+## ordered, so in a late game the timeline filled with launches nobody remembered making.  It
+## now says whose order it was and where to change it.
+func _on_missile_requested(star_name: String, gamma_max: float, accel: float, count: int,
+		why: String = "") -> void:
 	if game_over or star_name == "" or not _has_player_missiles():
 		return
 	var dist: float = _star_distance_ly(star_name)
@@ -11250,12 +11261,33 @@ func _on_missile_requested(star_name: String, gamma_max: float, accel: float, co
 	_chronicle_known_at(star_name, "%s launched at %s. Impact due: %s." % [
 		FactionIntel.weapon_text("missile", launched), star_name,
 		FactionIntel.fmt_year(float(year) + years)])
-	_announce("Relativistic missiles launched",
-		"%d relativistic kinetic missile%s accelerate toward %s at %s. Impact in ~%s." % [
-			launched, "" if launched == 1 else "s", star_name,
-			StarMapPanel.fmt_beta(float(plan["peak_gamma"])), Units.format_si(years, "yr")],
-		"pmissile_%s_%d" % [star_name, year])
+	var flight: String = "%d relativistic kinetic missile%s accelerate toward %s at %s. Impact in ~%s." % [
+		launched, "" if launched == 1 else "s", star_name,
+		StarMapPanel.fmt_beta(float(plan["peak_gamma"])), Units.format_si(years, "yr")]
+	if why == "":
+		_announce("Relativistic missiles launched", flight, "pmissile_%s_%d" % [star_name, year])
+	else:
+		var dname: String = str(DoctrineData.get_doctrine(contact_doctrine).get("name", contact_doctrine))
+		var order: String = ("%s answers the strike from %s." % [dname, star_name]) if why == "answer" \
+			else ("%s fires first on a civilisation for having been found." % dname)
+		_announce("Doctrine: missiles launched",
+			"Standing orders, not a command: %s %s The Contact Doctrine is set in the Automation panel; under Appeasement nothing is fired." % [order, flight],
+			"pmissile_%s_%d" % [star_name, year])
 	refresh_star_map()
+
+## Where a flight launched at a colony left from, as the map needs it: the position recorded at
+## launch, or for a flight from a save that predates that, the colony's star looked up once and
+## kept.  Empty for a flight from Sol, and for a colony no lookup can place — the map then has
+## nowhere to draw it from, which is better than drawing it out of the Sun.
+func _mission_origin_pos(m: Dictionary) -> Array:
+	var origin: String = str(m.get("origin", ""))
+	if origin == "":
+		return []
+	if not m.has("origin_pos"):
+		var s: Dictionary = _star_lookup(origin)
+		var p: Vector3 = s["pos"] if s.has("pos") else Vector3.ZERO
+		m["origin_pos"] = [p.x, p.y, p.z] if s.has("pos") else []
+	return m["origin_pos"]
 
 ## Send a lightweight recon probe to a star.  It travels (relativistically) and, on arrival,
 ## resolves that system's full current infrastructure and alignment — the only way to see past
@@ -11301,7 +11333,7 @@ func _apply_doctrine() -> void:
 			continue                        # the answer is already on its way
 		if _player_item_count("Missile") < 1.0:
 			return                          # empty magazine — the debt stands
-		_on_missile_requested(src, VN_GAMMA, VN_ACCEL, salvo)
+		_on_missile_requested(src, VN_GAMMA, VN_ACCEL, salvo, "answer")
 		# Refused without a word (short of energy for this range): nothing was answered, so
 		# nothing is settled.  Nothing was in flight a moment ago, so one is now only if it left.
 		if not _attack_in_flight(src):
@@ -11330,7 +11362,7 @@ func _apply_doctrine() -> void:
 			continue                        # already being answered, or a strike is on its way
 		if _player_item_count("Missile") < 1.0:
 			return
-		_on_missile_requested(star, VN_GAMMA, VN_ACCEL, salvo)
+		_on_missile_requested(star, VN_GAMMA, VN_ACCEL, salvo, "first")
 		# Striking a peaceful civilisation is a declaration of war: it will not trade or ally.
 		# Only recorded if the missile actually left (the launch can fail for lack of energy).
 		if not hostile and _attack_in_flight(star):
