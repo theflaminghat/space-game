@@ -95,6 +95,7 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "setup_neighbours_total",   "kind": INT, "default": 6},
 	{"key": "setup_neighbours_hostile", "kind": INT, "default": 3},
 	{"key": "contact_doctrine", "custom": true},   # also pushed to the automation panel
+	{"key": "weapon_defaults",  "custom": true},   # clamped, and filled in for older saves
 	# The setup screen's choices themselves, option id -> index, put back into GameSession on
 	# load so a restart after the run ends begins on its terms.  Custom because they live in
 	# GameSession, not here; an older save has none and restarts on the defaults.

@@ -1343,6 +1343,16 @@ page asks for a full report when it comes into view, since a paused game does no
 
 ### Salvos
 
+**How many is one number per weapon.** `Game.weapon_defaults` holds the salvo sent at a system by
+default, per counted weapon (`"Missile"`, `"Berserker"`), and every use of that weapon follows it.
+It is set in the weapon's own launch dialog on the star map ("Default at any system"), which starts
+its count from it, capped at the stock on hand. The contact doctrine sends it too, both when
+answering an attack and when striking first. A doctrine says only *whether* it answers
+(`DoctrineData.answers`), *whom* it strikes first and whether it forgives. It is saved, and an
+older save loads one of each. The weapons themselves are behind one **Fire weapon** button in the
+map's action panel, which opens a chooser over the dialog's backdrop. The chooser holds its target
+the way the dialog does, so a selection moved while it is open does not redirect the shot.
+
 Firing N missiles appends N records to `interstellar_attacks` — they are N real rounds, each
 resolving on arrival. For *drawing*, `refresh_star_map` groups them by what defines a salvo
 (target, kind, launch year, arrival year) into one display entry with a `count`, and the map draws
@@ -3123,6 +3133,15 @@ whose declaration has not reached Sol yet**, and that is what the star map is gi
 system that stopped being yours two centuries ago is still drawn as yours, because that is still
 the last thing anybody heard. The simulation is always truthful; the UI is lagged. The gap is the
 feature.
+
+**What it has become arrives with the news.** When the declaration lands (`_secession_heard`),
+the system is detected and its alignment confirmed, so the map draws it Friendly or Aggressive
+from that moment rather than Unknown: it is a human state, and it says in our languages what it
+is. The same goes for any system a human state settles later. `_note_detected` confirms a
+`_human_settlement`'s alignment on detection, however it was detected, where an alien system
+stays unknown until contact. A state destroyed before the word lands is never shown, and
+`_sync_human_intel` brings an older save's heard secessions and detected human systems into line
+on load.
 
 **The post.** `_colony_news[star]` holds the report in hand (`at`/`pop`/`loyalty`/`gone`) and the
 one still crossing (`tx`/…), both in one record because a late run holds fifteen thousand of

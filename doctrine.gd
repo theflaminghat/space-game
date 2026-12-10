@@ -60,7 +60,10 @@ static func mission_claims(id: String) -> bool:
 ##   provocation  – multiplier on how often hostiles choose to strike the player.  Posture is
 ##                  read from across light-years: a civilisation that shoots first is one worth
 ##                  shooting first.
-##   retaliate    – salvo size sent back per attack received, in missiles.  0 never answers.
+##   answers      – whether an attack received is answered with missiles.  How many is not the
+##                  doctrine's to say: every strike, answered or first, sends the player's default
+##                  missile salvo (Game.weapon_default), the same number the star map's launch
+##                  dialog starts from.
 ##   first_strike – open fire on a system merely for being detected.
 ##   targets      – who a first strike is aimed at: "hostile" (aggressive systems only) or "all"
 ##                  (every detected civilisation except allies).  Only read when first_strike.
@@ -72,35 +75,35 @@ const DOCTRINES: Array = [
 		"name": "Appeasement",
 		"desc": "Never answer an attack. Nothing you build is aimed at anyone, and everyone can see it.",
 		"detail": "Least provocative posture there is, and the cheapest — no magazine to keep. It also means every hostile that decides to fire faces no cost for it.",
-		"provocation": 0.55, "retaliate": 0, "first_strike": false, "forgives": true,
+		"provocation": 0.55, "answers": false, "first_strike": false, "forgives": true,
 	},
 	{
 		"id": "tit_for_tat",
 		"name": "Tit for Tat",
 		"desc": "Never strike first. Answer every attack once, in kind. Stop the moment they do.",
 		"detail": "The strategy that wins repeated games: nice, retaliatory, forgiving, and legible. It cannot be exploited, and it cannot start a war it did not want.",
-		"provocation": 1.0, "retaliate": 1, "first_strike": false, "forgives": true,
+		"provocation": 1.0, "answers": true, "first_strike": false, "forgives": true,
 	},
 	{
 		"id": "grim_trigger",
 		"name": "Grim Trigger",
-		"desc": "Never strike first. Answer the first attack with everything, for ever.",
+		"desc": "Never strike first. Once struck, answer for ever, whatever they do afterwards.",
 		"detail": "Maximum deterrence at the price of any way back: one strike converts you into a permanent enemy of that system, whatever it does afterwards.",
-		"provocation": 0.85, "retaliate": 3, "first_strike": false, "forgives": false,
+		"provocation": 0.85, "answers": true, "first_strike": false, "forgives": false,
 	},
 	{
 		"id": "preemption",
 		"name": "Pre-emption",
 		"desc": "Fire on any hostile system the moment it is detected, before it can decide anything.",
 		"detail": "Removes threats while they are still cheap to remove. It also tells every telescope in range exactly what you are, and they are watching.",
-		"provocation": 1.9, "retaliate": 2, "first_strike": true, "targets": "hostile", "forgives": false,
+		"provocation": 1.9, "answers": true, "first_strike": true, "targets": "hostile", "forgives": false,
 	},
 	{
 		"id": "dark_forest",
 		"name": "Dark Forest",
 		"desc": "Fire on every civilisation the moment it is detected, hostile or peaceful. Only allies are spared. Answer every attack, for ever.",
 		"detail": "Treats any other civilisation as a threat to remove before it can become one. A peaceful neighbour that is struck is at war with you from then on, so it will neither trade nor ally. It is also the most provocative posture there is: every hostile telescope in range sees a civilisation that attacks on sight.",
-		"provocation": 2.5, "retaliate": 2, "first_strike": true, "targets": "all", "forgives": false,
+		"provocation": 2.5, "answers": true, "first_strike": true, "targets": "all", "forgives": false,
 	},
 ]
 
@@ -117,8 +120,9 @@ static func provocation(id: String) -> float:
 	return float(get_doctrine(id).get("provocation", 1.0))
 
 ## Missiles sent back per attack received (0 = never answer).
-static func retaliation(id: String) -> int:
-	return int(get_doctrine(id).get("retaliate", 0))
+## Whether attacks are answered at all.
+static func answers(id: String) -> bool:
+	return bool(get_doctrine(id).get("answers", false))
 
 static func strikes_first(id: String) -> bool:
 	return bool(get_doctrine(id).get("first_strike", false))

@@ -623,6 +623,12 @@ var setup_neighbours_total:   int = 6
 var setup_neighbours_hostile: int = 3
 
 var contact_doctrine: String = DoctrineData.DEFAULT_ID
+## How many of each weapon are sent at a system unless the player says otherwise, by crafted item:
+## "Missile" and "Berserker".  Set from the star map's launch dialog, and used for EVERY use of
+## that weapon — the dialog starts from it, and the contact doctrine's answers and first strikes
+## send exactly it.  Saved.
+var weapon_defaults: Dictionary = {"Missile": 1, "Berserker": 1}
+const WEAPON_DEFAULT_MAX: int = 1000000
 ## Systems that have struck the player and not yet been answered — the memory Tit for Tat and
 ## Grim Trigger both need.  star → attacks still owed a reply.
 var _grudges: Dictionary = {}
@@ -1434,6 +1440,7 @@ func start_new_game() -> void:
 	setup_neighbours_hostile = int(nb.get("hostile", 3))
 	setup_climate = float(GameSession.choice("climate").get("mult", 1.0))
 	contact_doctrine = str(GameSession.choice("doctrine").get("doctrine", DoctrineData.DEFAULT_ID))
+	weapon_defaults = {"Missile": 1, "Berserker": 1}
 	# A fresh sky.  The cluster field, the cells that carve up the home tile and the stars that
 	# fill Sol's own cell are all generated from this one number, so two runs are not the same
 	# neighbourhood — and it is saved, so a run always reloads into the galaxy it was played in.
@@ -1735,6 +1742,7 @@ func _ready() -> void:
 		sidebar.star_map.laser_requested.connect(_on_laser_requested)
 		sidebar.star_map.berserker_requested.connect(_on_berserker_requested)
 		sidebar.star_map.missile_requested.connect(_on_missile_requested)
+		sidebar.star_map.weapon_default_changed.connect(set_weapon_default)
 		sidebar.star_map.probe_requested.connect(_on_probe_requested)
 		sidebar.star_map.vn_probe_requested.connect(_on_vn_probe_requested)
 		sidebar.star_map.message_requested.connect(_on_message_requested)
@@ -4751,6 +4759,7 @@ func _tick_colony_news(star: String, dist: float, loy: float, is_gone: bool) -> 
 		# achievement announced the moment it happened would tell you, which is the one thing
 		# the feature exists to withhold.
 		if bool(r["gone"]):
+			_secession_heard(star)
 			grant_achievement("harsh_mistress")
 			if float(year) - tx >= ACH_LATE_NEWS_YEARS:
 				grant_achievement("no_reply")
@@ -9966,6 +9975,7 @@ func refresh_star_map() -> void:
 	sidebar.star_map.set_alien_intel(_alien_intel())
 	sidebar.star_map.set_weapon_caps(_has_orbital_laser(), _has_berserkers(), _has_player_missiles())
 	sidebar.star_map.set_arsenal(int(_player_item_count("Missile")), int(_player_item_count("Berserker")))
+	sidebar.star_map.set_weapon_defaults(weapon_defaults)
 	sidebar.star_map.set_vn_stock(int(_player_item_count("VNProbe")))
 	sidebar.star_map.set_year(float(year))
 	_push_observation_range()
@@ -10073,13 +10083,44 @@ func _star_known_occupied(star_name: String) -> bool:
 
 func _reveal_alignment(star_name: String) -> void:
 	if star_factions.has(star_name):
-		_known_alignments[star_name] = true
 		_note_detected(star_name, "Contact at %s (%.1f ly)." % [star_name, _star_distance_ly(star_name)])
-		var pid: String = str(star_polity.get(star_name, ""))
-		var rec: Variant = _faction_known.get(pid)
-		if rec is Dictionary and not bool((rec as Dictionary).get("aligned", false)):
-			(rec as Dictionary)["aligned"] = true
-			_chronicle(pid, "Alignment confirmed at %s: %s." % [star_name, str(star_factions[star_name])])
+		_confirm_alignment(star_name)
+
+## Whether a system is held by a human government: a colony of ours that declared for itself, or
+## a system such a state has settled since.
+func _human_settlement(star_name: String) -> bool:
+	var pid: String = str(star_polity.get(star_name, ""))
+	return pid != "" and str((_factions.get(pid, {}) as Dictionary).get("race_name", "")) \
+		== AllegianceData.HUMAN_RACE
+
+## The system's alignment is known from now on, and its government's with it.
+func _confirm_alignment(star_name: String) -> void:
+	if not star_factions.has(star_name):
+		return
+	_known_alignments[star_name] = true
+	var pid: String = str(star_polity.get(star_name, ""))
+	var rec: Variant = _faction_known.get(pid)
+	if rec is Dictionary and not bool((rec as Dictionary).get("aligned", false)):
+		(rec as Dictionary)["aligned"] = true
+		_chronicle(pid, "Alignment confirmed at %s: %s." % [star_name, str(star_factions[star_name])])
+
+## The report that a colony has declared for itself has reached Sol.  Until now the map showed it
+## as ours, because that was the last word; from now on it shows what it has become, a human state
+## that is friendly or hostile.  Nothing is shown if the state is gone by the time the word lands.
+func _secession_heard(star_name: String) -> void:
+	if star_factions.has(star_name):
+		_note_detected(star_name, "Word from %s (%.1f ly): it has declared independence." % [
+			star_name, _star_distance_ly(star_name)])
+
+## Bring an older save's human states into line: a secession already heard, and a human system
+## already detected, both have a known alignment.
+func _sync_human_intel() -> void:
+	for star: String in _seceded:
+		if _news_knows_gone(star) and star_factions.has(star) and not _detected_aliens.has(star):
+			_secession_heard(star)
+	for star: String in _detected_aliens:
+		if not _known_alignments.has(star) and _human_settlement(star):
+			_confirm_alignment(star)
 
 ## Seed alien presence at a handful of stars.  Alignment is hidden until contact and the
 ## systems themselves are hidden until detected — _detected_aliens starts empty.  Signature
@@ -10229,6 +10270,12 @@ func _witness(pid: String, text: String) -> void:
 func _note_detected(star_name: String, how: String) -> void:
 	_detected_aliens[star_name] = true
 	_note_known(str(star_polity.get(star_name, "")), how)
+	# A human settlement's temperament arrives with the first word from it.  It speaks our
+	# languages and argues its politics in them, so whatever carried the news — a secession
+	# report, a signature, a probe — also says whether it is friendly or hostile, where an alien
+	# one stays unknown until contact.
+	if _human_settlement(star_name):
+		_confirm_alignment(star_name)
 
 ## Hand the politics page's Factions tab the current report, with the detail of whichever
 ## government it has selected — and the list as well unless `with_list` is false.
@@ -10923,7 +10970,7 @@ func _check_incoming_attacks() -> void:
 		# Remember who fired.  Every doctrine except Appeasement owes this system an answer,
 		# and Grim Trigger never stops owing it.
 		var atk_src: String = str(a.get("source", ""))
-		if atk_src != "" and DoctrineData.retaliation(contact_doctrine) > 0:
+		if atk_src != "" and DoctrineData.answers(contact_doctrine):
 			_grudges[atk_src] = int(_grudges.get(atk_src, 0)) + 1
 		var tgt: String = str(a.get("target", "earth"))
 		if tgt == "earth":
@@ -11148,16 +11195,27 @@ func _on_missile_requested(star_name: String, gamma_max: float, accel: float, co
 ## clears what was owed — you cannot hold a grudge you have renounced acting on.
 func _on_doctrine_changed(id: String) -> void:
 	contact_doctrine = id
-	if DoctrineData.retaliation(contact_doctrine) <= 0:
+	if not DoctrineData.answers(contact_doctrine):
 		_grudges.clear()
+
+## How many of `item` ("Missile" or "Berserker") are sent at a system by default.
+func weapon_default(item: String) -> int:
+	return clampi(int(weapon_defaults.get(item, 1)), 1, WEAPON_DEFAULT_MAX)
+
+## The player set how many of `item` go at a system by default.  Anything but the two weapons
+## that are sent in numbers is ignored.
+func set_weapon_default(item: String, count: int) -> void:
+	if weapon_defaults.has(item):
+		weapon_defaults[item] = clampi(count, 1, WEAPON_DEFAULT_MAX)
 
 func _apply_doctrine() -> void:
 	if game_over:
 		return
-	var salvo: int = DoctrineData.retaliation(contact_doctrine)
-	if salvo <= 0:
+	if not DoctrineData.answers(contact_doctrine):
 		_grudges.clear()                    # Appeasement: nothing is owed, nothing remembered
 		return
+	# The doctrine decides whether and when to fire; how many is the player's standing salvo.
+	var salvo: int = weapon_default("Missile")
 	# Answer outstanding attacks.
 	for src: String in _grudges.keys():
 		var owed: int = int(_grudges[src])
@@ -11200,7 +11258,7 @@ func _apply_doctrine() -> void:
 			continue                        # already being answered, or a strike is on its way
 		if _player_item_count("Missile") < 1.0:
 			return
-		_on_missile_requested(star, VN_GAMMA, VN_ACCEL, 1)
+		_on_missile_requested(star, VN_GAMMA, VN_ACCEL, salvo)
 		# Striking a peaceful civilisation is a declaration of war: it will not trade or ally.
 		# Only recorded if the missile actually left (the launch can fail for lack of energy).
 		if not hostile and _attack_in_flight(star):
@@ -12412,6 +12470,7 @@ func save_game(path: String = "") -> bool:
 	data["star_mass_msun"]     = SolarSystem.star_mass_msun
 	data["star_lifted_msun"]   = SolarSystem.star_lifted_msun
 	data["contact_doctrine"]   = contact_doctrine
+	data["weapon_defaults"]    = weapon_defaults
 	data["planet_buildings"]   = _buildings_to_counts()
 	data["compound_inventory"] = compound_inventory
 	data["production_jobs"]    = production_panel.get_jobs()
@@ -12688,6 +12747,12 @@ func load_game(path: String = "") -> bool:
 	# Standing storage limits.  Values are re-floated because JSON restores them as untyped
 	# numbers, and _enforce_keep_limits compares them against gram floats every tick.
 	contact_doctrine = str(data.get("contact_doctrine", DoctrineData.DEFAULT_ID))
+	# Older saves predate the setting: one of each, which is what the launch dialog always began at.
+	weapon_defaults = {"Missile": 1, "Berserker": 1}
+	var wd: Variant = data.get("weapon_defaults")
+	if wd is Dictionary:
+		for item: String in weapon_defaults.keys():
+			weapon_defaults[item] = clampi(int((wd as Dictionary).get(item, 1)), 1, WEAPON_DEFAULT_MAX)
 	_vn_seeds = {}
 	_vn_resume_idx = 0
 	_vn_pending.clear()
@@ -13043,6 +13108,7 @@ func load_game(path: String = "") -> bool:
 	# otherwise pushed only while the star map is open, so which stars a loaded run could resolve
 	# hung on whether the player had opened the map yet.
 	_push_observation_range()
+	_sync_human_intel()
 	# Start paused so the player can orient before time begins running.
 	SolarSystem.paused = true
 	# The sandbox slot is regenerated every time the start menu opens, so a run loaded from it is

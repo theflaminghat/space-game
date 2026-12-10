@@ -23,6 +23,8 @@ signal laser_requested(star_name: String, power: float)
 signal berserker_requested(star_name: String, gamma_max: float, accel: float, count: int)
 ## Fire `count` relativistic kinetic missiles at a star system, at a chosen max γ / acceleration.
 signal missile_requested(star_name: String, gamma_max: float, accel: float, count: int)
+## The player set how many of a weapon ("Missile" or "Berserker") go at any system by default.
+signal weapon_default_changed(item: String, count: int)
 ## Send a lightweight recon probe to a star at a chosen max γ / acceleration (like a colony
 ## ship, but it gathers full intel on arrival instead of settling).
 signal probe_requested(star_name: String, gamma_max: float, accel: float)
@@ -2447,6 +2449,17 @@ var _dlg_speed_val:  Label            = null
 var _dlg_accel_val:  Label            = null
 var _dlg_energy_val: Label            = null
 var _dlg_count:      SpinBox          = null
+## The default salvo for the weapon the dialog is open on: how many go at ANY system unless the
+## player says otherwise.  Game holds it and uses it for every launch of that weapon, the contact
+## doctrine's included; the row here is where it is set.
+var _dlg_default_row: HBoxContainer   = null
+var _dlg_default:    SpinBox          = null
+var _weapon_defaults: Dictionary      = {"Missile": 1, "Berserker": 1}
+## The one weapons button in the action panel, and the panel it opens to choose which weapon:
+## missiles, berserkers or the orbital laser.  Choosing one opens that weapon's own dialog.
+var _fire_btn:       Button           = null
+var _weapon_picker:  PanelContainer   = null
+var _picker_title:   Label            = null
 var _dlg_info:       Label            = null
 var _dlg_confirm:    Button           = null
 
@@ -2703,26 +2716,14 @@ func _build_launch_ui() -> void:
 	_vn_btn.pressed.connect(func(): _open_action_dialog("vnprobe"))
 	vb.add_child(_vn_btn)
 
-	_berserker_btn = Button.new()
-	_berserker_btn.text = "Send berserkers…"
-	_berserker_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_berserker_btn.add_theme_color_override("font_color", UIPalette.BAD)
-	_berserker_btn.pressed.connect(func(): _open_action_dialog("berserker"))
-	vb.add_child(_berserker_btn)
-
-	_missile_btn = Button.new()
-	_missile_btn.text = "Fire missile…"
-	_missile_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_missile_btn.add_theme_color_override("font_color", UIPalette.WARN)
-	_missile_btn.pressed.connect(func(): _open_action_dialog("missile"))
-	vb.add_child(_missile_btn)
-
-	_laser_btn = Button.new()
-	_laser_btn.text = "Fire laser…"
-	_laser_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_laser_btn.add_theme_color_override("font_color", UIPalette.TITLE)
-	_laser_btn.pressed.connect(func(): _open_action_dialog("laser"))
-	vb.add_child(_laser_btn)
+	# Every weapon behind one button: it opens a panel to choose which (see
+	# _build_weapon_picker), and the choice opens that weapon's own dialog.
+	_fire_btn = Button.new()
+	_fire_btn.text = "Fire weapon…"
+	_fire_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fire_btn.add_theme_color_override("font_color", UIPalette.BAD)
+	_fire_btn.pressed.connect(_open_weapon_picker)
+	vb.add_child(_fire_btn)
 
 	_contact_btn = _diplo_button("Contact", func(): _emit_message("contact"))
 	_ally_btn    = _diplo_button("Alliance", func(): _emit_message("ally"))
@@ -2745,6 +2746,7 @@ func _build_launch_ui() -> void:
 	vb.add_child(_thrust_btn)
 
 	_build_action_dialog()
+	_build_weapon_picker()
 
 func _diplo_button(label: String, handler: Callable) -> Button:
 	var b := Button.new()
@@ -2819,6 +2821,25 @@ func _build_action_dialog() -> void:
 	_dlg_count.value_changed.connect(func(_v): _update_dialog_info())
 	_dlg_count_row.add_child(_dlg_count)
 	vb.add_child(_dlg_count_row)
+
+	# The default salvo (weapons only) — how many go at any system unless changed here.  Not capped
+	# at the stock on hand: it is a standing order, and the stock is what it is on the day.
+	_dlg_default_row = HBoxContainer.new()
+	_dlg_default_row.add_theme_constant_override("separation", 8)
+	var dl := Label.new()
+	dl.text = "Default at any system"
+	dl.custom_minimum_size = Vector2(120, 0)
+	dl.add_theme_font_size_override("font_size", 11)
+	_dlg_default_row.add_child(dl)
+	_dlg_default = SpinBox.new()
+	_dlg_default.min_value = 1
+	_dlg_default.max_value = 1000000
+	_dlg_default.step = 1
+	_dlg_default.value = 1
+	_dlg_default.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dlg_default.value_changed.connect(_on_default_salvo_changed)
+	_dlg_default_row.add_child(_dlg_default)
+	vb.add_child(_dlg_default_row)
 
 	# Energy output (laser only) — the flat-cost power multiplier.
 	_dlg_energy_row = _dlg_slider_row("Energy output", 1.0, 10.0, 0.5, 1.0)
@@ -2902,10 +2923,10 @@ func _make_option_row(parent: Control, label: String, entries: Array) -> HBoxCon
 
 ## Open the dialog for `kind`, showing only the rows that action needs.  Buttons are disabled
 ## when an action is unavailable, so this only ever opens for a valid, affordable-in-principle move.
-func _open_action_dialog(kind: String) -> void:
+func _open_action_dialog(kind: String, target: String = "") -> void:
 	if _dialog_backdrop == null:
 		return
-	var star := selected_star()
+	var star := target if target != "" else selected_star()
 	if star == "" or _colonized.has(star):
 		return
 	_dlg_kind = kind
@@ -2915,6 +2936,7 @@ func _open_action_dialog(kind: String) -> void:
 	_dlg_speed_row.visible  = not is_laser
 	_dlg_accel_row.visible  = not is_laser
 	_dlg_count_row.visible  = wants_count
+	_dlg_default_row.visible = wants_count
 	_dlg_energy_row.visible = is_laser
 	# A von Neumann probe carries its ORDERS: what to do on arrival, and how to behave toward
 	# whoever it meets.  Both are copied into every probe it goes on to build, so this is the
@@ -2924,15 +2946,24 @@ func _open_action_dialog(kind: String) -> void:
 	_dlg_doctrine_row.visible = is_vn
 	if wants_count:
 		var stock := _berserker_stock if kind == "berserker" else _missile_stock
+		var dflt: int = _weapon_default(_weapon_item(kind))
 		_dlg_count.min_value = 1
 		_dlg_count.max_value = maxi(1, stock)
-		_dlg_count.value = 1
+		_dlg_count.value = mini(dflt, maxi(1, stock))
+		_dlg_default.set_value_no_signal(dflt)
+		if kind == "missile":
+			_dlg_default.tooltip_text = "How many missiles go at any system unless this is changed: here, and in every strike the contact doctrine makes."
+		else:
+			_dlg_default.tooltip_text = "How many berserker seeds go at any system unless this is changed."
 	var titles := {
 		"colonize": "Launch colony ship", "probe": "Send recon probe",
 		"berserker": "Launch berserkers", "missile": "Fire missiles", "laser": "Fire orbital laser",
 		"vnprobe": "Seed von Neumann probe"}
 	_dlg_title.text = "%s  →  %s" % [str(titles.get(kind, "Launch")), star]
 	_update_dialog_info()
+	if _weapon_picker:
+		_weapon_picker.hide()
+	_action_dialog.show()
 	_dialog_backdrop.show()
 
 func _close_action_dialog() -> void:
@@ -2940,6 +2971,88 @@ func _close_action_dialog() -> void:
 		_dialog_backdrop.hide()
 	_dlg_kind = ""
 	_dlg_target = ""
+
+## The crafted item a counted weapon launches.
+static func _weapon_item(kind: String) -> String:
+	return "Berserker" if kind == "berserker" else "Missile"
+
+func _weapon_default(item: String) -> int:
+	return maxi(1, int(_weapon_defaults.get(item, 1)))
+
+## Game's standing salvo per weapon, pushed on refresh.  Not written into an open dialog: the
+## player may be typing in it.
+func set_weapon_defaults(d: Dictionary) -> void:
+	for item: String in _weapon_defaults.keys():
+		_weapon_defaults[item] = maxi(1, int(d.get(item, _weapon_defaults[item])))
+
+## The default salvo was changed in the dialog: it is the player's standing order from now on,
+## and this launch follows it as far as the stock on hand allows.
+func _on_default_salvo_changed(v: float) -> void:
+	if _dlg_kind != "missile" and _dlg_kind != "berserker":
+		return
+	var item: String = _weapon_item(_dlg_kind)
+	var n: int = maxi(1, int(v))
+	_weapon_defaults[item] = n
+	weapon_default_changed.emit(item, n)
+	_dlg_count.value = mini(n, int(_dlg_count.max_value))
+
+## The panel the Fire weapon button opens: one row per weapon, each saying whether it can be
+## fired and opening its own dialog when chosen.  Lives on the same backdrop as the dialog, so
+## it is modal in the same way and a click outside closes it.
+func _build_weapon_picker() -> void:
+	_weapon_picker = PanelContainer.new()
+	_weapon_picker.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_weapon_picker.custom_minimum_size = Vector2(380, 0)
+	_weapon_picker.mouse_filter = Control.MOUSE_FILTER_STOP
+	_weapon_picker.hide()
+	_dialog_backdrop.add_child(_weapon_picker)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	var mc := MarginContainer.new()
+	for m in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		mc.add_theme_constant_override(m, 14)
+	mc.add_child(vb)
+	_weapon_picker.add_child(mc)
+	_picker_title = Label.new()
+	_picker_title.add_theme_font_size_override("font_size", 15)
+	_picker_title.modulate = UIPalette.TITLE
+	vb.add_child(_picker_title)
+	_missile_btn = _picker_button("Fire missiles…", UIPalette.WARN, "missile")
+	vb.add_child(_missile_btn)
+	_berserker_btn = _picker_button("Send berserkers…", UIPalette.BAD, "berserker")
+	vb.add_child(_berserker_btn)
+	_laser_btn = _picker_button("Fire laser…", UIPalette.TITLE, "laser")
+	vb.add_child(_laser_btn)
+	var cancel := Button.new()
+	cancel.text = "Cancel"
+	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cancel.pressed.connect(_close_action_dialog)
+	UISound.mark(cancel, UISound.BACK)
+	vb.add_child(cancel)
+
+func _picker_button(label: String, col: Color, kind: String) -> Button:
+	var b := Button.new()
+	b.text = label
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_color_override("font_color", col)
+	b.pressed.connect(func() -> void: _open_action_dialog(kind, _dlg_target))
+	return b
+
+## Open the weapon chooser on the selected system.  It holds that system as its target, the way
+## the dialog does, so a selection moved while it is up does not redirect the weapon.
+func _open_weapon_picker() -> void:
+	if _weapon_picker == null:
+		return
+	var star := selected_star()
+	if star == "" or _colonized.has(star):
+		return
+	_dlg_kind = ""
+	_dlg_target = star
+	_update_launch_ui()            # each weapon's row, for this system and the stock on hand
+	_picker_title.text = "Fire weapon  →  %s" % star
+	_action_dialog.hide()
+	_weapon_picker.show()
+	_dialog_backdrop.show()
 
 ## Whether the dialog's target can still be fired at: still on the map — a star in the catalogue
 ## or a cluster in the loaded patch — and not a colony of ours, which the dialog never opens on.
@@ -3612,7 +3725,7 @@ func _show_lineage_block(on: bool) -> void:
 ## only gate on AVAILABILITY (research / crafted stock / not-colonised); the actual energy cost
 ## and affordability are computed live in the configuration dialog each button opens.
 func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
-	if _laser_btn == null:
+	if _laser_btn == null or _fire_btn == null:
 		return
 	var star := selected_star()
 	var has_intel: bool = _intel.has(star)
@@ -3648,10 +3761,8 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 	if _probe_btn:
 		_probe_btn.disabled = colonised or not _can_missile
 		_probe_btn.text = "Send recon probe…" if _can_missile else "Recon probe — research"
-	if colonised:
-		for wb: Button in [_laser_btn, _berserker_btn, _missile_btn]:
-			wb.disabled = true
-		return
+	# The chooser's rows say what each weapon needs, from research and stock alone: the chooser
+	# never opens on a colony of ours, and closes if its target becomes one.
 	if not _can_laser:
 		_laser_btn.disabled = true
 		_laser_btn.text = "Laser — build one"
@@ -3666,7 +3777,8 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 		_berserker_btn.text = "Berserkers — craft one"
 	else:
 		_berserker_btn.disabled = false
-		_berserker_btn.text = "Send berserkers…  (%d in stock)" % _berserker_stock
+		_berserker_btn.text = "Send berserkers…  (%d in stock, %d by default)" % [
+			_berserker_stock, _weapon_default("Berserker")]
 	if not _can_missile:
 		_missile_btn.disabled = true
 		_missile_btn.text = "Missile — research"
@@ -3675,7 +3787,25 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 		_missile_btn.text = "Missile — craft one"
 	else:
 		_missile_btn.disabled = false
-		_missile_btn.text = "Fire missiles…  (%d in stock)" % _missile_stock
+		_missile_btn.text = "Fire missiles…  (%d in stock, %d by default)" % [
+			_missile_stock, _weapon_default("Missile")]
+	# The one button in the panel: open when any weapon can be fired at this system.
+	var armed: Array = []
+	for pair: Array in [[_missile_btn, "missiles"], [_berserker_btn, "berserkers"], [_laser_btn, "the orbital laser"]]:
+		if not (pair[0] as Button).disabled:
+			armed.append(pair[1])
+	_fire_btn.text = "Fire weapon…"
+	if colonised:
+		_fire_btn.disabled = true
+		_fire_btn.tooltip_text = "%s is a colony of ours." % star
+	elif armed.is_empty():
+		_fire_btn.disabled = true
+		_fire_btn.text = "Fire weapon — none ready" if _can_laser or _can_berserker or _can_missile \
+			else "Fire weapon — research"
+		_fire_btn.tooltip_text = "No weapon can be fired: missiles and berserkers have to be researched and crafted, and the laser needs an Orbital Laser built."
+	else:
+		_fire_btn.disabled = false
+		_fire_btn.tooltip_text = "Choose a weapon to fire at %s. Ready: %s." % [star, ", ".join(armed)]
 
 ## Multi-line intel block for a detected alien system: alignment/diplomacy header plus a list
 ## of its known infrastructure (fields the telescopes can't yet resolve read "unknown"; a

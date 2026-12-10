@@ -321,6 +321,7 @@ func _run() -> void:
 	g.compound_inventory["earth"]["Missile"] = 100.0
 	g.interstellar_attacks.clear()
 	g.contact_doctrine = "grim_trigger"
+	g.set_weapon_default("Missile", 3)        # the salvo every doctrine strike sends
 	var ghost: String = str(stars[4])        # nobody lives here
 	g._grudges = {ghost: 1}
 	for _p in range(3):
@@ -335,7 +336,7 @@ func _run() -> void:
 	g._apply_doctrine()
 	g._apply_doctrine()
 	check(float(g.compound_inventory["earth"]["Missile"]) == 97.0,
-		"against a live one it sends one salvo while it is in flight, not one a pass: %s left" % str(g.compound_inventory["earth"]["Missile"]))
+		"against a live one it sends one default salvo of 3 while it is in flight, not one a pass: %s left" % str(g.compound_inventory["earth"]["Missile"]))
 	for a: Dictionary in g.interstellar_attacks:
 		a["end_year"] = float(g.year)
 	g._check_interstellar_attacks()
@@ -353,6 +354,7 @@ func _run() -> void:
 	rt.resources["energy"] = 1.0e30
 	g._grudges = {}
 	g.star_factions.erase(owed_at)
+	g.set_weapon_default("Missile", 1)
 
 
 	# ── A destroyed civilisation stays dead ──

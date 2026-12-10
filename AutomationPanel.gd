@@ -347,11 +347,12 @@ func _refresh_doctrine_desc(idx: int) -> void:
 		return
 	var d: Dictionary = DoctrineData.DOCTRINES[idx]
 	var prov: float = float(d["provocation"])
-	var salvo: int = int(d["retaliate"])
 	var parts: Array = []
 	parts.append("provokes ×%.2f" % prov)
-	if salvo > 0:
-		parts.append("answers with %d missile%s" % [salvo, "" if salvo == 1 else "s"])
+	# How many it sends is the player's default missile salvo, set in the star map's missile
+	# dialog, not the doctrine's: every use of a weapon follows the one number.
+	if bool(d["answers"]):
+		parts.append("answers with your default missile salvo")
 	else:
 		parts.append("never answers")
 	if bool(d["first_strike"]):

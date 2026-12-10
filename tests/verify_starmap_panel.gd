@@ -65,8 +65,8 @@ func _run() -> void:
 	var narrow_left: float = ui.position.x
 	check(narrow_w >= sm.LAUNCH_UI_WIDTH,
 		"the floor width holds: %.0f >= %.0f" % [narrow_w, sm.LAUNCH_UI_WIDTH])
-	var was: String = sm._missile_btn.text
-	sm._missile_btn.text = "Fire missiles...  (a label far longer than the panel's own width)"
+	var was: String = sm._fire_btn.text
+	sm._fire_btn.text = "Fire weapon...  (a label far longer than the panel's own width)"
 	for _i in range(15): await process_frame
 	check(ui.size.x > narrow_w,
 		"wide content widens the panel: %.0f -> %.0f" % [narrow_w, ui.size.x])
@@ -76,7 +76,7 @@ func _run() -> void:
 		"while the right edge does not move: %.2f" % gap.call())
 	print("narrow %.0f wide at x=%.0f; grown %.0f wide at x=%.0f; right gap %.1f both times" % [
 		narrow_w, narrow_left, ui.size.x, ui.position.x, gap.call()])
-	sm._missile_btn.text = was
+	sm._fire_btn.text = was
 	sm.size = Vector2(1700, 700)
 	for _i in range(15): await process_frame
 
