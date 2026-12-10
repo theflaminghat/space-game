@@ -9,7 +9,9 @@ extends SceneTree
 ##
 ## It drives a hidden OptionButton rather than replacing it (the LaunchBodyPicker pattern), so
 ## this checks both halves: what the player sees, and that a pick lands in the model every other
-## piece of the panel reads.  Clicks are real mouse events pushed into the popup, because a Tree
+## piece of the panel reads.  The trade window's two sides use it as well, with energy and science
+## under a heading of their own, first, and the right-hand column what is held (offer) or the price
+## per unit (request).  Clicks are real mouse events pushed into the popup, because a Tree
 ## in row mode reports a change of row twice and a heading that toggled on each report opened
 ## and shut inside a single click — which a programmatic select() alone would not have shown.
 
@@ -317,6 +319,92 @@ func _run() -> void:
 			for _i in range(3): await process_frame
 			check(ap._l_cargo_pick.get_item_text(ap._l_cargo_pick.selected) == "Steel",
 				"and a pick lands in the rule's list")
+	ap.hide()
+
+	# ── The trade window files both sides of a proposal the same way ──
+	var star: String = "Alpha Centauri A"
+	g.colonized_stars.append(star)
+	g._col_star_set[star] = true
+	g._colony_year[star] = g.year
+	g.world_pop[star] = 1.0e8
+	var trade: Node = g._trade_panel
+	trade.open(star)
+	for _i in range(4): await process_frame
+	for side: String in ["offer", "request"]:
+		var sp = trade._sides[side].get("picker")
+		check(sp != null and sp.get_script() == cp and sp.is_visible_in_tree(),
+			"the trade %s side picks from a cargo picker" % side)
+		check(sp != null and sp.option == trade._sides[side]["pick"] and not (trade._sides[side]["pick"] as OptionButton).visible,
+			"standing in for its flat list")
+	var op = trade._sides["offer"]["picker"]
+	op.emit_signal("pressed")
+	for _i in range(4): await process_frame
+	var ot: Tree = op._tree
+	var first: TreeItem = ot.get_root().get_first_child()
+	check(first != null and first.get_text(0).begins_with("Energy & Science")
+		and first.get_custom_color(0) == UIPalette.ENERGY,
+		"energy and science come first, under a heading in the top bar's energy colour: '%s'" % (first.get_text(0) if first else "-"))
+	var energy_row: TreeItem = _child(first, "energy")
+	check(energy_row != null and energy_row.get_text(0) == "Energy"
+		and energy_row.get_text(1) == "%s held" % Units.format_si(float(trade._holdings["energy"]), "J"),
+		"energy by name, with what the world holds of it in joules: '%s'" % (energy_row.get_text(1) if energy_row else "-"))
+	var tlast: int = -1
+	var order: Array = cp.category_order()
+	var theads: int = 0
+	var h2: TreeItem = first
+	while h2 != null:
+		theads += 1
+		var at: int = -1
+		for i in range(order.size()):
+			if h2.get_text(0).begins_with(str(cp.category_label(order[i]))):
+				at = i
+		check(at > tlast, "trade headings in order: %s" % h2.get_text(0))
+		tlast = at
+		if at >= 0:
+			check(h2.get_custom_color(0) == cp.category_color(order[at]), "in its colour: %s" % h2.get_text(0))
+			if at > 0:
+				check(cp.category_color(order[at]) == cd.CATEGORY_COLORS[order[at]], "the Inventory's: %s" % h2.get_text(0))
+		h2 = h2.get_next()
+	check(theads == 1 + cd.CATEGORY_ORDER.size(), "a heading for each type held: %d" % theads)
+	var t_refined: TreeItem = _heading(ot, "Refined")
+	var t_steel: TreeItem = _child(t_refined, "Steel")
+	check(t_steel != null and t_steel.get_text(1) == "%s held" % Units.format_si(stocked["Steel"], "g"),
+		"steel under Refined Materials, with what is held: '%s'" % (t_steel.get_text(1) if t_steel else "-"))
+	# The trade window's popup is dressed like the Supply Run's: the same palette, not Godot's grey.
+	var lp_tree: Tree = lp._cargo_picker._tree
+	check(ot.get_theme_stylebox("panel") is StyleBoxFlat and lp_tree.get_theme_stylebox("panel") is StyleBoxFlat
+		and (ot.get_theme_stylebox("panel") as StyleBoxFlat).bg_color == (lp_tree.get_theme_stylebox("panel") as StyleBoxFlat).bg_color
+		and ot.get_theme_color("font_color") == lp_tree.get_theme_color("font_color"),
+		"the trade menu takes the palette the Supply Run's does")
+	if t_steel != null:
+		t_refined.collapsed = false
+		await process_frame
+		await _click(op._popup, ot, t_steel)
+		for _i in range(3): await process_frame
+		var opick: OptionButton = trade._sides["offer"]["pick"]
+		check(str(opick.get_item_metadata(opick.selected)) == "Steel" and not op._popup.visible,
+			"a click picks steel and closes the menu")
+		check(op.text.begins_with("Steel"), "the button says so: '%s'" % op.text)
+		(trade._sides["offer"]["amount"] as LineEdit).text = "1e9"
+		trade._add("offer")
+		check(is_equal_approx(float(trade._offer.get("Steel", 0.0)), 1.0e9), "and Add offers it: %s" % str(trade._offer))
+	var rq = trade._sides["request"]["picker"]
+	rq.emit_signal("pressed")
+	for _i in range(4): await process_frame
+	var r_sci: TreeItem = _child(_heading(rq._tree, "Energy & Science"), "science")
+	check(r_sci != null and r_sci.get_text(1) == "%s per FLOP" % Units.format_si(float(trade._values["science"]), "J"),
+		"a request is priced per unit as the partner values it: '%s'" % (r_sci.get_text(1) if r_sci else "-"))
+	var r_fe: TreeItem = _child(_heading(rq._tree, "Raw"), "Fe2O3")
+	check(r_fe != null and r_fe.get_text(1) == "%s per g" % Units.format_si(float(trade._values["Fe2O3"]), "J"),
+		"hematite per gram: '%s'" % (r_fe.get_text(1) if r_fe else "-"))
+	var listed: int = 0
+	var rh: TreeItem = rq._tree.get_root().get_first_child()
+	while rh != null:
+		listed += rh.get_child_count()
+		rh = rh.get_next()
+	check(listed == trade._values.size(), "everything the partner values can be asked for: %d of %d" % [listed, trade._values.size()])
+	rq._popup.hide()
+	trade.close()
 
 	print("FAILS: %d" % fails)
 	quit()

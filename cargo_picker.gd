@@ -14,9 +14,28 @@ extends Button
 ## item texts stay the compound keys, so every caller that reads `get_item_text(selected)` — and
 ## every test that lists what is offered — keeps working; a pick here is `option.select(i)` plus
 ## the `item_selected` the option itself would have sent.
+##
+## The trade window uses it too, for both sides of a proposal.  Energy and science trade there
+## beside materials, so they have a heading of their own, first; the right-hand column is the
+## panel's to fill (`column`), since a request is priced per unit rather than held; and the
+## button says what an empty list means there (`empty_text`).
 
 const POPUP_SIZE: Vector2i = Vector2i(320, 360)
 const AMOUNT_COL_W: int = 90
+
+## The heading energy and science are filed under, ahead of the Inventory's own.  Neither is a
+## compound, so CompoundData has nowhere for them; only the trade window offers them.
+const GRID_CATEGORY: String = "grid"
+const GRID_LABEL: String = "Energy & Science"
+const GRID_KEYS: Array = ["energy", "science"]
+
+## The right-hand column for a key, when the panel wants something other than the grams held.
+var column: Callable = Callable()
+## How wide that column is, and the menu with it.
+var column_width: int = AMOUNT_COL_W
+var popup_width: int = POPUP_SIZE.x
+## What the button says when there is nothing to pick.
+var empty_text: String = "Nothing here to ship"
 
 var option: OptionButton = null
 var _held: Dictionary = {}
@@ -56,8 +75,8 @@ func _ready() -> void:
 	_tree.select_mode = Tree.SELECT_ROW
 	_tree.set_column_expand(0, true)
 	_tree.set_column_expand(1, false)
-	_tree.set_column_custom_minimum_width(1, AMOUNT_COL_W)
-	_tree.custom_minimum_size = Vector2(POPUP_SIZE)
+	_tree.set_column_custom_minimum_width(1, column_width)
+	_tree.custom_minimum_size = Vector2(popup_width, POPUP_SIZE.y)
 	_tree.item_mouse_selected.connect(func(_at: Vector2, button: int) -> void:
 		if button == MOUSE_BUTTON_LEFT:
 			_choose())
@@ -78,13 +97,35 @@ func set_held(held: Dictionary) -> void:
 
 ## What a key is called in the menus: its proper name where the encyclopedia has one.
 static func display_name(key: String) -> String:
-	return str(CompoundData.NAMES.get(key, key))
+	return TradeData.display_name(key)
 
 
 ## Which heading a key is filed under.  CompoundData's own default, so the menu and the Inventory
 ## tab can never disagree about where something lives.
 static func category_of(key: String) -> String:
+	if key in GRID_KEYS:
+		return GRID_CATEGORY
 	return str(CompoundData.CATEGORIES.get(key, "raw"))
+
+
+## The headings in the order they are listed: energy and science, then the Inventory's.
+static func category_order() -> Array:
+	var order: Array = [GRID_CATEGORY]
+	order.append_array(CompoundData.CATEGORY_ORDER)
+	return order
+
+
+static func category_label(cat: String) -> String:
+	if cat == GRID_CATEGORY:
+		return GRID_LABEL
+	return str(CompoundData.CATEGORY_LABELS.get(cat, cat.capitalize()))
+
+
+## A heading's colour: the Inventory tab's, and the top bar's energy yellow for the grid's.
+static func category_color(cat: String) -> Color:
+	if cat == GRID_CATEGORY:
+		return UIPalette.ENERGY
+	return CompoundData.CATEGORY_COLORS.get(cat, UIPalette.HEADER)
 
 
 ## The compound key the option has selected, or "".
@@ -104,7 +145,7 @@ func _process(_delta: float) -> void:
 		return
 	_shown = key
 	if key == EMPTY:
-		text = "Nothing here to ship  ▾"
+		text = "%s  ▾" % empty_text
 	elif key == "":
 		text = "—  ▾"
 	else:
@@ -125,7 +166,7 @@ func _open() -> void:
 		if not by_cat.has(cat):
 			by_cat[cat] = []
 		(by_cat[cat] as Array).append(key)
-	var order: Array = CompoundData.CATEGORY_ORDER.duplicate()   # it is a const; this appends
+	var order: Array = category_order()
 	for cat: String in by_cat:
 		if not order.has(cat):
 			order.append(cat)        # a heading the Inventory tab does not know yet, last
@@ -138,9 +179,8 @@ func _open() -> void:
 		keys.sort_custom(func(a: String, b: String) -> bool:
 			return display_name(a).naturalnocasecmp_to(display_name(b)) < 0)
 		var head: TreeItem = _tree.create_item(root)
-		head.set_text(0, "%s  (%d)" % [
-			str(CompoundData.CATEGORY_LABELS.get(cat, cat.capitalize())), keys.size()])
-		head.set_custom_color(0, CompoundData.CATEGORY_COLORS.get(cat, UIPalette.HEADER))
+		head.set_text(0, "%s  (%d)" % [category_label(cat), keys.size()])
+		head.set_custom_color(0, category_color(cat))
 		head.set_metadata(0, "")
 		# Open only the heading holding the current pick, as the body picker opens only the
 		# planet whose moon is picked.  (An OptionButton always selects its first item, so there
@@ -151,8 +191,10 @@ func _open() -> void:
 			it.set_text(0, display_name(key))
 			it.set_tooltip_text(0, key)          # the formula, for anyone who reads them
 			it.set_metadata(0, key)
-			if _held.has(key):
-				it.set_text(1, Units.format_si(float(_held[key]), "g"))
+			var col_text: String = str(column.call(key)) if column.is_valid() \
+				else (Units.format_si(float(_held[key]), "g") if _held.has(key) else "")
+			if col_text != "":
+				it.set_text(1, col_text)
 				it.set_text_alignment(1, HORIZONTAL_ALIGNMENT_RIGHT)
 				it.set_custom_color(1, UIPalette.DIM)
 			if key == cur:
@@ -161,7 +203,7 @@ func _open() -> void:
 	if pick != null:
 		pick.select(0)
 	var at: Vector2 = get_screen_position() + Vector2(0.0, size.y)
-	_popup.popup(Rect2i(Vector2i(at), Vector2i(maxi(int(size.x), POPUP_SIZE.x), POPUP_SIZE.y)))
+	_popup.popup(Rect2i(Vector2i(at), Vector2i(maxi(int(size.x), popup_width), POPUP_SIZE.y)))
 
 
 ## A click on a row, or Enter on it — and NOT `item_selected`, which is what this used to hang off.

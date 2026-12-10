@@ -17,6 +17,11 @@ class_name TradePanel
 ##
 ## Game remains the authority on stock: everything shown here comes from Game.trade_context and
 ## Game.trade_holdings, and Game.propose_trade re-validates before anything is spent.
+##
+## Each side picks its goods from a CargoPicker: the goods filed under folding headings by type —
+## Energy & Science first, then the Inventory tab's own, in its colours — where they were one
+## flat list of everything held.  Like the Supply Run's, the picker drives a hidden OptionButton
+## whose item texts (and metadata) are the keys, which is all the rest of this panel reads.
 
 const PANEL_SIZE: Vector2 = Vector2(1060, 700)
 const COL_DIM: Color = UIPalette.DIM
@@ -36,7 +41,10 @@ var _request: Dictionary = {}
 var _title: Label
 var _info: Label
 var _world_opt: OptionButton
-var _sides: Dictionary = {}        # "offer" | "request" → { pick, amount, parsed, list, total }
+var _sides: Dictionary = {}        # "offer" | "request" → { pick, picker, amount, parsed, list, total }
+## How wide the goods menus open, and their right-hand column: what is held, or the price per unit.
+const PICKER_WIDTH: int = 440
+const PICKER_COLUMN: int = 150
 var _verdict: RichTextLabel
 var _error: Label
 var _send: Button
@@ -180,11 +188,11 @@ func _fill_offer_picker() -> void:
 			return ga
 		return TradeData.display_name(a).naturalnocasecmp_to(TradeData.display_name(b)) < 0)
 	for k: String in keys:
-		pick.add_item("%s — %s available" % [TradeData.display_name(k),
-			TradeData.format_amount(k, float(_holdings[k]))])
+		pick.add_item(k)
 		pick.set_item_metadata(pick.item_count - 1, k)
 	if pick.item_count > 0:
 		pick.select(0)
+	(_sides["offer"]["picker"] as CargoPicker).set_held(_holdings)
 
 
 func _fill_request_picker() -> void:
@@ -198,9 +206,7 @@ func _fill_request_picker() -> void:
 			return ga
 		return TradeData.display_name(a).naturalnocasecmp_to(TradeData.display_name(b)) < 0)
 	for k: String in keys:
-		var unit: String = "J" if k == "energy" else ("FLOP" if k == "science" else "g")
-		pick.add_item("%s — %s per %s" % [TradeData.display_name(k),
-			Units.format_si(float(_values[k]), "J"), unit])
+		pick.add_item(k)
 		pick.set_item_metadata(pick.item_count - 1, k)
 	if pick.item_count > 0:
 		pick.select(0)
@@ -411,11 +417,25 @@ func _build_side(parent: Control, heading: String, side: String) -> Dictionary:
 	h.add_theme_font_size_override("font_size", 16)
 	box.add_child(h)
 
+	# The model: hidden, its item texts the keys.  What the player clicks is the picker.
 	var pick := OptionButton.new()
-	pick.fit_to_longest_item = false
-	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pick.visible = false
 	pick.item_selected.connect(func(_i: int) -> void: _on_amount_changed("", side))
 	box.add_child(pick)
+	var picker := CargoPicker.new(pick)
+	picker.popup_width = PICKER_WIDTH
+	picker.column_width = PICKER_COLUMN
+	if side == "offer":
+		picker.empty_text = "Nothing here to offer"
+		picker.column = func(k: String) -> String:
+			return "%s held" % TradeData.format_amount(k, float(_holdings.get(k, 0.0)))
+	else:
+		picker.empty_text = "Nothing to ask for"
+		picker.column = func(k: String) -> String:
+			return "%s per %s" % [Units.format_si(float(_values.get(k, 0.0)), "J"), _unit(k)]
+	picker.tooltip_text = "What is offered from the chosen world's stores." if side == "offer" \
+		else "What is asked for, priced per unit as the partner values it."
+	box.add_child(picker)
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -456,4 +476,9 @@ func _build_side(parent: Control, heading: String, side: String) -> Dictionary:
 	var total := Label.new()
 	total.add_theme_font_size_override("font_size", 14)
 	box.add_child(total)
-	return {"pick": pick, "amount": amount, "parsed": parsed, "list": list, "total": total}
+	return {"pick": pick, "picker": picker, "amount": amount, "parsed": parsed, "list": list, "total": total}
+
+
+## The unit a key is counted in.
+static func _unit(k: String) -> String:
+	return "J" if k == "energy" else ("FLOP" if k == "science" else "g")

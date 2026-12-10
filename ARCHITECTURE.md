@@ -2888,7 +2888,10 @@ link in a `RichTextLabel` (`meta_clicked`), and an `AcceptDialog`'s title-bar cl
 node, a star or region on a map, a world in the 3-D view, the dim backdrop behind the
 encyclopedia and the star map's dialog — call `UISound.play()` themselves, and the two tree pickers
 (`LaunchBodyPicker`, `CargoPicker`) take `UISound.own_sound()` and play `PICK` and `ROW`
-themselves.
+themselves. `CargoPicker` is the goods menu wherever goods are chosen: the Supply Run, its
+automation rule, and both sides of a trade proposal, where energy and science get an
+"Energy & Science" heading ahead of the Inventory's and the panel fills the right-hand column
+(`column`: what is held on the offer side, the partner's price per unit on the request side).
 
 Two things the wiring has to get right, both of them asserted in `verify_ui_sound.gd`:
 
