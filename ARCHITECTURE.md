@@ -2153,9 +2153,15 @@ a frame:
   the spots.
 - **Laid on without UVs.** The maps go on triplanar, from the fragment's direction from the
   centre, rather than through the mesh's UVs, which pinch at the poles the camera can look down on.
-- **Never brighter than the star's colour.** The cells' middles are exactly `sun_disc_color`; the
-  lanes, spots and limb only darken from it. Anything brighter would clip under the linear
-  tonemapping, which is what the old emissive disc did.
+- **Plates, not a gradient.** The cells are flat plates with thin, hard, dark lanes between them:
+  the cell map is cut at `LANE_EDGE`, anti-aliased over one pixel (`fwidth`). Each of the three
+  projections and each of the two drifting copies is cut before they are blended; blending the raw
+  values first gave neither pattern's cells but blots where both were low. The flow turns within
+  about a third of a turn across a cell's neighbourhood, so the outlines drift rather than shear.
+- **Brighter than the star's colour, clipped per channel.** The disc is drawn `GAIN` (1.4) times
+  `sun_disc_color` and clipped at 1. Under the linear tonemapping the clip is per channel: today's
+  Sun's cream goes white-hot, while a red giant, whose green and blue are a few percent of its red,
+  keeps its hue. The old emissive disc was up to 16× over and clipped a red giant to yellow.
 - **At the game's own speed.** `Planet._advance_sun_surface` moves the shader's `phase` by
   delta × the speed multiplier, and not at all while either pause flag is up. At 1× the cells
   renew every 16 s and the surface turns in 85 s; at 20× that is 0.8 s and 4 s. The phase wraps at

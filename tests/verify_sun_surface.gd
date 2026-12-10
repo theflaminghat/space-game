@@ -19,11 +19,14 @@ extends SceneTree
 ## wraps inside 0..1; running frames move it and paused ones do not.  A seamless loop needs every
 ## motion to make whole cycles per loop, which the shader's constants do.
 ## FAST FORWARD. The cells are drawn up to 20x; from 100x, where they would renew every 0.16 s, the
-## surface is drawn as its average and held, reading no maps, in a tone that is the cells' measured
-## mean so the disc keeps its brightness.  When the fast forward ends, by slowing down or by
+## surface is drawn as its average and held, reading no maps, in the cells' mean tone.  When the fast forward ends, by slowing down or by
 ## pausing, it comes back sharp as a different surface; a paused frame is sharp at any speed.
-## THE STAR. The colour is the model's; a giant's cells are bigger than today's; a white dwarf is
-## smooth and spotless, and a star coming back from one has its cells and spots back.
+## THE CELLS. Plates with hard lanes between them, not a ramp: each projection and each copy of the
+## map is cut at LANE_EDGE over a pixel before they are blended; the lanes are thin (8-25% of the
+## surface), dark and oranger; the blurred tone is their measured mean.
+## THE STAR. The colour is the model's, drawn brighter and clipped per channel, so today's Sun is
+## whiter than its colour and the red giants stay red; a giant's cells are bigger than today's; a
+## white dwarf is smooth and spotless, and a star coming back from one has its cells and spots back.
 
 var fails: int = 0
 
@@ -35,7 +38,7 @@ func check(ok: bool, msg: String) -> void:
 func _initialize() -> void:
 	_run.call_deferred()
 
-## The value of `const <name>` in the shader source, evaluated if it is a vec2.
+## The value of `const <name>` in the shader source, evaluated if it is a vec2 or vec3.
 func _const(code: String, name: String) -> Variant:
 	var re := RegEx.new()
 	re.compile("const\\s+(?:float|vec2|vec3)\\s+" + name + "\\s*=\\s*([^;]+);")
@@ -155,16 +158,30 @@ func _run() -> void:
 	sun._advance_sun_surface(1.0)
 	check(sun._sun_phase == still, "which then holds while paused")
 
-	# The average is what the cells blur into, so the disc keeps its brightness either way.
+	# The cells are plates with hard lanes between them, not a ramp from lane to middle: the map is
+	# cut at LANE_EDGE, anti-aliased over a pixel and no more, and the lanes are thin.
+	var edge: Variant = _const(code, "LANE_EDGE")
+	var lane: Variant = _const(code, "LANE")
+	check(code.contains("smoothstep(LANE_EDGE - aa, LANE_EDGE + aa, cells)") and code.contains("float aa = max(fwidth(cells)"),
+		"each cell ends in a hard edge, a pixel wide")
+	check(code.contains("plate(texture(cell_tex, p.yz") and code.contains("tri_plate(pc, w, jump0") and code.contains("tri_plate(pc, w, jump1"),
+		"and each projection and each copy of the map is cut before they are blended, so a lane stays a line")
+	var lane_share := 0.0
 	var mean := Vector3.ZERO
-	var lane := Vector3(0.80, 0.72, 0.64)
-	for y in range(0, 256, 2):
-		for x in range(0, 256, 2):
-			mean += lane + (Vector3.ONE - lane) * smoothstep(0.0, 0.4, cimg.get_pixel(x, y).r)
-	mean /= 128.0 * 128.0
+	if edge is float and lane is Vector3:
+		for y in range(0, 256, 2):
+			for x in range(0, 256, 2):
+				var in_lane: bool = cimg.get_pixel(x, y).r < float(edge)
+				lane_share += 1.0 if in_lane else 0.0
+				mean += (lane as Vector3) if in_lane else Vector3.ONE
+		lane_share /= 128.0 * 128.0
+		mean /= 128.0 * 128.0
+	check(lane_share > 0.08 and lane_share < 0.25, "the lanes are thin lines: %.0f%% of the surface" % (lane_share * 100.0))
+	check(lane is Vector3 and (lane as Vector3).x < 0.7 and (lane as Vector3).z < (lane as Vector3).x,
+		"and dark and oranger, so they read: %s" % str(lane))
+
+	# The average is what the cells blur into, so the disc keeps its brightness either way.
 	var shader_mean: Variant = _const(code, "CELL_MEAN")
-	var shader_lane: Variant = _const(code, "LANE")
-	check(shader_lane is Vector3 and (shader_lane as Vector3).is_equal_approx(lane), "the lanes measured are the shader's: %s" % str(shader_lane))
 	check(shader_mean is Vector3 and ((shader_mean as Vector3) - mean).length() < 0.02,
 		"its average tone is the cells' mean: %s vs %s" % [str(shader_mean), str(mean)])
 	check(code.contains("if (blurred)") and code.contains("col *= surface("), "and blurred, it reads no maps")
@@ -207,6 +224,24 @@ func _run() -> void:
 	var look: Dictionary = SM.appearance_at(ss.stellar_age(giant), ss.star_mass_msun)
 	check((mat.get_shader_parameter("base_color") as Color).is_equal_approx(
 		P.sun_disc_color(look["color"], float(look["emiss_mult"]))), "the colour is the model's")
+	# Drawn brighter than its colour and clipped per channel: today's Sun goes white-hot, and the
+	# red giants keep their red.
+	var gain: Variant = _const(code, "GAIN")
+	check(gain is float and float(gain) > 1.2 and float(gain) < 2.0 and code.contains("ALBEDO = min(col * GAIN, vec3(1.0));"),
+		"the disc is drawn brighter than its colour: %s" % str(gain))
+	if gain is float:
+		var drawn := func(c: Color) -> Color:
+			var l: Color = c.srgb_to_linear()
+			return Color(minf(l.r * gain, 1.0), minf(l.g * gain, 1.0), minf(l.b * gain, 1.0)).linear_to_srgb()
+		var now: Color = P.sun_disc_color(SM.SUN_STAGES[0][1], float(SM.SUN_STAGES[0][3]))
+		var lit: Color = drawn.call(now)
+		check(lit.g > now.g + 0.03 and lit.b > now.b + 0.08 and lit.s < now.s,
+			"today's Sun is brighter and whiter than its colour: %s from %s" % [lit, now])
+		for i: int in [5, 9]:
+			var red: Color = SM.SUN_STAGES[i][1]
+			var red_lit: Color = drawn.call(red)
+			check(absf(red_lit.h - red.h) < 0.01 and red_lit.s > 0.9,
+				"a red giant stays red: %s from %s" % [red_lit, red])
 	var big: float = float(mat.get_shader_parameter("cell_scale"))
 	check(big < today and big >= P.SUN_CELL_SCALE_MIN, "a giant's cells are bigger: scale %s vs %s" % [big, today])
 	var y_wd: float = 8.3e9

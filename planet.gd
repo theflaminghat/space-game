@@ -356,8 +356,8 @@ func _ready() -> void:
 
 	# Set up the star material BEFORE size is adjusted so we have a handle on it.
 	if type == Type.STAR:
-		# Unshaded and without emission: the cells' centres are exactly the colour
-		# sun_disc_color() gives, and everything else on the disc is darker (sun_surface.gdshader).
+		# Unshaded and without emission: the disc is the colour sun_disc_color() gives, a little
+		# over and clipped per channel, with darker lanes, spots and limb (sun_surface.gdshader).
 		_sun_mat = ShaderMaterial.new()
 		_sun_mat.shader = SUN_SHADER
 		var maps: Array = sun_noise_maps()
@@ -2079,9 +2079,10 @@ const SUN_MIN_VISUAL_MULT: float = 0.15
 const SUN_DISC_MIN_BRIGHTNESS: float = 0.6
 
 ## The colour the star's disc is drawn in: its own colour, darkened for a star dimmer than today's
-## Sun and never brightened past it.  The material is unshaded and has no emission, so this IS the
-## pixel at the middle of a surface cell, and the shader only ever darkens from it.  It used to be the colour lit by the star's own lamps with an emission of up to 16 on
-## top, and under the scene's linear tonemapping every channel clipped: a red giant came out
+## Sun and never brightened past it.  The material is unshaded and has no emission; the shader
+## draws a cell at 1.4 times this, clipped per channel, which whitens today's cream and leaves a
+## red giant red.  It used to be the colour lit by the star's own lamps with an emission of up to 16
+## on top, and under the scene's linear tonemapping every channel clipped: a red giant came out
 ## yellow, its tip and the AGB orange, and the star after the helium flash white.
 static func sun_disc_color(col: Color, emiss: float) -> Color:
 	var today: float = float(StarModel.SUN_STAGES[0][3])
