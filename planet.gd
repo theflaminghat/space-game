@@ -1471,6 +1471,9 @@ func _create_infra_lanes() -> void:
 ## The highlight's colour: a light green, the palette's GOOD lifted toward white so it reads
 ## against the green that some of the hardware's own maps carry.
 const INFRA_HIGHLIGHT: Color = Color(0.62, 1.0, 0.62)
+## The line traced round a highlighted lane: a light blue, so the band reads as the orbit and the
+## green as what is in it.
+const INFRA_LANE_HIGHLIGHT: Color = Color(0.55, 0.78, 1.0)
 ## How much of the hardware's own colour the highlight lets through.
 const INFRA_HIGHLIGHT_ALPHA: float = 0.55
 ## Segments in the line drawn round a highlighted lane.
@@ -1480,7 +1483,7 @@ static var _highlight_mat: StandardMaterial3D = null
 static var _highlight_ring_mat: StandardMaterial3D = null
 
 ## Draw one orbital structure type on this body highlighted — every one of it washed light green,
-## and its lane traced in a light green line — and every other type as it is; "" for none.
+## and its lane traced in a light blue line — and every other type as it is; "" for none.
 ## Returns whether this body has a lane for the type: the ground types have none on a rocky world,
 ## and those are not orbital here.
 ##
@@ -1559,8 +1562,8 @@ static func infra_highlight_ring_material() -> StandardMaterial3D:
 		_highlight_ring_mat = StandardMaterial3D.new()
 		_highlight_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_highlight_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		# Mostly opaque: a one-pixel line at half strength reads as dark green against space.
-		_highlight_ring_mat.albedo_color = Color(INFRA_HIGHLIGHT, 0.85)
+		# Mostly opaque: a one-pixel line at half strength reads as dark blue against space.
+		_highlight_ring_mat.albedo_color = Color(INFRA_LANE_HIGHLIGHT, 0.85)
 	return _highlight_ring_mat
 
 

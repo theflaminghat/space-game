@@ -13,7 +13,7 @@ extends SceneTree
 ## ONE CARD. Opening a card shuts the one open before it, every time; opening the open one shuts
 ## it, leaving none.
 ## THE LANE. Opening an orbital structure's card washes that lane's structures light green
-## (material_overlay) and traces the lane in a light green line; every other lane is left as it
+## (material_overlay) and traces the lane in a light blue line; every other lane is left as it
 ## is. A card that is not orbital here — a ground building, or a radiator field that stands on a
 ## rocky world's ground instead of in orbit — highlights nothing, and takes off what was lit.
 ## ONLY WHILE IT IS POINTED AT. Shutting the card, switching to another tab, closing the planet
@@ -128,6 +128,9 @@ func _run() -> void:
 		if str(lane["type"]) == o:
 			var ring: MeshInstance3D = lane["ring"]
 			check(ring.get_parent() == earth._lane_node(lane), "the line rides the lane's own node")
+			var rc: Color = (ring.material_override as StandardMaterial3D).albedo_color
+			check(rc.b > 0.9 and rc.r < 0.7 and rc.g < rc.b and rc.a > 0.5,
+				"in light blue, while the structures stay green: %s" % str(rc))
 			var a: AABB = ring.get_aabb()
 			var r: float = float(lane["radius"])
 			check(absf(maxf(a.size.x, a.size.z) - 2.0 * r) < 0.02 * r,

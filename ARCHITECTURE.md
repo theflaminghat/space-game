@@ -2843,7 +2843,7 @@ levels, and the card being read is the building in focus. The panel says which t
 `focus_changed`, the one open card while the panel is on screen, nothing when it is shut, hidden
 behind another tab or closed — and Game hands it to the body (`Planet.highlight_infra`). If the
 body has a lane for it, that lane's structures are washed light green through their
-`material_overlay` and the lane itself is traced in a light green line; a building with no lane
+`material_overlay` and the lane itself is traced in a light blue line; a building with no lane
 there, including the two ground types on a rocky world, lights nothing. The line is what makes it
 findable: a structure is 7 % of its body across, a few pixels from anywhere the whole planet fits
 on screen, and before the first is built there is nothing to wash. Both are unshaded, against the
