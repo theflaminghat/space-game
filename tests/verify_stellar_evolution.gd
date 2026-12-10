@@ -140,19 +140,20 @@ func _run() -> void:
 	var lamps: Array = _lamps(sun)
 	check(lamps.size() == 6, "the six lamps carry what they were built with: %d" % lamps.size())
 	sun._update_sun_appearance(2026)
-	var mat: StandardMaterial3D = sun.get("_sun_mat")
+	var mat: ShaderMaterial = sun.get("_sun_mat")
 	var today_ok: bool = true
 	for l: OmniLight3D in lamps:
 		today_ok = today_ok and is_equal_approx(l.light_energy, float(l.get_meta("base_energy"))) \
 			and l.light_color.is_equal_approx(l.get_meta("base_color"))
 	check(today_ok, "today's Sun lights the system exactly as before")
-	check(mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED and not mat.emission_enabled,
+	check(mat.shader.code.contains("render_mode unshaded") and not mat.shader.code.contains("EMISSION"),
 		"the disc is unshaded with no emission")
 	for age: float in [7.0e9, 7.5e9, 7.59e9, 8.2e9]:
 		sun._update_sun_appearance(int(age))
 		var look_col: Color = SM.appearance_at(age, 1.0)["color"]
-		check(mat.albedo_color.is_equal_approx(look_col),
-			"at %s the disc is the model's colour: %s vs %s" % [str(age), str(mat.albedo_color), str(look_col)])
+		var disc: Color = mat.get_shader_parameter("base_color")
+		check(disc.is_equal_approx(look_col),
+			"at %s the disc is the model's colour: %s vs %s" % [str(age), str(disc), str(look_col)])
 		var l0: OmniLight3D = lamps[0]
 		check(l0.light_energy > float(l0.get_meta("base_energy")) * 1.5 and l0.light_color.g < 0.7,
 			"and the giant lights the planets brighter and redder: %s %s" % [str(l0.light_energy), str(l0.light_color)])
@@ -166,7 +167,8 @@ func _run() -> void:
 	check(ratio < 0.07, "a brown dwarf lights the planets at a twentieth: %s" % str(ratio))
 	check(sun.scale.x >= sun.get("_sun_base_scale").x * float(P.SUN_MIN_VISUAL_MULT) - 1e-6,
 		"and is drawn no smaller than the floor: %s" % str(sun.scale.x))
-	check(mat.albedo_color.v > 0.2, "nor black: %s" % str(mat.albedo_color))
+	var brown: Color = mat.get_shader_parameter("base_color")
+	check(brown.v > 0.2, "nor black: %s" % str(brown))
 	ss.reset_star()
 	sun._update_sun_appearance(2026)
 

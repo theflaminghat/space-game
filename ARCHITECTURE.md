@@ -2143,6 +2143,42 @@ silhouette against the star, which is what the rule says and what it would be.
 Measured by sweeping the camera around a planet and summing frame luminance: **0.0 at 135°, 180°
 and 225°**, full brightness sunward.
 
+**The disc is a live photosphere** (`sun_surface.gdshader`). Convection cells flow and renew,
+spots come and go in the belts either side of the equator, the surface turns, and the limb darkens
+and reddens. It costs twelve texture reads a fragment, none while fast-forwarding, and one float
+a frame:
+- **The maps.** Nothing is computed as noise on the GPU. Two 256² seamless maps are made once at
+  startup by FastNoiseLite (`Planet.sun_noise_maps`, about 20 ms) and shared. The cellular one
+  (F2 − F1) is 0 on the lanes between cells; the smooth fractal one gives the flow direction and
+  the spots.
+- **Laid on without UVs.** The maps go on triplanar, from the fragment's direction from the
+  centre, rather than through the mesh's UVs, which pinch at the poles the camera can look down on.
+- **Never brighter than the star's colour.** The cells' middles are exactly `sun_disc_color`; the
+  lanes, spots and limb only darken from it. Anything brighter would clip under the linear
+  tonemapping, which is what the old emissive disc did.
+- **At the game's own speed.** `Planet._advance_sun_surface` moves the shader's `phase` by
+  delta × the speed multiplier, and not at all while either pause flag is up. At 1× the cells
+  renew every 16 s and the surface turns in 85 s; at 20× that is 0.8 s and 4 s. The phase wraps at
+  1 so it never loses float precision. Every motion in the shader is a whole number of cycles per
+  loop, and the per-cycle jumps are 256ths of a tile, so the wrap is seamless.
+- **Too fast to follow, it is drawn as its average.** Past the speed at which a cell would renew
+  in under `SUN_MIN_RENEW_SECONDS` (0.5 s), so from the 100× tier up, `sun_blurred` sets the
+  shader's `blurred`. The disc is then the star's colour times `CELL_MEAN`, the cells' measured
+  average tone, so it neither brightens nor darkens, with the limb darkening kept. It reads no maps,
+  so the fast-forwarded Sun is the cheapest one. The phase is held while blurred. When the fast
+  forward ends, by slowing down or by pausing (a paused frame is a still, and sharp at any speed),
+  the surface comes back at a random place in the loop: a different surface, since the one it left
+  is long gone. The pick uses the Sun's own RandomNumberGenerator, so drawing never moves the
+  global one.
+- **It follows the star.** `_update_sun_appearance` sets the colour, a cell size that grows with
+  the square root of the star's size (a red giant shows a handful of huge cells), and for a white
+  dwarf faint cells and no spots.
+
+The cells flow by the usual two-layer trick. Two copies of the map drift along the flow half a
+cycle apart, each shown alone for most of its cycle and crossfaded over the other around its
+reset. Each reset starts from a different place in the map, so the pattern renews rather than
+repeats.
+
 **The sun emits from its surface, not from a point at its centre.** One light at the centre of a
 body of radius 2.35 is lighting the system from inside the star, and a point source lights
 exactly half of everything with a hard terminator at 90° — identical at Neptune and hanging just
