@@ -624,7 +624,7 @@ func _build_defend_form(vbox: VBoxContainer) -> void:
 	_d_asteroids = CheckBox.new()
 	_d_asteroids.text = "Asteroids"
 	_d_asteroids.button_pressed = true
-	_d_asteroids.tooltip_text = "A mountain-sized body on an intercept course. The array holds on it until it comes apart, and the world takes a meteor shower instead of a crater."
+	_d_asteroids.tooltip_text = "A mountain-sized body on an intercept course. Every laser fires as soon as it has recharged, until the body comes apart or arrives. The rule never diverts it with rockets; if every shot misses, the warning goes up."
 	box.add_child(_d_asteroids)
 	_d_weapons = CheckBox.new()
 	_d_weapons.text = "Weapons"

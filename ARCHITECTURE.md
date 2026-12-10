@@ -1442,10 +1442,11 @@ them. Forms are now on the left and active rules on the right, partitioned by `r
 **Building**, **Launches** and **Defence** — each with its own empty note, so a category with
 nothing in it says which category is empty rather than leaving one blank line in a shared list.
 
-**A defence rule answers the interception warning instead of raising it.** Both
-`_raise_strike_threat` and `_raise_asteroid_threat` now open by asking `_auto_defend(body,
-kind)`: if a rule covers that body against that kind of thing and the shot can be paid for, the
-projectile is destroyed, the event is announced to the timeline, and the clock never stops.
+**A defence rule answers the interception warning instead of raising it.**
+`_raise_strike_threat` opens by asking `_auto_defend(body, kind)`: if a rule covers that body
+against that kind of thing and the shot can be paid for, the projectile is destroyed, the event is
+announced to the timeline, and the clock never stops. An asteroid is fought over instead (below),
+and `_auto_engage_asteroid` fights it the way the player would with lasers alone.
 `_raise_strike_threat` reports that it was destroyed and `_check_incoming_attacks` leaves it out
 of the list it carries over; erasing it from inside the function, while the caller was walking
 that same list, skipped the next projectile and put the destroyed one back to be paid for again.
@@ -1468,6 +1469,40 @@ decline a target that is no longer there
 (`_strike_target_stands`: Earth unless it is gone, a colony while it is still ours), so a second
 projectile behind the one that destroyed a colony is neither offered nor paid for; it lands on
 empty space.
+
+### An impactor's approach is fought over
+
+A rock is found `IMPACT_WARNING_DAYS` (150) out, and the warning is a fight over that window
+with the clock stopped. The days are a countdown inside the warning, not game years: the whole
+approach is a few months of the year it was found in. `_new_impact_engagement` holds it in
+`_pending_threat`, with the target and toll as before and the fight's state:
+- `day`, how far into the window it has got;
+- `laser_ready`, the day each Orbital Laser can fire next, one entry per laser standing;
+- `shots`, how many have been fired;
+- `early`, true until anything has been done;
+- `news`, what the last attempt came to, shown at the top when the warning comes back.
+
+**Diverting it** (`_on_threat_divert`) is offered only while `early` holds, because a push has
+to start far out. `_divert_plan` prices it. It takes `DIVERT_ROCKETS` rockets and propellant for
+`DIVERT_ENERGY_FACTOR` times the energy that puts them in orbit, paid in the densest researched
+propellant there is enough of, so the same push is kilotonnes of chemical propellant or grams of
+antimatter. The fleet is spent either way. The result is known `DIVERT_DAYS` later, and a failed
+push leaves the lasers that much less time.
+
+**Every laser can shoot until it arrives.** `_asteroid_shot` fires the laser that is ready first
+and moves `day` on to when it is. A shot breaks the body up `LASER_HIT_CHANCE` of the time, and
+the laser then needs `LASER_COOLDOWN_DAYS` (60) to recharge. One laser gets three shots at a rock
+found 150 days out, and three lasers get nine, which is what a second laser is for. A miss, or a
+failed push, brings the warning back with the news and the next shot priced; once nothing can
+fire before it arrives, Brace is the only answer. Every outcome is rolled from the year the rock
+was scheduled for and the shot's number (`impact_divert`, `impact_laser`), so reloading meets
+the same misses. A laser's cooldown lives only in the fight: the approach is months, the next
+rock tens of thousands of years away.
+
+A standing order (`_auto_engage_asteroid`) fires every laser as it recharges and never diverts,
+which spends a fleet the rule did not ask for. If every shot misses, the warning goes up saying
+so, with no diversion left and nothing to fire. Bracing razes the lasers with the rest of the
+surface.
 
 ### Events that are places
 

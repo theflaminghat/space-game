@@ -964,7 +964,33 @@ var _impact_prev_ui_pause: bool = false
 var _threat_dialog: AcceptDialog = null
 var _threat_body: Label = null
 var _threat_fire_btn: Button = null
-const THREAT_DIALOG_SIZE: Vector2i = Vector2i(560, 300)
+var _threat_divert_btn: Button = null
+const THREAT_DIALOG_SIZE: Vector2i = Vector2i(600, 340)
+
+## ── Fighting an impactor's approach ──
+## A rock is found IMPACT_WARNING_DAYS out, and everything done about it happens in that window
+## while the clock is stopped on the warning.  The days are a countdown inside the warning, not
+## game years: the whole approach is a few months of the year it was found in.
+const IMPACT_WARNING_DAYS: float = 150.0
+## How often one Orbital Laser shot breaks the body up.  The rest of the time it holds together
+## and the array tries again, if a laser can recharge before it arrives.
+const LASER_HIT_CHANCE: float = 0.4
+## Days one Orbital Laser needs between shots, to recharge and shed the heat of the last.  Each
+## laser keeps its own, so a second laser is a second shot while the first one cools: one laser
+## gets three shots at a rock found 150 days out, three lasers get nine.
+const LASER_COOLDOWN_DAYS: float = 60.0
+## Diverting it instead: a fleet of rockets flies out to it and burns against it.  Offered once,
+## at the first warning, because a push has to start early to move it far enough.  It spends
+## the fleet and the propellant whether it works or not, and the result is known when the burn
+## ends, DIVERT_DAYS into the window, so a failed push leaves the lasers less time.
+const DIVERT_ROCKETS: int = 20
+## The fleet's propellant, in multiples of the energy that puts the same vehicles in orbit
+## (MissionData.LAUNCH_ENERGY_PER_GRAM): reaching the body and pushing it off course.  Paid in
+## the densest propellant there is enough of, so the same push takes kilotonnes of chemical
+## propellant or grams of antimatter.
+const DIVERT_ENERGY_FACTOR: float = 2.5
+const DIVERT_DAYS: float = 45.0
+const DIVERT_SUCCESS: float = 0.6
 var _impact_cooldown_ms: int = 0     # Time.get_ticks_msec() floor before next impact
 
 ## ── Engineered pandemics ──────────────────────────────────────────────────────
@@ -13820,6 +13846,7 @@ func _show_strike_dialog(a: Dictionary) -> void:
 	_threat_dialog.title = "Inbound projectile"
 	_threat_dialog.ok_button_text = "Let it through"
 	_rebuild_fire_button(cost)
+	_rebuild_divert_button(false)
 	_threat_dialog.popup_centered(THREAT_DIALOG_SIZE)
 
 ## An impact is no longer something the player reads about afterwards.  When one is detected the
@@ -13859,13 +13886,15 @@ func _raise_asteroid_threat(at: int = -1) -> void:
 	var target: String = str(inhabited[_roll_pick("impact_target", inhabited.size(), occasion)])
 	# Rolled now, not at impact, so the warning and the aftermath agree about the toll.
 	var kill_frac: float = _roll_range("impact_kill", 0.50, 0.85, occasion) / float(inhabited.size())
-	if _auto_defend(target, "asteroid"):
+	var t: Dictionary = _new_impact_engagement(target, kill_frac, occasion)
+	if _auto_engage_asteroid(t):
 		_announce("Impactor destroyed",
-			"Standing orders hold the array on the incoming body until it comes apart. %s takes a meteor shower instead of a crater." % _body_display_name(target),
+			"Standing orders hold the array on the incoming body until it comes apart%s. %s takes a meteor shower instead of a crater." % [
+				_shot_count_text(int(t["shots"])), _body_display_name(target)],
 			"auto_impact_%d" % year)
 		_refresh_stats()
 		return
-	_pending_threat = {"kind": "asteroid", "target": target, "kill_frac": kill_frac}
+	_pending_threat = t
 	_impact_prev_ui_pause = SolarSystem.ui_paused
 	if not SolarSystem.ui_paused:
 		_prepare_snap_year()
@@ -13873,6 +13902,143 @@ func _raise_asteroid_threat(at: int = -1) -> void:
 		SolarSystem.paused_changed.emit()
 		get_tree().paused = true
 	_show_asteroid_dialog(target, kill_frac)
+
+## A rock found and not yet answered: where it lands and what it costs (fixed when it is found),
+## and the state of the fight over its approach.  "occasion" is the year it was scheduled for,
+## which every roll of the fight is keyed to, so reloading to try again meets the same misses.
+## "laser_ready" holds the day each Orbital Laser can fire next; "early" is true until anything
+## has been done, and is the only time diverting it is offered; "news" is what the last attempt
+## came to, shown at the top of the warning.
+func _new_impact_engagement(target: String, kill_frac: float, occasion: int) -> Dictionary:
+	var ready: Array = []
+	for _i in range(_orbital_laser_count()):
+		ready.append(0.0)
+	return {"kind": "asteroid", "target": target, "kill_frac": kill_frac, "occasion": occasion,
+		"day": 0.0, "shots": 0, "laser_ready": ready, "early": true, "news": ""}
+
+## Orbital Lasers standing, across every world.  Each is a shot of its own with a cooldown of its
+## own, which is what makes building a second one worth it.  The same worlds _has_orbital_laser
+## looks at, so the two never disagree about whether there is one.
+func _orbital_laser_count() -> int:
+	var n: int = 0
+	for p: String in planet_buildings:
+		n += _count_building(p, "Orbital Laser")
+	return n
+
+## The day the next laser can fire, or -1 when none can before the body arrives.  A warning
+## raised by hand with no engagement behind it counts the lasers standing now.
+func _next_laser_day(t: Dictionary) -> float:
+	if not t.has("laser_ready"):
+		var fresh: Dictionary = _new_impact_engagement("", 0.0, year)
+		t["laser_ready"] = fresh["laser_ready"]
+	var day: float = float(t.get("day", 0.0))
+	var best: float = INF
+	for d in (t["laser_ready"] as Array):
+		best = minf(best, maxf(float(d), day))
+	return best if best < IMPACT_WARNING_DAYS else -1.0
+
+## One Orbital Laser shot at the approaching body, from the laser that is ready first; the clock
+## inside the warning moves on to when it is.  "hit" or "miss", or "" when no laser can fire
+## before it arrives or the reserve cannot pay for the shot, and then nothing is spent.
+func _asteroid_shot(t: Dictionary) -> String:
+	var at: float = _next_laser_day(t)
+	var cost: float = StarMapPanel.laser_energy(0.0)
+	var energy: float = float(ResearchTree.resources.get("energy", 0.0))
+	if at < 0.0 or energy < cost:
+		return ""
+	ResearchTree.resources["energy"] = maxf(0.0, energy - cost)
+	var ready: Array = t["laser_ready"]
+	var which: int = 0
+	for i in range(ready.size()):
+		if float(ready[i]) < float(ready[which]):
+			which = i
+	ready[which] = at + LASER_COOLDOWN_DAYS
+	t["day"] = at
+	t["early"] = false
+	var shot: int = int(t.get("shots", 0))
+	t["shots"] = shot + 1
+	return "hit" if _roll("impact_laser", int(t.get("occasion", year)), shot) < LASER_HIT_CHANCE else "miss"
+
+## " on shot 3", or nothing for the first: how the destruction is reported.
+func _shot_count_text(shots: int) -> String:
+	return "" if shots <= 1 else " on shot %d" % shots
+
+## A standing order fights the approach for the player: every laser fires as soon as it is
+## ready, until the body comes apart or no laser can recharge before it arrives.  It never
+## diverts, which spends a rocket fleet and its propellant the rule did not ask for.  True when
+## the body was destroyed.  Otherwise the warning goes up as it always did, saying what was tried,
+## and with the shots spent the diversion is no longer offered: it had to start early.
+func _auto_engage_asteroid(t: Dictionary) -> bool:
+	var target: String = str(t.get("target", ""))
+	if not _strike_target_stands(target) or not _defence_covers(target, "asteroid"):
+		return false
+	while true:
+		var r: String = _asteroid_shot(t)
+		if r == "hit":
+			return true
+		if r == "":
+			break
+	if int(t["shots"]) > 0:
+		t["news"] = "Standing orders held the array on it for %d shot%s. None broke it up." % [
+			int(t["shots"]), "" if int(t["shots"]) == 1 else "s"]
+	return false
+
+## What diverting the body takes: DIVERT_ROCKETS rockets and the propellant to fly them out and
+## push, in the densest researched propellant there is enough of in store.  "ok" says whether it
+## can be done now; "fuel_name"/"fuel_g" name the propellant it would burn or, when none is
+## enough, the one it would need least of, so the warning can say what is missing.
+func _divert_plan() -> Dictionary:
+	var rocket_g: float = float(DIVERT_ROCKETS) * MissionData.ROCKET_UNIT_MASS_G
+	var energy: float = rocket_g * MissionData.LAUNCH_ENERGY_PER_GRAM * DIVERT_ENERGY_FACTOR
+	var plan: Dictionary = {"ok": false, "rocket_g": rocket_g,
+		"rockets_held": _player_item_count("Rocket") / MissionData.ROCKET_UNIT_MASS_G,
+		"fuel": "", "fuel_name": "", "fuel_g": 0.0, "fuel_held": 0.0}
+	var fuels: Array = MissionData.FUELS.duplicate()
+	fuels.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["energy_density"]) > float(b["energy_density"]))
+	for f: Dictionary in fuels:
+		if not ResearchTree.is_unlocked(str(f["requires"])):
+			continue
+		var need: float = energy / float(f["energy_density"])
+		var held: float = _player_item_count(str(f["id"]))
+		if str(plan["fuel"]) == "" or held >= need:
+			plan["fuel"] = str(f["id"])
+			plan["fuel_name"] = str(f["name"])
+			plan["fuel_g"] = need
+			plan["fuel_held"] = held
+		if held >= need:
+			break
+	plan["ok"] = str(plan["fuel"]) != "" and float(plan["fuel_held"]) >= float(plan["fuel_g"]) \
+		and _player_item_count("Rocket") >= rocket_g
+	return plan
+
+## Send the fleet.  Rockets and propellant are spent either way; the push is known to have worked
+## or not when the burn ends, DIVERT_DAYS later, and only then can the lasers take over.
+func _on_threat_divert() -> void:
+	var t: Dictionary = _pending_threat
+	if t.is_empty() or str(t.get("kind", "")) != "asteroid" or not bool(t.get("early", false)):
+		return
+	var plan: Dictionary = _divert_plan()
+	if not bool(plan["ok"]):
+		_show_asteroid_dialog(str(t["target"]), float(t["kill_frac"]))
+		return
+	_consume_player_item("Rocket", float(plan["rocket_g"]))
+	_consume_player_item(str(plan["fuel"]), float(plan["fuel_g"]))
+	t["early"] = false
+	t["day"] = float(t.get("day", 0.0)) + DIVERT_DAYS
+	var target: String = str(t["target"])
+	if _roll("impact_divert", int(t.get("occasion", year))) < DIVERT_SUCCESS:
+		_pending_threat = {}
+		_resume_after_threat()
+		_announce("Impactor diverted",
+			"%d rockets burned %s of %s against the incoming body for %d days and pushed it off course. It will pass %s by." % [
+				DIVERT_ROCKETS, Units.format_si(float(plan["fuel_g"]), "g"), str(plan["fuel_name"]),
+				int(DIVERT_DAYS), _body_display_name(target)],
+			"impact_divert_%d" % year)
+		_refresh_stats()
+		return
+	t["news"] = "The diversion failed. The fleet burned for %d days and the body is still on course." % int(DIVERT_DAYS)
+	_show_asteroid_dialog(target, float(t["kill_frac"]))
 
 ## Build the warning once and reuse it.  PROCESS_MODE_ALWAYS because the tree is paused by the
 ## time it is shown, and a dialog that cannot be clicked would be a soft-lock.
@@ -13895,11 +14061,19 @@ func _ensure_threat_dialog() -> void:
 	_threat_dialog.custom_action.connect(func(which: StringName) -> void:
 		if str(which) == "fire":
 			_threat_dialog.hide()
-			_on_threat_fire())
+			_on_threat_fire()
+		elif str(which) == "divert":
+			_threat_dialog.hide()
+			_on_threat_divert())
 	$main_ui.add_child(_threat_dialog)
 
 func _show_asteroid_dialog(target: String, kill_frac: float) -> void:
 	_ensure_threat_dialog()
+	# The fight in progress, or, shown with none behind it, a fresh one: what the first warning
+	# for this rock would say.
+	var t: Dictionary = _pending_threat
+	if str(t.get("kind", "")) != "asteroid" or str(t.get("target", "")) != target:
+		t = _new_impact_engagement(target, kill_frac, year)
 	# The struck world's own population — the one _trigger_asteroid_impact will actually reduce.
 	var pop: float = float(world_pop.get(target, 0.0))
 	var survivors: float = _sheltered_survivors(target, pop, kill_frac)
@@ -13907,45 +14081,94 @@ func _show_asteroid_dialog(target: String, kill_frac: float) -> void:
 	var shelter: float = minf(_shelter_capacity(target), pop)
 	var cost: float = StarMapPanel.laser_energy(0.0)
 	var energy: float = float(ResearchTree.resources.get("energy", 0.0))
-	var lines: Array = [
-		"A mountain-sized body is on an intercept course with %s." % _body_display_name(target),
-		"",
-		"Projected loss: %s of %s (%d%%). Surface structures: none expected to survive." % [
-			Units.format_si_verbose(lost, ""),
-			Units.format_si_verbose(pop, ""), int(round(lost / maxf(pop, 1.0) * 100.0))],
-	]
+	var day: float = float(t.get("day", 0.0))
+	var lines: Array = []
+	if str(t.get("news", "")) != "":
+		lines.append(str(t["news"]))
+		lines.append("")
+	lines.append("A mountain-sized body is on an intercept course with %s. Impact in %d days." % [
+		_body_display_name(target), int(round(IMPACT_WARNING_DAYS - day))])
+	lines.append("")
+	lines.append("Projected loss: %s of %s (%d%%). Surface structures: none expected to survive." % [
+		Units.format_si_verbose(lost, ""),
+		Units.format_si_verbose(pop, ""), int(round(lost / maxf(pop, 1.0) * 100.0))])
 	if shelter > 0.0:
 		lines.append("Shelters on %s can hold %s below ground." % [
 			_body_display_name(target), Units.format_si_verbose(shelter, "")])
 	lines.append("")
-	# Rebuilt every time: whether the shot is available depends on what is standing and what is
-	# in the bank at this moment, and both change between one impact and the next.
-	var has_laser: bool = _has_orbital_laser()
-	var can_fire: bool = has_laser and energy >= cost
-	if can_fire:
-		lines.append("An Orbital Laser can break it up before atmospheric entry. The shot needs %s of the %s in reserve." % [
-			Units.format_si(cost, ""), Units.format_si(energy, "")])
-	elif has_laser:
-		lines.append("An Orbital Laser stands ready but the grid cannot power the shot: it needs %s and the reserve holds %s." % [
-			Units.format_si(cost, ""), Units.format_si(energy, "")])
-	else:
+	# Rebuilt every time: what can be done depends on what is standing, what is in store and how
+	# far the fight has got, and all three change between one warning and the next.
+	var plan: Dictionary = _divert_plan()
+	var early: bool = bool(t.get("early", false))
+	if early:
+		if str(plan["fuel"]) == "":
+			lines.append("Diverting it takes a rocket fleet and propellant; rocketry is not yet researched.")
+		elif bool(plan["ok"]):
+			lines.append("Rockets can push it off course: %d of them and %s of %s fly out and burn against it for %d days. It works about %d%% of the time, and only now, while it is far out." % [
+				DIVERT_ROCKETS, Units.format_si(float(plan["fuel_g"]), "g"), str(plan["fuel_name"]),
+				int(DIVERT_DAYS), int(round(DIVERT_SUCCESS * 100.0))])
+		else:
+			lines.append("Diverting it takes %d rockets (%s in store) and %s of %s (%s in store)." % [
+				DIVERT_ROCKETS, Units.format_si(floorf(float(plan["rockets_held"])), ""),
+				Units.format_si(float(plan["fuel_g"]), "g"), str(plan["fuel_name"]),
+				Units.format_si(float(plan["fuel_held"]), "g")])
+		lines.append("")
+	var lasers: int = _orbital_laser_count()
+	var next_day: float = _next_laser_day(t)
+	var fire_label: String = ""
+	if lasers == 0:
 		lines.append("Orbital Lasers built: 0. No interception is available.")
+	else:
+		var ready_now: int = 0
+		for d in (t["laser_ready"] as Array):
+			if float(d) <= day:
+				ready_now += 1
+		lines.append("Orbital Lasers: %d built, %d ready. A shot breaks it up about %d%% of the time, and the laser that fired needs %d days to recharge." % [
+			lasers, ready_now, int(round(LASER_HIT_CHANCE * 100.0)), int(LASER_COOLDOWN_DAYS)])
+		if next_day < 0.0:
+			lines.append("No laser can recharge before it arrives.")
+		elif energy < cost:
+			lines.append("The grid cannot power another shot: it needs %s and the reserve holds %s." % [
+				Units.format_si(cost, ""), Units.format_si(energy, "")])
+		else:
+			lines.append("A shot needs %s of the %s in reserve." % [
+				Units.format_si(cost, ""), Units.format_si(energy, "")])
+			var wait: int = int(round(next_day - day))
+			fire_label = "Fire orbital laser (%s)" % Units.format_si(cost, "") if wait <= 0 \
+				else "Wait %d days, fire laser (%s)" % [wait, Units.format_si(cost, "")]
 	_threat_body.text = "\n".join(lines)
 	_threat_dialog.title = "Impact warning"
 	_threat_dialog.ok_button_text = "Brace for impact"
-	_rebuild_fire_button(cost if can_fire else -1.0)
+	_rebuild_fire_button(cost if fire_label != "" else -1.0, fire_label)
+	_rebuild_divert_button(early and bool(plan["ok"]))
 	_threat_dialog.popup_centered(THREAT_DIALOG_SIZE)
 
 ## Put the fire button back with the current price on it, or leave it off when `cost` is
 ## negative.  Rebuilt rather than kept because AcceptDialog has no way to remove one, and the
 ## label carries a number that moves between one threat and the next.
-func _rebuild_fire_button(cost: float) -> void:
+func _rebuild_fire_button(cost: float, label: String = "") -> void:
 	if _threat_fire_btn != null and is_instance_valid(_threat_fire_btn):
-		_threat_fire_btn.queue_free()
+		_drop_threat_button(_threat_fire_btn)
 		_threat_fire_btn = null
 	if cost >= 0.0:
 		_threat_fire_btn = _threat_dialog.add_button(
-			"Fire orbital laser (%s)" % Units.format_si(cost, ""), true, "fire")
+			label if label != "" else "Fire orbital laser (%s)" % Units.format_si(cost, ""), true, "fire")
+
+## The same for the diversion, which is only ever offered on an impact's first warning.
+func _rebuild_divert_button(offered: bool) -> void:
+	if _threat_divert_btn != null and is_instance_valid(_threat_divert_btn):
+		_drop_threat_button(_threat_divert_btn)
+		_threat_divert_btn = null
+	if offered:
+		_threat_divert_btn = _threat_dialog.add_button(
+			"Divert with rockets (%d)" % DIVERT_ROCKETS, true, "divert")
+
+## Take a button out of the warning now, not at the end of the frame.  The warning comes straight
+## back after a miss, and a button only queued for deletion still sat in the row it was measured
+## by, so the window grew wider with every attempt.
+func _drop_threat_button(b: Button) -> void:
+	_threat_dialog.remove_button(b)
+	b.queue_free()
 
 ## Take the hit.  Also the answer for every way of dismissing the window, so the simulation can
 ## never resume with an impact still hanging over it.
@@ -13963,11 +14186,14 @@ func _on_threat_accept() -> void:
 		return
 	_trigger_asteroid_impact(str(t.get("target", "")), float(t.get("kill_frac", -1.0)))
 
-## Spend the shot and break the rock up.  The energy is deducted here rather than inside the
-## laser's interstellar path because nothing is in flight: at a few light-minutes the beam and
-## the result are the same instant.
+## Spend the shot.  The energy is deducted here rather than inside the laser's interstellar path
+## because nothing is in flight: at a few light-minutes the beam and the result are the same
+## instant.  At a projectile it always lands; at a rock it is one try of several (_asteroid_shot).
 func _on_threat_fire() -> void:
 	if _pending_threat.is_empty():
+		return
+	if str(_pending_threat.get("kind", "asteroid")) == "asteroid":
+		_fire_at_asteroid()
 		return
 	var cost: float = StarMapPanel.laser_energy(0.0)
 	var energy: float = float(ResearchTree.resources.get("energy", 0.0))
@@ -13978,21 +14204,36 @@ func _on_threat_fire() -> void:
 	_pending_threat = {}
 	ResearchTree.resources["energy"] = maxf(0.0, energy - cost)
 	_resume_after_threat()
-	if str(t.get("kind", "asteroid")) == "strike":
-		var a: Dictionary = t["attack"]
-		incoming_attacks.erase(a)
-		var kind: String = str(a.get("kind", "missile"))
-		_announce("Projectile destroyed",
-			"The orbital array burns down the inbound %s short of %s." % [
-				"impactor" if kind == "missile" else "berserker swarm",
-				_body_display_name(str(a.get("target", "earth")))],
-			"intercept_%s_%d" % [str(a.get("target", "")), year])
-		refresh_star_map()
+	var a: Dictionary = t["attack"]
+	incoming_attacks.erase(a)
+	var kind: String = str(a.get("kind", "missile"))
+	_announce("Projectile destroyed",
+		"The orbital array burns down the inbound %s short of %s." % [
+			"impactor" if kind == "missile" else "berserker swarm",
+			_body_display_name(str(a.get("target", "earth")))],
+		"intercept_%s_%d" % [str(a.get("target", "")), year])
+	refresh_star_map()
+
+## One shot from the next laser.  A hit ends it; a miss brings the warning back with the clock
+## moved on and that laser cooling, to try the next one or brace.  With nothing left that can
+## fire, the warning comes back too, so the answer is still the player's.
+func _fire_at_asteroid() -> void:
+	var t: Dictionary = _pending_threat
+	var target: String = str(t.get("target", ""))
+	var r: String = _asteroid_shot(t)
+	if r == "hit":
+		_pending_threat = {}
+		_resume_after_threat()
+		_announce("Impactor destroyed",
+			"The orbital array holds on the incoming body until it comes apart%s, %d days out. %s takes a meteor shower instead of a crater." % [
+				_shot_count_text(int(t["shots"])), int(round(IMPACT_WARNING_DAYS - float(t["day"]))),
+				_body_display_name(target)],
+			"impact_deflect_%d" % year)
+		_refresh_stats()
 		return
-	_announce("Impactor destroyed",
-		"The orbital array holds on the incoming body until it comes apart. %s takes a meteor shower instead of a crater." % _body_display_name(str(t.get("target", ""))),
-		"impact_deflect_%d" % year)
-	_refresh_stats()
+	if r == "miss":
+		t["news"] = "Laser shot %d struck it and it held together." % int(t["shots"])
+	_show_asteroid_dialog(target, float(t.get("kill_frac", -1.0)))
 
 ## Hand the pause back to whoever had it.  If the player was already in the escape menu when the
 ## warning came up, leaving it paused is the correct outcome.

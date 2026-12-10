@@ -117,7 +117,12 @@ func _run() -> void:
 	g._automation_rules = [{"id": 2, "type": "defend", "planet": "earth",
 		"asteroids": true, "weapons": true, "enabled": true}]
 	var pop_before: float = float(g.world_pop.get("earth", 0.0))
-	g._raise_asteroid_threat()
+	# A rock whose first shot breaks it up: a shot can miss now (verify_asteroid_defence), and
+	# this is about the order answering without asking, not about the odds.
+	var lucky: int = g.year
+	while g._roll("impact_laser", lucky, 0) >= g.LASER_HIT_CHANCE:
+		lucky += 1
+	g._raise_asteroid_threat(lucky)
 	check(g._pending_threat.is_empty(), "a covered impactor raises no warning")
 	check(float(g.world_pop.get("earth", 0.0)) >= pop_before * 0.999,
 		"and nobody dies: %s vs %s" % [g.world_pop.get("earth", 0.0), pop_before])

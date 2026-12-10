@@ -333,7 +333,9 @@ static func _building_stats(b: Dictionary, game: Node) -> Array:
 		out.append("Vents %s/day of CO₂ at full output, scaled by the Industrial Intensity policy (%s)" % [
 			_g(e * co2f), _link("Mechanics", "climate", "climate")])
 	if str(b.get("base_name", "")) == "Orbital Laser":
-		out.append("Interception shot: %s from the energy reserve" % Units.format_si(StarMapPanel.laser_energy(0.0), "J"))
+		out.append("Interception shot: %s from the energy reserve; %d days to recharge between shots at an impactor" % [
+			Units.format_si(StarMapPanel.laser_energy(0.0), "J"),
+			int(load("res://Game.gd").LASER_COOLDOWN_DAYS)])
 	return out
 
 static func _allowed_text(types: Array) -> String:
@@ -783,8 +785,12 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _li("Earth's natural carrying capacity is divided by (1 + CO₂ ÷ %s), floored at 5 %%. The divisor is set by the Climate option chosen for the run." % _g(float(g.CO2_K_HALF) * float(g.setup_climate)))
 			t += _li("A CO₂-emitting grid also shortens life expectancy.")
 		"catastrophes":
-			t += _li("[b]Asteroid impact[/b] — every %s–%s years while the asteroid belt is whole. Strikes Earth or a colony in the Sol system: %s of its population, divided by the number of inhabited worlds in the system, dies; every structure except bunkers and one Biomass Burner is destroyed. The simulation pauses first and offers an Orbital Laser shot if one stands and the reserve can pay." % [
-				_n(float(g.IMPACT_GAP_MIN)), _n(float(g.IMPACT_GAP_MAX)), "50–85 %"])
+			t += _li("[b]Asteroid impact[/b] — every %s–%s years while the asteroid belt is whole. Strikes Earth or a colony in the Sol system: %s of its population, divided by the number of inhabited worlds in the system, dies; every structure except bunkers and one Biomass Burner is destroyed. The simulation pauses first, %d days before it arrives." % [
+				_n(float(g.IMPACT_GAP_MIN)), _n(float(g.IMPACT_GAP_MAX)), "50–85 %", int(g.IMPACT_WARNING_DAYS)])
+			t += _li("At that first warning, and only then, it can be [b]diverted[/b]: %d rockets and the propellant to reach it and push fly out and burn against it for %d days. The propellant is the densest researched one there is enough of. It works %d%% of the time, and the fleet is spent either way." % [
+				g.DIVERT_ROCKETS, int(g.DIVERT_DAYS), int(round(g.DIVERT_SUCCESS * 100.0))])
+			t += _li("Every Orbital Laser can [b]shoot at it[/b] until it arrives. A shot breaks it up %d%% of the time and costs one shot from the energy reserve; the laser that fired then needs %d days to recharge. One laser gets three shots at a rock found %d days out, so a second and third laser are shots of their own while the first cools." % [
+				int(round(g.LASER_HIT_CHANCE * 100.0)), int(g.LASER_COOLDOWN_DAYS), int(g.IMPACT_WARNING_DAYS)])
 			t += _li("Most impactors come from the %s. Mining it makes them rarer in proportion to the mass taken: once it is gone the gaps are %s–%s years, the share that comets still bring. Currently %s–%s years." % [
 				_link("Mechanics", "belt", "asteroid belt"),
 				_n(float(g.IMPACT_GAP_MIN) / float(g.IMPACT_COMET_SHARE)),
