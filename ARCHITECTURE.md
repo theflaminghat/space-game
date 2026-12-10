@@ -1501,8 +1501,38 @@ rock tens of thousands of years away.
 
 A standing order (`_auto_engage_asteroid`) fires every laser as it recharges and never diverts,
 which spends a fleet the rule did not ask for. If every shot misses, the warning goes up saying
-so, with no diversion left and nothing to fire. Bracing razes the lasers with the rest of the
-surface.
+so, with no diversion left and nothing to fire.
+
+**The array keeps its own charge.** A shot used to be paid from the energy reserve as it stood
+when the check ran. At deep-time speeds one frame is millions of years, and the star lifters,
+the mixing array and the rest of the sinks in `_process` spend whatever the grid made before the
+frame ends, so the reserve the impact check found was often exactly 0 and no laser ever fired.
+Now `_charge_lasers` runs right after the grid's output goes in, ahead of every sink, and moves
+up to a shot per laser (`laser_charge_cap`) from the reserve into `_laser_charge`. Every shot,
+at a rock or a projectile, is paid by `_spend_defence_energy`: the charge first, the reserve for
+the rest; `_defence_energy` is what can be paid. A laser lost takes its share with it (the
+charge is clamped to the cap). Saves fold the charge back into the reserve, and a load starts
+the array empty, so the save format is unchanged.
+
+The grid keeps running while the clock is stopped on a warning: `_new_impact_engagement` records
+the grid's rate per day (`grid_rate`), `_charge_over_approach` adds what it made between
+`charged_day` and the shot, and `_next_shot_day` is the later of the laser being cool and the
+charge reaching a shot. With no grid either, no shot can be charged, and the warning says so.
+
+**Arrivals a frame reaches together happened years apart.** `_charge_to_year` brings the charge up
+to a given year from the grid's output since `_laser_charged_year`. The impact check charges to
+the year the rock was due, and `_check_incoming_attacks` takes the projectiles due this frame in
+arrival order, charging to each one's year. One intercept decision is allowed per arrival year,
+not per pass: a salvo of six arriving over centuries used to lose all but the first to the "one
+decision per pass" rule, each hit wiping a third of Earth's buildings and the lasers with them.
+Two in the same year are still one decision. Without a standing order the first raises the
+warning, and what arrives in a later year waits in the list for the answer rather than landing.
+
+**What is in orbit is out of reach.** `_orbiting_structures` names the buildings on a world whose
+lane (`Planet.lane_type_of`) is one of `Planet.INFRA_LANES`, except ground lanes on rocky worlds.
+A rock that lands, a nuclear war and a relativistic strike on Earth raze the surface and leave
+those, Orbital Lasers included; they used to go with the rest, so one rock that got through left
+nothing to shoot the next with.
 
 ### Events that are places
 

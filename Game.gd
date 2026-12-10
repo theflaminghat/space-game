@@ -991,6 +991,19 @@ const DIVERT_ROCKETS: int = 20
 const DIVERT_ENERGY_FACTOR: float = 2.5
 const DIVERT_DAYS: float = 45.0
 const DIVERT_SUCCESS: float = 0.6
+## The array's own charge: one shot's energy held in each Orbital Laser, filled from the grid
+## ahead of everything else that draws on the reserve, in the reserve's units.  A shot used to be
+## paid from the reserve as it stood.  At the deep-time speeds one frame spans millions of years,
+## in which star lifters, the mixing array and the rest spend whatever the grid made, so the check
+## that found a rock found the reserve empty and the array fired nothing.  Not saved: a save folds
+## it back into the reserve, and the first frame after a load fills it again.
+var _laser_charge: float = 0.0
+## The year the array's charge stands at.  Between that and a shot the grid goes on running and
+## recharges it (_charge_to_year): a fast-mode frame resolves arrivals spread over millions of
+## years in one pass, and each finds the array recharged since the last, not drained by it.
+var _laser_charged_year: float = 0.0
+## Orbital Lasers standing, from the production cache, for the per-frame top-up.
+var _cached_laser_count: int = 0
 var _impact_cooldown_ms: int = 0     # Time.get_ticks_msec() floor before next impact
 
 ## ── Engineered pandemics ──────────────────────────────────────────────────────
@@ -1687,6 +1700,8 @@ func start_new_game() -> void:
 	_pending_event_notifications = []
 	_next_impact_year      = year + _roll_int("impact_schedule", _impact_gap_min(), _impact_gap_max(), year)
 	_impact_cooldown_ms    = 0
+	_laser_charge          = 0.0
+	_laser_charged_year    = INF        # unknown until the first frame charges the array
 	_next_pandemic_year    = year + _roll_int("pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX, year)
 	_pandemic_cooldown_ms  = 0
 	_next_nuclear_year     = year + _roll_int("nuclear_schedule", NUCLEAR_GAP_MIN, NUCLEAR_GAP_MAX, year)
@@ -2847,6 +2862,7 @@ func _process(delta: float) -> void:
 		var production := _get_total_production()
 		for resource in production:
 			ResearchTree.resources[resource] = ResearchTree.resources.get(resource, 0.0) + production[resource] * delta_days
+		_charge_lasers()                 # the array's shots, before anything below can spend them
 		_accumulate_compounds(delta_days)
 		_accumulate_emissions(delta_days)
 		_process_production(delta_days)
@@ -4034,6 +4050,9 @@ func _recompute_production_cache() -> void:
 	# Storage caps are also roster-derived — refresh them in the same dirty pass, off the tally
 	# this sweep already built rather than by walking every roster a second time.
 	_cached_storage_caps = _compute_storage_caps(counts)
+	_cached_laser_count = 0
+	for tally: Dictionary in counts.values():
+		_cached_laser_count += int(tally.get("Orbital Laser", 0))
 	_prod_dirty = false
 	# Dyson swarm: collectors beam power to the grid, less per lane the farther out it sits.
 	# After the flag is cleared, because it counts panels off the Sun's tally, which
@@ -10976,11 +10995,28 @@ func _check_incoming_attacks() -> void:
 	var still: Array = []
 	var earth_hit: bool = false
 	var worlds_lost: Array = []          # in-system + interstellar colonies destroyed this tick
-	var offered: bool = false            # at most one intercept decision per pass
+	# Taken in the order they arrive, one intercept decision per year of arrival.  A fast-mode
+	# frame reaches projectiles spread over millions of years in one pass, and allowing one
+	# decision per pass let the array take the first of a salvo and the rest of it, arriving
+	# years apart, land together.  The array recharges from the grid between them (_charge_to_year).
+	var due: Array = []
 	for a in incoming_attacks:
 		if float(year) < float(a.get("end_year", INF)):
 			still.append(a)
+		else:
+			due.append(a)
+	due.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		return float(x.get("end_year", 0.0)) < float(y.get("end_year", 0.0)))
+	var decided_year: float = -INF       # the arrival year the last intercept decision was for
+	var asked_year: float = INF          # a warning is up for one arriving this year
+	for a in due:
+		var arrives: float = floorf(float(a.get("end_year", 0.0)))
+		# A warning waits on the player.  What arrives in a later year has not arrived yet as far
+		# as the answer is concerned, and waits for it.
+		if arrives > asked_year:
+			still.append(a)
 			continue
+		_charge_to_year(arrives)
 		# One shot, one kill: the array can be brought to bear on a single projectile as it comes
 		# in, so if several land in the same year the rest get through while the player answers
 		# for the first.  An offered attack stays in the list — _on_threat_fire removes it,
@@ -10988,10 +11024,12 @@ func _check_incoming_attacks() -> void:
 		# order shot it down on the spot, in which case it is simply not carried over.  Nothing
 		# here erases from incoming_attacks while walking it: that skipped the next projectile,
 		# and `still` then put the destroyed one back, to be shot and paid for again every tick.
-		if not offered and _can_intercept(a):
-			offered = true
+		if arrives > decided_year and _can_intercept(a):
+			decided_year = arrives
 			if not _raise_strike_threat(a):
 				still.append(a)
+				if not _pending_threat.is_empty():
+					asked_year = arrives
 			continue
 		# Remember who fired.  Every doctrine except Appeasement owes this system an answer,
 		# and Grim Trigger never stops owing it.
@@ -11048,17 +11086,24 @@ func _check_incoming_attacks() -> void:
 
 ## A relativistic impact on the home system destroys a chunk of Earth's infrastructure,
 ## durably lowering its energy/mineral output — and therefore carrying capacity — until the
-## player rebuilds.  At least one Biomass Burner is spared so energy can't collapse entirely.
+## player rebuilds.  At least one Biomass Burner is spared so energy can't collapse entirely,
+## and what is in orbit is out of the blast: it used to lose its third with the surface, the
+## Orbital Lasers with it, and the rest of a salvo then met fewer of them.
 func _devastate_home() -> void:
 	var built: Array = planet_buildings.get("earth", [])
 	if built.is_empty():
 		return
+	var orbiting: Dictionary = {}
+	for b: String in _orbiting_structures("earth"):
+		orbiting[b] = true
 	var survivors: Array = []
 	var kept_burner: bool = false
 	var slot: int = 0
 	for b in built:
 		slot += 1
-		if b == "Biomass Burner" and not kept_burner:
+		if orbiting.has(b):
+			survivors.append(b)
+		elif b == "Biomass Burner" and not kept_burner:
 			survivors.append(b)   # keep one burner (soft-lock guard)
 			kept_burner = true
 		elif _roll("rkkv_razing", year, slot) < 0.65:   # ~35% of everything else is wiped out
@@ -12491,7 +12536,10 @@ func save_game(path: String = "") -> bool:
 	data["save_version"] = SaveSchema.VERSION
 
 	data["research"]           = ResearchTree.save_state()
-	data["resources"]          = ResearchTree.resources
+	# The array's charge goes back into the reserve it came from; a load fills it again.
+	var saved_res: Dictionary = ResearchTree.resources.duplicate()
+	saved_res["energy"] = float(saved_res.get("energy", 0.0)) + _laser_charge
+	data["resources"]          = saved_res
 	data["galaxy_seed"]        = galaxy_seed
 	data["star_mass_msun"]     = SolarSystem.star_mass_msun
 	data["star_lifted_msun"]   = SolarSystem.star_lifted_msun
@@ -12813,6 +12861,8 @@ func load_game(path: String = "") -> bool:
 	if data.has("resources") and data["resources"] is Dictionary:
 		for key in data["resources"]:
 			ResearchTree.resources[key] = float(data["resources"][key])
+	_laser_charge = 0.0       # saved inside the reserve; the first frame charges the array again
+	_laser_charged_year = INF
 
 	if data.has("active_launches") and data["active_launches"] is Array:
 		active_launches = data["active_launches"]
@@ -13698,6 +13748,21 @@ func _shelter_capacity(planet_name: String) -> float:
 		cap += float((_bdef_cache.get(b_name, {}) as Dictionary).get("shelter", 0.0))
 	return cap
 
+## The structures on a world that fly in orbit rather than stand on it, every level of them: what
+## a rock that reaches the ground leaves alone.  Planet.INFRA_LANES is the list, less the ones it
+## marks as standing on the ground of a world that has one.
+func _orbiting_structures(planet_name: String) -> Array:
+	var rocky: bool = str(PLANET_TYPES.get(planet_name, "rocky")) == "rocky"
+	var orbital: Dictionary = {}
+	for spec: Dictionary in Planet.INFRA_LANES:
+		if not (rocky and bool(spec.get("ground", false))):
+			orbital[str(spec["type"])] = true
+	var out: Array = []
+	for b_name: String in planet_buildings.get(planet_name, []):
+		if orbital.has(Planet.lane_type_of(b_name)):
+			out.append(b_name)
+	return out
+
 ## The shelter structures standing on a world.  They are built to outlast the surface, so a
 ## catastrophe that levels everything else leaves these — and the people inside them.
 func _surviving_shelters(planet_name: String) -> Array:
@@ -13747,11 +13812,9 @@ func _auto_defend(body: String, kind: String) -> bool:
 	if not _strike_target_stands(body) or not _defence_covers(body, kind):
 		return false
 	var cost: float = StarMapPanel.laser_energy(0.0)
-	if not _has_orbital_laser() \
-			or float(ResearchTree.resources.get("energy", 0.0)) < cost:
+	if not _has_orbital_laser() or _defence_energy() < cost:
 		return false
-	ResearchTree.resources["energy"] = maxf(0.0,
-		float(ResearchTree.resources.get("energy", 0.0)) - cost)
+	_spend_defence_energy(cost)
 	return true
 
 
@@ -13769,7 +13832,7 @@ func _can_intercept(a: Dictionary) -> bool:
 		return false
 	if not _has_orbital_laser():
 		return false
-	return float(ResearchTree.resources.get("energy", 0.0)) >= StarMapPanel.laser_energy(0.0)
+	return _defence_energy() >= StarMapPanel.laser_energy(0.0)
 
 ## Stop the clock and offer the shot at an arriving projectile.  Unlike the asteroid warning this
 ## is only raised when the shot is genuinely available: an inbound salvo is already announced when
@@ -13827,7 +13890,7 @@ func _show_strike_dialog(a: Dictionary) -> void:
 	var src: String = str(a.get("source", ""))
 	var tgt: String = str(a.get("target", "earth"))
 	var cost: float = StarMapPanel.laser_energy(0.0)
-	var energy: float = float(ResearchTree.resources.get("energy", 0.0))
+	var energy: float = _defence_energy()
 	var what: String = "A relativistic kinetic impactor" if kind == "missile" \
 		else "A von Neumann berserker swarm"
 	var lines: Array = [
@@ -13840,7 +13903,7 @@ func _show_strike_dialog(a: Dictionary) -> void:
 	else:
 		lines.append("An impact annihilates the colony and everyone on it.")
 	lines.append("")
-	lines.append("The orbital array can burn it down on approach. The shot needs %s of the %s in reserve." % [
+	lines.append("The orbital array can burn it down on approach. The shot needs %s of the %s the array and the reserve hold." % [
 		Units.format_si(cost, ""), Units.format_si(energy, "")])
 	_threat_body.text = "\n".join(lines)
 	_threat_dialog.title = "Inbound projectile"
@@ -13886,6 +13949,7 @@ func _raise_asteroid_threat(at: int = -1) -> void:
 	var target: String = str(inhabited[_roll_pick("impact_target", inhabited.size(), occasion)])
 	# Rolled now, not at impact, so the warning and the aftermath agree about the toll.
 	var kill_frac: float = _roll_range("impact_kill", 0.50, 0.85, occasion) / float(inhabited.size())
+	_charge_to_year(float(occasion))
 	var t: Dictionary = _new_impact_engagement(target, kill_frac, occasion)
 	if _auto_engage_asteroid(t):
 		_announce("Impactor destroyed",
@@ -13909,12 +13973,16 @@ func _raise_asteroid_threat(at: int = -1) -> void:
 ## "laser_ready" holds the day each Orbital Laser can fire next; "early" is true until anything
 ## has been done, and is the only time diverting it is offered; "news" is what the last attempt
 ## came to, shown at the top of the warning.
+##
+## "grid_rate" is the grid's output per day when it was found, which recharges the array over the
+## days of the approach; "charged_day" is the day the array's charge has been brought up to.
 func _new_impact_engagement(target: String, kill_frac: float, occasion: int) -> Dictionary:
 	var ready: Array = []
 	for _i in range(_orbital_laser_count()):
 		ready.append(0.0)
 	return {"kind": "asteroid", "target": target, "kill_frac": kill_frac, "occasion": occasion,
-		"day": 0.0, "shots": 0, "laser_ready": ready, "early": true, "news": ""}
+		"day": 0.0, "shots": 0, "laser_ready": ready, "early": true, "news": "",
+		"grid_rate": maxf(float(_get_total_production().get("energy", 0.0)), 0.0), "charged_day": 0.0}
 
 ## Orbital Lasers standing, across every world.  Each is a shot of its own with a cooldown of its
 ## own, which is what makes building a second one worth it.  The same worlds _has_orbital_laser
@@ -13925,8 +13993,81 @@ func _orbital_laser_count() -> int:
 		n += _count_building(p, "Orbital Laser")
 	return n
 
-## The day the next laser can fire, or -1 when none can before the body arrives.  A warning
-## raised by hand with no engagement behind it counts the lasers standing now.
+## The most charge the array can hold: one shot per laser standing.
+func laser_charge_cap() -> float:
+	return float(_cached_laser_count) * StarMapPanel.laser_energy(0.0)
+
+## Bring the array's charge up from the reserve, once a frame, after the frame's output has been
+## added and before anything after it can spend the reserve.  A laser lost takes its charge with
+## it.  At 1x this moves a shot's worth once and then nothing; in deep time it is what keeps the
+## array able to fire when a frame's sinks would otherwise have spent the grid's whole output.
+func _charge_lasers() -> void:
+	var cap: float = laser_charge_cap()
+	if _laser_charge > cap:
+		_laser_charge = cap
+	var have: float = maxf(float(ResearchTree.resources.get("energy", 0.0)), 0.0)
+	var take: float = minf(cap - _laser_charge, have)
+	if take > 0.0:
+		_laser_charge += take
+		ResearchTree.resources["energy"] = have - take
+	_laser_charged_year = float(year)
+
+## Bring the array's charge up to year `y` from the grid's output over the years since it last
+## stood, up to a shot per laser.  What a fast-mode frame resolves at once happened years apart,
+## and the grid ran in between.
+func _charge_to_year(y: float) -> void:
+	if y <= _laser_charged_year:
+		return
+	var cap: float = float(_orbital_laser_count()) * StarMapPanel.laser_energy(0.0)
+	var made: float = maxf(float(_get_total_production().get("energy", 0.0)), 0.0) \
+		* (y - _laser_charged_year) * 365.25
+	_laser_charge = minf(cap, _laser_charge + made)
+	_laser_charged_year = y
+
+## Energy a shot can be paid from now: the array's own charge, then the reserve.
+func _defence_energy() -> float:
+	return _laser_charge + maxf(float(ResearchTree.resources.get("energy", 0.0)), 0.0)
+
+## Pay for a shot: out of the array's charge first, the rest from the reserve.
+func _spend_defence_energy(cost: float) -> void:
+	var from_charge: float = minf(cost, _laser_charge)
+	_laser_charge -= from_charge
+	ResearchTree.resources["energy"] = maxf(0.0,
+		float(ResearchTree.resources.get("energy", 0.0)) - (cost - from_charge))
+
+## Over the days of an approach the grid goes on running, and its output recharges the array,
+## up to a shot per laser.  Brings the charge up to day `day` of the warning.
+func _charge_over_approach(t: Dictionary, day: float) -> void:
+	var from: float = float(t.get("charged_day", 0.0))
+	if day <= from:
+		return
+	var cap: float = float(_orbital_laser_count()) * StarMapPanel.laser_energy(0.0)
+	_laser_charge = minf(cap, _laser_charge + float(t.get("grid_rate", 0.0)) * (day - from))
+	t["charged_day"] = day
+
+## The day the next shot can be taken, or -1 when none can before the body arrives: the first day
+## a laser is off its cooldown AND the array's charge, the grid's output since and the reserve
+## add up to a shot.
+func _next_shot_day(t: Dictionary) -> float:
+	var at: float = _next_laser_day(t)
+	if at < 0.0:
+		return -1.0
+	var cost: float = StarMapPanel.laser_energy(0.0)
+	var cap: float = float(_orbital_laser_count()) * cost
+	var rate: float = float(t.get("grid_rate", 0.0))
+	var from: float = maxf(float(t.get("charged_day", 0.0)), 0.0)
+	var reserve: float = maxf(float(ResearchTree.resources.get("energy", 0.0)), 0.0)
+	var charge_at: float = minf(cap, _laser_charge + rate * maxf(at - from, 0.0))
+	if charge_at + reserve >= cost:
+		return at
+	if rate <= 0.0:
+		return -1.0
+	# The charge grows to cap, and cap is a shot per laser, so the shot comes.  Whether in time:
+	var when: float = from + (cost - reserve - _laser_charge) / rate
+	return when if when < IMPACT_WARNING_DAYS else -1.0
+
+## The day the next laser is off its cooldown, or -1 when none is before the body arrives.  A
+## warning raised by hand with no engagement behind it counts the lasers standing now.
 func _next_laser_day(t: Dictionary) -> float:
 	if not t.has("laser_ready"):
 		var fresh: Dictionary = _new_impact_engagement("", 0.0, year)
@@ -13937,16 +14078,15 @@ func _next_laser_day(t: Dictionary) -> float:
 		best = minf(best, maxf(float(d), day))
 	return best if best < IMPACT_WARNING_DAYS else -1.0
 
-## One Orbital Laser shot at the approaching body, from the laser that is ready first; the clock
-## inside the warning moves on to when it is.  "hit" or "miss", or "" when no laser can fire
-## before it arrives or the reserve cannot pay for the shot, and then nothing is spent.
+## One Orbital Laser shot at the approaching body, from the laser that is ready first, once the
+## array has the charge for it; the clock inside the warning moves on to when that is.  "hit" or
+## "miss", or "" when no shot can be taken before it arrives, and then nothing is spent.
 func _asteroid_shot(t: Dictionary) -> String:
-	var at: float = _next_laser_day(t)
-	var cost: float = StarMapPanel.laser_energy(0.0)
-	var energy: float = float(ResearchTree.resources.get("energy", 0.0))
-	if at < 0.0 or energy < cost:
+	var at: float = _next_shot_day(t)
+	if at < 0.0:
 		return ""
-	ResearchTree.resources["energy"] = maxf(0.0, energy - cost)
+	_charge_over_approach(t, at)
+	_spend_defence_energy(StarMapPanel.laser_energy(0.0))
 	var ready: Array = t["laser_ready"]
 	var which: int = 0
 	for i in range(ready.size()):
@@ -14080,7 +14220,6 @@ func _show_asteroid_dialog(target: String, kill_frac: float) -> void:
 	var lost: float = maxf(0.0, pop - survivors)
 	var shelter: float = minf(_shelter_capacity(target), pop)
 	var cost: float = StarMapPanel.laser_energy(0.0)
-	var energy: float = float(ResearchTree.resources.get("energy", 0.0))
 	var day: float = float(t.get("day", 0.0))
 	var lines: Array = []
 	if str(t.get("news", "")) != "":
@@ -14089,7 +14228,7 @@ func _show_asteroid_dialog(target: String, kill_frac: float) -> void:
 	lines.append("A mountain-sized body is on an intercept course with %s. Impact in %d days." % [
 		_body_display_name(target), int(round(IMPACT_WARNING_DAYS - day))])
 	lines.append("")
-	lines.append("Projected loss: %s of %s (%d%%). Surface structures: none expected to survive." % [
+	lines.append("Projected loss: %s of %s (%d%%). Surface structures: none expected to survive; what is in orbit is out of its reach." % [
 		Units.format_si_verbose(lost, ""),
 		Units.format_si_verbose(pop, ""), int(round(lost / maxf(pop, 1.0) * 100.0))])
 	if shelter > 0.0:
@@ -14114,7 +14253,7 @@ func _show_asteroid_dialog(target: String, kill_frac: float) -> void:
 				Units.format_si(float(plan["fuel_held"]), "g")])
 		lines.append("")
 	var lasers: int = _orbital_laser_count()
-	var next_day: float = _next_laser_day(t)
+	var next_day: float = _next_shot_day(t)
 	var fire_label: String = ""
 	if lasers == 0:
 		lines.append("Orbital Lasers built: 0. No interception is available.")
@@ -14125,14 +14264,16 @@ func _show_asteroid_dialog(target: String, kill_frac: float) -> void:
 				ready_now += 1
 		lines.append("Orbital Lasers: %d built, %d ready. A shot breaks it up about %d%% of the time, and the laser that fired needs %d days to recharge." % [
 			lasers, ready_now, int(round(LASER_HIT_CHANCE * 100.0)), int(LASER_COOLDOWN_DAYS)])
-		if next_day < 0.0:
+		if _next_laser_day(t) < 0.0:
 			lines.append("No laser can recharge before it arrives.")
-		elif energy < cost:
-			lines.append("The grid cannot power another shot: it needs %s and the reserve holds %s." % [
-				Units.format_si(cost, ""), Units.format_si(energy, "")])
+		elif next_day < 0.0:
+			lines.append("The grid cannot charge another shot before it arrives: a shot needs %s, the array holds %s and the reserve %s." % [
+				Units.format_si(cost, ""), Units.format_si(_laser_charge, ""),
+				Units.format_si(maxf(float(ResearchTree.resources.get("energy", 0.0)), 0.0), "")])
 		else:
-			lines.append("A shot needs %s of the %s in reserve." % [
-				Units.format_si(cost, ""), Units.format_si(energy, "")])
+			lines.append("A shot needs %s; the array holds %s charged, the reserve %s, and the grid recharges it as the body comes in." % [
+				Units.format_si(cost, ""), Units.format_si(_laser_charge, ""),
+				Units.format_si(maxf(float(ResearchTree.resources.get("energy", 0.0)), 0.0), "")])
 			var wait: int = int(round(next_day - day))
 			fire_label = "Fire orbital laser (%s)" % Units.format_si(cost, "") if wait <= 0 \
 				else "Wait %d days, fire laser (%s)" % [wait, Units.format_si(cost, "")]
@@ -14196,13 +14337,12 @@ func _on_threat_fire() -> void:
 		_fire_at_asteroid()
 		return
 	var cost: float = StarMapPanel.laser_energy(0.0)
-	var energy: float = float(ResearchTree.resources.get("energy", 0.0))
-	if not _has_orbital_laser() or energy < cost:
+	if not _has_orbital_laser() or _defence_energy() < cost:
 		_on_threat_accept()   # it stopped being possible between the offer and the click
 		return
 	var t: Dictionary = _pending_threat
 	_pending_threat = {}
-	ResearchTree.resources["energy"] = maxf(0.0, energy - cost)
+	_spend_defence_energy(cost)
 	_resume_after_threat()
 	var a: Dictionary = t["attack"]
 	incoming_attacks.erase(a)
@@ -14276,8 +14416,12 @@ func _trigger_asteroid_impact(target: String = "", kill_frac: float = -1.0) -> v
 
 	# Raze the struck world's infrastructure, leaving one lone Biomass Burner running so energy
 	# production (and thus the ability to rebuild anything) never hits zero — plus the bunkers,
-	# which are built to outlast the surface.  Done after the toll so the shelters still count.
-	planet_buildings[target] = (["Biomass Burner"] as Array) + _surviving_shelters(target)
+	# which are built to outlast the surface, and everything in orbit, which the rock never comes
+	# near.  Done after the toll so the shelters still count.  The orbital structures used to go
+	# too, Orbital Lasers with them, so one rock that got through left the next with nothing to
+	# shoot at it.
+	var in_orbit: Array = _orbiting_structures(target)
+	planet_buildings[target] = (["Biomass Burner"] as Array) + _surviving_shelters(target) + in_orbit
 	_mark_prod_dirty(target)
 	if world_pop.has(target):
 		world_pop[target] = survivors
@@ -14288,8 +14432,10 @@ func _trigger_asteroid_impact(target: String = "", kill_frac: float = -1.0) -> v
 		"id":       "impact_%d" % year,
 		"year":     year,
 		"title":    "Asteroid Impact",
-		"desc":     "Impact event recorded on %s. Surface structures: 0 remaining. Population change: −%s (−%d%%).%s" % [
-			_body_display_name(target), Units.format_si_verbose(lost, ""), int(round(lost / maxf(pop, 1.0) * 100.0)),
+		"desc":     "Impact event recorded on %s. Surface structures: 0 remaining.%s Population change: −%s (−%d%%).%s" % [
+			_body_display_name(target),
+			"" if in_orbit.is_empty() else " Orbital structures: %d, untouched." % in_orbit.size(),
+			Units.format_si_verbose(lost, ""), int(round(lost / maxf(pop, 1.0) * 100.0)),
 			"" if shelter <= 0.0 else " Shelters held %s below ground." \
 				% Units.format_si_verbose(shelter, "")
 		],
@@ -14778,14 +14924,20 @@ func _trigger_nuclear_war(at: int = -1) -> void:
 
 	# Roughly half of Earth's surface industry is destroyed; one Biomass Burner is left
 	# so power production (and recovery) can't collapse to zero.  Bunkers are hardened
-	# against exactly this, so they always come through.
+	# against exactly this, so they always come through, and what is in orbit is untouched.
 	if planet_buildings.has("earth"):
 		var kept: Array = []
 		var slot: int = 0
+		# What is in orbit is out of the war's reach; it used to lose half of it too, Orbital
+		# Lasers with it, so a war left the next rock less to shoot it with.
+		var orbiting: Dictionary = {}
+		for b: String in _orbiting_structures("earth"):
+			orbiting[b] = true
 		for b: String in planet_buildings["earth"]:
 			slot += 1
 			if _roll("nuclear_razing", occasion, slot) > 0.5 \
-					or float((_bdef_cache.get(b, {}) as Dictionary).get("shelter", 0.0)) > 0.0:
+					or float((_bdef_cache.get(b, {}) as Dictionary).get("shelter", 0.0)) > 0.0 \
+					or orbiting.has(b):
 				kept.append(b)
 		if not kept.has("Biomass Burner"):
 			kept.append("Biomass Burner")

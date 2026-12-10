@@ -21,8 +21,10 @@ extends SceneTree
 ## with the news and no second diversion.
 ## THE LASERS. A miss brings the warning back with the news, and no diversion.  One laser fires at
 ## day 0, 60 and 120, the button saying how long to wait, and then has nothing before arrival:
-## Brace is the only answer, and it lands.  Three lasers fire three times at day 0, then wait.  A
-## hit destroys it with nobody lost.  An empty reserve shows no button and charges nothing.  The
+## Brace is the only answer, and it lands, leaving the laser, which is in orbit.  Three lasers
+## fire three times at day 0, then wait.  A hit destroys it with nobody lost.  With no charge, no
+## reserve and no grid there is no button, and a click charges nothing (the charge and the grid
+## are verify_laser_charge's).  The
 ## outcome of every attempt is keyed to the rock, so a reload meets the same misses.
 ## STANDING ORDERS fire every laser as it recharges.  A hit raises nothing; all misses raise the
 ## warning saying so, with no diversion left and nothing to fire.
@@ -109,7 +111,7 @@ func _run() -> void:
 		"the laser is offered: '%s'" % (_btn(g, "fire").text if _btn(g, "fire") else "-"))
 	g._on_threat_accept()
 	g.world_pop["earth"] = pop0
-	_set_lasers(g, 1)                               # bracing razed the surface, lasers and all
+	_set_lasers(g, 1)
 
 	# ── Diverting it: it works ──
 	inv["Rocket"] = rocket_g * 2.0
@@ -170,7 +172,7 @@ func _run() -> void:
 	check(g._threat_body.text.contains("No laser can recharge before it arrives"), "and the warning says why")
 	g._on_threat_accept()
 	check(float(g.world_pop["earth"]) < pop0, "braced, it lands: %s" % str(g.world_pop["earth"]))
-	check(g._orbital_laser_count() == 0, "and takes the laser with the rest of the surface")
+	check(g._orbital_laser_count() == 1, "and leaves the laser, which is in orbit")
 
 	# ── Three lasers: three shots at once, then the wait; a hit ends it ──
 	_set_lasers(g, 3)
@@ -199,12 +201,15 @@ func _run() -> void:
 	g._on_threat_accept()
 	g.world_pop["earth"] = pop0
 
-	# ── No reserve, no shot ──
+	# ── No charge, no reserve, no grid: no shot ──
 	_set_lasers(g, 1)
 	rt.resources["energy"] = cost * 0.5
+	g._laser_charge = 0.0
 	g._raise_asteroid_threat(y_miss3)
-	check(_btn(g, "fire") == null and g._threat_body.text.contains("cannot power another shot"),
-		"an empty reserve offers no shot")
+	g._pending_threat["grid_rate"] = 0.0
+	g._show_asteroid_dialog(str(g._pending_threat["target"]), float(g._pending_threat["kill_frac"]))
+	check(_btn(g, "fire") == null and g._threat_body.text.contains("cannot charge another shot"),
+		"nothing to pay for a shot with offers none")
 	g._on_threat_fire()
 	check(float(rt.resources["energy"]) == cost * 0.5 and int(g._pending_threat.get("shots", 0)) == 0,
 		"and a click charges nothing")

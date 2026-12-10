@@ -785,12 +785,13 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _li("Earth's natural carrying capacity is divided by (1 + CO₂ ÷ %s), floored at 5 %%. The divisor is set by the Climate option chosen for the run." % _g(float(g.CO2_K_HALF) * float(g.setup_climate)))
 			t += _li("A CO₂-emitting grid also shortens life expectancy.")
 		"catastrophes":
-			t += _li("[b]Asteroid impact[/b] — every %s–%s years while the asteroid belt is whole. Strikes Earth or a colony in the Sol system: %s of its population, divided by the number of inhabited worlds in the system, dies; every structure except bunkers and one Biomass Burner is destroyed. The simulation pauses first, %d days before it arrives." % [
+			t += _li("[b]Asteroid impact[/b] — every %s–%s years while the asteroid belt is whole. Strikes Earth or a colony in the Sol system: %s of its population, divided by the number of inhabited worlds in the system, dies; every structure except bunkers, one Biomass Burner and what is in orbit is destroyed. The simulation pauses first, %d days before it arrives." % [
 				_n(float(g.IMPACT_GAP_MIN)), _n(float(g.IMPACT_GAP_MAX)), "50–85 %", int(g.IMPACT_WARNING_DAYS)])
 			t += _li("At that first warning, and only then, it can be [b]diverted[/b]: %d rockets and the propellant to reach it and push fly out and burn against it for %d days. The propellant is the densest researched one there is enough of. It works %d%% of the time, and the fleet is spent either way." % [
 				g.DIVERT_ROCKETS, int(g.DIVERT_DAYS), int(round(g.DIVERT_SUCCESS * 100.0))])
-			t += _li("Every Orbital Laser can [b]shoot at it[/b] until it arrives. A shot breaks it up %d%% of the time and costs one shot from the energy reserve; the laser that fired then needs %d days to recharge. One laser gets three shots at a rock found %d days out, so a second and third laser are shots of their own while the first cools." % [
+			t += _li("Every Orbital Laser can [b]shoot at it[/b] until it arrives. A shot breaks it up %d%% of the time; the laser that fired then needs %d days to recharge. One laser gets three shots at a rock found %d days out, so a second and third laser are shots of their own while the first cools." % [
 				int(round(g.LASER_HIT_CHANCE * 100.0)), int(g.LASER_COOLDOWN_DAYS), int(g.IMPACT_WARNING_DAYS)])
+			t += _li("Each laser holds [b]one shot of charge[/b], taken from the energy reserve before anything else can spend it, and a shot is paid from that charge first, then the reserve. Over an approach the grid goes on running and recharges the array; with nothing charged and nothing in reserve, the next shot waits for the grid.")
 			t += _li("Most impactors come from the %s. Mining it makes them rarer in proportion to the mass taken: once it is gone the gaps are %s–%s years, the share that comets still bring. Currently %s–%s years." % [
 				_link("Mechanics", "belt", "asteroid belt"),
 				_n(float(g.IMPACT_GAP_MIN) / float(g.IMPACT_COMET_SHARE)),
@@ -798,9 +799,9 @@ static func _mechanics_page(key: String, game: Node) -> String:
 				_n(float(g._impact_gap_min())), _n(float(g._impact_gap_max()))])
 			t += _li("[b]Engineered pandemic[/b] — rolled every %s–%s years once any bioengineering research is done. Probability rises with that research, with AI autonomy and with poor life expectancy, and falls as humanity spreads across worlds. Kills 70–95 %% of the Sol system's population, divided by the number of inhabited worlds; interstellar colonies are untouched." % [
 				_n(float(g.PANDEMIC_GAP_MIN)), _n(float(g.PANDEMIC_GAP_MAX))])
-			t += _li("[b]Nuclear war[/b] — rolled every %s–%s years. Risk = geopolitical tension × means. Tension is highest with humanity on one world under crowding and high military spending; each colonised planet dilutes it and each interstellar colony twice as much. Means = military spending plus latent capability from Nuclear Plants. Kills 55–90 %% of Earth's population, divided by the number of inhabited worlds, and destroys about half of Earth's structures; bunkers survive." % [
+			t += _li("[b]Nuclear war[/b] — rolled every %s–%s years. Risk = geopolitical tension × means. Tension is highest with humanity on one world under crowding and high military spending; each colonised planet dilutes it and each interstellar colony twice as much. Means = military spending plus latent capability from Nuclear Plants. Kills 55–90 %% of Earth's population, divided by the number of inhabited worlds, and destroys about half of Earth's structures; bunkers and what is in orbit survive." % [
 				_n(float(g.NUCLEAR_GAP_MIN)), _n(float(g.NUCLEAR_GAP_MAX))])
-			t += _li("[b]Relativistic strikes[/b] — hostile civilisations fire lasers (light speed), missiles (%s c) and berserker swarms at human worlds. A hit on a colony destroys it; a hit on Earth kills everyone there and destroys about a third of its structures. Missiles and swarms can be shot down on arrival by an Orbital Laser; lasers cannot." % _n(float(g.RKKV_BETA)))
+			t += _li("[b]Relativistic strikes[/b] — hostile civilisations fire lasers (light speed), missiles (%s c) and berserker swarms at human worlds. A hit on a colony destroys it; a hit on Earth kills everyone there and destroys about a third of its surface structures. Missiles and swarms can be shot down on arrival by an Orbital Laser; lasers cannot." % _n(float(g.RKKV_BETA)))
 			t += _li("%s guarantee survivors in impacts and nuclear war." % _building_link("Bunker"))
 		"sol":
 			# Both figures follow the star's current state: a lightened Sol swells less, and
