@@ -23,6 +23,8 @@ func _ready() -> void:
 func _dress_node(n: Node) -> void:
 	if n is Control and not (n.get_parent() is Control) and (n as Control).theme == null:
 		(n as Control).theme = ui_theme
+	elif UIPalette.window_island(n) and (n as Window).theme == null:
+		(n as Window).theme = ui_theme
 
 var should_load_on_start: bool = false
 

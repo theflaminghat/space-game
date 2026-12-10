@@ -209,6 +209,29 @@ func _check_panels() -> void:
 		check(track != null and track.bg_color.is_equal_approx(surface),
 			"a slider five levels down is too: %s" % (str(track.bg_color) if track else "none"))
 
+	# A dialog is a Window, which the CanvasLayer cuts off the same way. The impact warning hangs
+	# off main_ui and drew in Godot's grey with the palette's dialog styles unused in the theme.
+	g._show_asteroid_dialog("earth", 0.5)
+	var warn: AcceptDialog = g._threat_dialog
+	check(warn.get_parent() is CanvasLayer, "the impact warning still hangs off a CanvasLayer")
+	var wpanel := warn.get_theme_stylebox("panel") as StyleBoxFlat
+	check(wpanel != null and wpanel.bg_color.is_equal_approx(surface),
+		"the impact warning is the palette's surface: %s" % (str(wpanel.bg_color) if wpanel else "none"))
+	check(wpanel != null and wpanel.border_width_left == 0,
+		"with no second outline inside the window's frame: %d" % (wpanel.border_width_left if wpanel else -1))
+	var wframe := warn.get_theme_stylebox("embedded_border") as StyleBoxFlat
+	check(wframe != null and wframe.bg_color.is_equal_approx(surface) and wframe.border_color.is_equal_approx(border),
+		"framed in its edge: %s" % (str(wframe.border_color) if wframe else "none"))
+	check(warn.get_theme_color("title_color").is_equal_approx(pal.TITLE),
+		"titled in its title colour: %s" % str(warn.get_theme_color("title_color")))
+	var brace: Button = warn.get_ok_button()
+	var bnormal := brace.get_theme_stylebox("normal") as StyleBoxFlat
+	check(bnormal != null and bnormal.bg_color.is_equal_approx(raised),
+		"with the palette's buttons: %s" % (str(bnormal.bg_color) if bnormal else "none"))
+	check(g._threat_body.get_theme_color("font_color").is_equal_approx(pal.TEXT),
+		"and reads in it: %s" % str(g._threat_body.get_theme_color("font_color")))
+	warn.hide()
+
 	# The two pages the palette came FROM are still drawn in it, which is what makes the rest
 	# matching them mean anything.
 	var pol: Control = g.sidebar.politics_page

@@ -237,7 +237,9 @@ static func theme() -> Theme:
 			["tab_selected", SURFACE, CLEAR, 0], ["tab_unselected", RAISED, CLEAR, 0],
 			["tab_hovered", hover, CLEAR, 0], ["tab_disabled", sunk, CLEAR, 0],
 			["tab_focus", CLEAR, HEADER, 1]],
-		"AcceptDialog": [["panel", SURFACE, BORDER, 1]],
+		# No edge of its own: the window's frame around it is the edge, and a second line a few
+		# pixels inside the first reads as a mistake (see inset()).
+		"AcceptDialog": [["panel", SURFACE, CLEAR, 0]],
 		"Window": [["embedded_border", SURFACE, BORDER, 1],
 			["embedded_unfocused_border", SURFACE, Color(BORDER, 0.5), 1]],
 	}
@@ -281,6 +283,8 @@ static func theme() -> Theme:
 		"TabBar": {"font_selected_color": TITLE, "font_unselected_color": DIM,
 			"font_hovered_color": TEXT, "font_disabled_color": DISABLED},
 		"ProgressBar": {"font_color": TITLE},
+		# A dialog's title bar, which read in the same off-white as everything else did.
+		"Window": {"title_color": TITLE},
 		"HSeparator": {}, "VSeparator": {},
 	}
 	for type: String in ink:
@@ -363,6 +367,11 @@ static func _skin(src: StyleBoxFlat, bg: Color, border: Color, width: int) -> St
 ## and everything inside an island inherits from it as usual.
 ##
 ## A Control that already carries a theme of its own is left alone.
+##
+## A dialog is a Window, not a Control, and is cut off the same way: one parented to a
+## CanvasLayer (the impact warning hangs off main_ui) drew in Godot's grey with the palette's own
+## dialog styles sitting unused in the theme. So a Window island is dressed as well, and the walk
+## carries on beneath it, since a CanvasLayer inside a window cuts the chain again.
 static func dress(node: Node, t: Theme) -> void:
 	if node is Control:
 		if node.get_parent() is Control:
@@ -370,5 +379,16 @@ static func dress(node: Node, t: Theme) -> void:
 		if (node as Control).theme == null:
 			(node as Control).theme = t
 		return
+	if window_island(node) and (node as Window).theme == null:
+		(node as Window).theme = t
 	for child: Node in node.get_children():
 		dress(child, t)
+
+
+## A Window with nothing above it to inherit a theme from: its parent is neither a Control nor
+## another Window, which are the two things a theme flows down through.
+static func window_island(node: Node) -> bool:
+	if not (node is Window):
+		return false
+	var p: Node = node.get_parent()
+	return p != null and not (p is Control) and not (p is Window)
