@@ -1222,12 +1222,27 @@ breaks.
 
 Three sources, assembled by `StarMapPanel.all_stars()`:
 
-1. `STARS` — 60 real catalogued stars. Never range-filtered: bright ones are visible from far
-   further than the telescopes reach.
+1. `STARS` — 60 real catalogued stars, each one of its cluster's stars. Those in the home cell
+   are never range-filtered. The rest (`catalogue_beyond_home()`: Rigel and Deneb always,
+   Betelgeuse, Antares, Polaris and Spica as the cell's walls fall) load only where the map
+   resolves stars, inside the chunk generator's sphere around a Sol that has moved, so they never
+   stand alone among clusters drawn as points (`_resolved_at()`). They stay in `all_stars_full()`
+   for name lookups, and a probe's local survey weighs them, but civilisations are not seeded at
+   them.
 2. The home-cell field — 6,000 procedural stars inside Sol's Voronoi cell (radius ≈ 460 ly),
    generated once. **Untouched by the chunk generator**: a run in progress has colonies and
    contacts there.
 3. `star_chunks.gd` — everything outside that cell, generated on demand.
+
+The home cell's stars, real and procedural, are listed only while the patch holds the home tile:
+a Shkadov drift that evicts it takes them off the map with the cluster they belong to.
+
+**Landmarks** (the named nebulae and star clusters) follow the same rule at cluster scale. Each is
+tied to the loaded cluster whose territory holds it (`cluster_containing()`: the nearest loaded
+seed, in a loaded tile, inside the slab), re-found whenever the patch changes, and drawn and
+picked only while it has one (`_landmark_alpha()`). The halo globulars (Omega Centauri, 47 Tucanae,
+M13) are outside the slab and never drawn; the Eagle, the Double Cluster and Carina appear only
+once the patch reaches their tiles.
 
 **Chunked generation** cuts space into fixed 100 ly cubes in *absolute* coordinates; a cube's
 contents are a pure function of (galaxy seed, cube index). A cube therefore generates identically

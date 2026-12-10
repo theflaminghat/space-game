@@ -176,13 +176,24 @@ func _run() -> void:
 	check(sm.selected_star() != "Wolf 359",
 		"so it is not selected unseen: '%s'" % sm.selected_star())
 	sm.set_star_class_shown(sm.STAR_CLASS_EMPTY, true)
-	sm.set_interstellar_state({"Deneb": true}, [], 0.0)
+	# The cutoff is measured from the frame, and every star resolved at the start of a run is in
+	# the home cluster, a few hundred light-years across: framed 2 000 ly out, all of them are past
+	# it, and a colony at one is drawn anyway.
+	var keep_ref: Vector3 = sm._ref_pos
+	sm._ref_pos = gx * 2000.0
 	sm._sv_key = []
 	sm._ensure_star_view_cache(SM.all_stars(), 1.0)
-	var deneb: int = sm._star_index("Deneb")
-	check(deneb >= 0 and (sm._sv_idx as PackedInt32Array).has(deneb),
-		"a colony 2 600 ly out is drawn past STAR_RENDER_MAX_LY")
+	var vega: int = sm._star_index("Vega")
+	check(vega >= 0 and not (sm._sv_idx as PackedInt32Array).has(vega),
+		"framed 2 000 ly out, Vega is past STAR_RENDER_MAX_LY and not drawn")
+	sm.set_interstellar_state({"Vega": true}, [], 0.0)
+	sm._sv_key = []
+	sm._ensure_star_view_cache(SM.all_stars(), 1.0)
+	check(vega >= 0 and (sm._sv_idx as PackedInt32Array).has(vega),
+		"a colony there is drawn past STAR_RENDER_MAX_LY")
 	sm.set_interstellar_state({}, [], 0.0)
+	sm._ref_pos = keep_ref
+	sm._sv_key = []
 
 	# ── The selection is held by name across a catalogue rebuild ──
 	var new_sol: Vector3 = gx * 140.0

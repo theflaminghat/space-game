@@ -8769,6 +8769,23 @@ func _nearest_uncolonised(origin: Vector3, max_n: int, max_ly: float,
 		if _consider_target(cand, s, lp, sqrt(d2), max_n, taken, enroute, allow_inhabited,
 				done_at) and cand.size() >= max_n:
 			worst = float((cand[max_n - 1] as Array)[0]) * float((cand[max_n - 1] as Array)[0])
+	# The real catalogue's stars beyond the home cluster.  They load into the sky resolved from
+	# Sol only once Sol resolves stars around them (StarMapPanel.all_stars), but they are among
+	# the stars a probe resolves where IT is: one surveying beside Deneb finds Deneb.  Weighed
+	# within the survey's own reach, like everything the survey generated, and marked in `local`
+	# so the pass below does not weigh one twice once Sol has resolved it too.
+	var survey2: float = VN_SURVEY_LY * VN_SURVEY_LY
+	for s: Dictionary in StarMapPanel.catalogue_beyond_home():
+		var cp: Vector3 = s["pos"]
+		var cd2: float = origin.distance_squared_to(cp)
+		if cd2 > survey2:
+			continue
+		local[str(s["name"])] = true
+		if cd2 > max_ly2 or cd2 <= 0.0001 or cd2 >= worst:
+			continue
+		if _consider_target(cand, s, cp, sqrt(cd2), max_n, taken, enroute, allow_inhabited,
+				done_at) and cand.size() >= max_n:
+			worst = float((cand[max_n - 1] as Array)[0]) * float((cand[max_n - 1] as Array)[0])
 	# Then the sky as resolved from Sol: the real catalogue and the home field.
 	#
 	# All but a few of the stars in that list lie within _star_grid_reach of the point the index
@@ -8778,11 +8795,11 @@ func _nearest_uncolonised(origin: Vector3, max_n: int, max_ly: float,
 	# be skipped outright — which is most of a frontier colony's life, since it spends it far
 	# from home.
 	#
-	# The few are the real catalogue's distant stars, which are never range-filtered — Deneb is
-	# 2 600 ly out — and are weighed one by one here instead.  A bound that took every star to
-	# be within the telescopes' range of Sol never weighed Deneb from a colony beside it; one
-	# stretched to cover Deneb sent most of the swarm through the grid for nothing.  Marked in
-	# `local` so the grid does not weigh them twice.
+	# The few are real catalogue stars past the telescopes' reach — the home cluster's are never
+	# range-filtered — and are weighed one by one here instead.  A bound that took every star to
+	# be within the telescopes' range of Sol never weighed a far one from a colony beside it; one
+	# stretched to cover the furthest sent most of the swarm through the grid for nothing.
+	# Marked in `local` so the grid does not weigh them twice.
 	var all_: Array = StarMapPanel.all_stars()
 	_rebuild_star_grid(all_)
 	for fi: int in _star_grid_far:
@@ -10084,9 +10101,17 @@ func _seed_star_factions() -> void:
 	# not the player's telescopes have picked its star out yet, and _detected_aliens already gates
 	# what the map shows.  Seeding from the visible list would have crowded every neighbour into
 	# the couple of hundred light-years the naked eye starts with.
+	#
+	# Only the home cluster's stars, though.  The real catalogue's stars beyond it (Rigel, Deneb…)
+	# load with their own clusters' stars, which the map does not resolve at the start of a run,
+	# so a civilisation seeded at one would be a neighbour met at contact and never shown.
+	var beyond: Dictionary = {}
+	for s: Dictionary in StarMapPanel.catalogue_beyond_home():
+		beyond[str(s["name"])] = true
 	var names: Array = []
 	for s in StarMapPanel.all_stars_full():
-		names.append(str(s["name"]))
+		if not beyond.has(str(s["name"])):
+			names.append(str(s["name"]))
 	names.shuffle()
 	# How crowded the sky is, and how much of it is armed — chosen on the setup screen.
 	var total: int = setup_neighbours_total

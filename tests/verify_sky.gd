@@ -33,8 +33,8 @@ func _run() -> void:
 	# What "refills" means is set by the density law, not by a fixed number of stars: the field
 	# thins as Sol climbs out of the disc and is genuinely empty once it leaves the galaxy.  So
 	# the contract tested here is that inside the galaxy the generator keeps the sky populated
-	# out to the telescopes' reach, and that leaving the galaxy empties it down to the real
-	# catalogue rather than to nothing.
+	# out to the telescopes' reach, and that leaving the galaxy empties it down to the home
+	# cluster's real stars, while that cluster is loaded.
 	print("drift | density | resolved | generated | nearest star")
 	var aim := Vector3(0, 0, 1)
 	var reach: float = SM.observation_range()
@@ -66,10 +66,23 @@ func _run() -> void:
 			if d > 0.0:
 				check(gen > 0, "the generator is what refills it at %.0f ly" % d)
 		else:
-			# Outside the galaxy the sky SHOULD be empty.  The catalogue is still there, because
-			# those stars are real and bright, and that is the floor the map never drops below.
-			check(list.size() >= SM.STARS.size(),
-				"leaving the galaxy leaves the catalogue standing: %d" % list.size())
+			# Outside the galaxy the sky SHOULD be empty.  The home cluster's real stars are
+			# charted for as long as the patch still holds the home cluster, wherever Sol is; the
+			# ones in other clusters load with those clusters' stars, and out here none are.
+			var home_loaded: bool = SM.loaded_tiles().has(SM.tile_of(Vector3.ZERO))
+			var real_home: int = 0
+			var real_beyond: int = 0
+			for s: Dictionary in list:
+				if SM.STARS.has(s):
+					if SM.catalogue_beyond_home().has(s):
+						real_beyond += 1
+					else:
+						real_home += 1
+			var want_home: int = SM.STARS.size() - SM.catalogue_beyond_home().size() \
+				if home_loaded else 0
+			check(real_home == want_home and real_beyond == 0,
+				"leaving the galaxy leaves the home cluster's real stars as they were (home tile loaded: %s): %d of %d, and %d from other clusters" % [
+					home_loaded, real_home, want_home, real_beyond])
 
 	# ── A generated star is addressable, and its distance is live ──
 	ss.star_drift_ly = aim * 2000.0

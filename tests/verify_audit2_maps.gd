@@ -35,7 +35,8 @@ extends SceneTree
 ## on Wolf 359 leaves the title on Barnard's Star and Confirm fires there. A dialog whose target
 ## becomes our colony closes and fires at nothing.
 ##
-## PICKING. At zoom 2 a click and a right-click where Deneb projects neither select it nor
+## PICKING. Framed on a cluster 2 000 ly out, which puts the whole home cluster past the cutoff,
+## at zoom 2 a click and a right-click where one of its stars projects neither select it nor
 ## reframe on it; made a colony, so drawn past the cutoff, the same click selects it. With the
 ## frame on the Galactic Centre the star pass keeps no catalogue star and a click at the Sun's
 ## spot selects none.
@@ -173,24 +174,53 @@ func _run() -> void:
 	sm._close_action_dialog()
 
 	# ── A click lands only on what is drawn ──
-	sm._ref_name = "Sol"
+	# The cutoff is measured from the frame, and every star resolved at the start of a run is in
+	# the home cluster, a few hundred light-years across.  So the frame goes on a cluster about
+	# 2 000 ly out, which puts all of them past the cutoff, and the star clicked is the one that
+	# projects furthest from the Sun's spot, clear of the Sun and of the home cluster's glyph.
+	var far_cl: Dictionary = {}
+	for c: Dictionary in SM.star_clusters():
+		var dc: float = (c["pos"] as Vector3).length()
+		if dc > 1900.0 and dc < 2300.0:
+			far_cl = c
+			break
+	check(not far_cl.is_empty(), "there is a cluster about 2 000 ly out to frame on")
+	sm._ref_name = str(far_cl.get("name", "Sol"))
+	sm._ref_pos = far_cl.get("pos", Vector3.ZERO)
 	sm._zoom = 2.0
 	sm.queue_redraw()
 	await process_frame
 	sm._try_select(Vector2(-1000.0, -1000.0))   # empty space: nothing selected
-	var deneb: Vector3 = (SM.all_stars()[sm._star_index("Deneb")] as Dictionary)["pos"]
-	var at: Vector2 = _screen_of(sm, deneb)
-	check(_inside(sm, at, 20.0), "Deneb projects onto the panel at zoom 2: %s" % str(at))
+	var sun_spot: Vector2 = _screen_of(sm, ss.sol_position())
+	var far_star: String = ""
+	var at: Vector2 = sun_spot
+	for s: Dictionary in SM.all_stars():
+		var nm: String = str(s["name"])
+		if g.star_factions.has(nm) or g.star_polity.has(nm):
+			continue                                # drawn past the cutoff already
+		if (s["pos"] as Vector3).distance_to(sm._ref_pos) < SM.STAR_RENDER_MAX_LY + 100.0:
+			continue
+		var sp: Vector2 = _screen_of(sm, s["pos"] as Vector3)
+		if _inside(sm, sp, 20.0) and sp.distance_to(sun_spot) > at.distance_to(sun_spot):
+			at = sp
+			far_star = nm
+	check(far_star != "" and at.distance_to(sun_spot) > 20.0,
+		"a home-cluster star past the cutoff projects onto the panel at zoom 2: %s at %s" % [
+			far_star, str(at)])
 	sm._try_select(at)
-	check(sm.selected_star() != "Deneb",
-		"a click where Deneb projects, past the render cutoff and not drawn, does not select it")
+	check(sm.selected_star() != far_star,
+		"a click where it projects, past the render cutoff and not drawn, does not select it")
 	sm._try_set_frame(at)
-	check(sm._ref_name != "Deneb", "nor does a right-click reframe on it: '%s'" % sm._ref_name)
+	check(sm._ref_name != far_star, "nor does a right-click reframe on it: '%s'" % sm._ref_name)
 	sm._try_set_frame(Vector2(-1000.0, -1000.0))
 	check(sm._ref_name == "Sol", "a right-click on nothing puts the frame back on Sol")
-	sm.set_interstellar_state({"Deneb": true}, [], 0.0)
+	sm._ref_name = str(far_cl.get("name", "Sol"))
+	sm._ref_pos = far_cl.get("pos", Vector3.ZERO)
+	sm.queue_redraw()
+	await process_frame
+	sm.set_interstellar_state({far_star: true}, [], 0.0)
 	sm._try_select(at)
-	check(sm.selected_star() == "Deneb",
+	check(sm.selected_star() == far_star,
 		"made a colony it is drawn past the cutoff, and the same click selects it: '%s'" % sm.selected_star())
 	sm.set_interstellar_state({}, [], 0.0)
 	sm._try_select(Vector2(-1000.0, -1000.0))

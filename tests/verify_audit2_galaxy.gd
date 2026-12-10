@@ -258,19 +258,32 @@ func _run() -> void:
 	var name1: String = str((g._factions.get(pid1, {}) as Dictionary).get("name", ""))
 	var keep_factions: Dictionary = g.star_factions.duplicate()
 	var keep_polity: Dictionary = g.star_polity.duplicate()
-	g.star_factions = {sec: "peaceful"}
 	for i in range(g.POLITY_SPLIT_SYSTEMS):
 		g.star_polity["held_%d" % i] = pid1
 	var before_polity: Dictionary = g.star_polity.duplicate()
-	g._spread_aliens(1.0 / g.ALIEN_SPREAD_RATE)
+	# Where it lands is the nearest of a random sample, and Sol sits on a corner of the faction
+	# grid, so a near seceder's cell holds only part of the home field.  The spread's rolls are
+	# keyed by the year, so the year is stepped until one lands in the seceder's own cell — the
+	# case this checks — rather than relying on whichever sample one year happens to draw.
+	var year0 = g.year
 	var tgt: String = ""
-	for star: String in g.star_polity:
-		if not before_polity.has(star):
-			tgt = star
+	var same_cell: bool = false
+	for attempt in range(64):
+		g.year = year0 + attempt
+		g.star_factions = {sec: "peaceful"}
+		g.star_polity = before_polity.duplicate()
+		g._spread_aliens(1.0 / g.ALIEN_SPREAD_RATE)
+		tgt = ""
+		for star: String in g.star_polity:
+			if not before_polity.has(star):
+				tgt = star
+		same_cell = tgt != "" and P._cell(g._star_pos(tgt), P.FACTION_CELL_LY) \
+			== P._cell(g._star_pos(sec), P.FACTION_CELL_LY)
+		if same_cell:
+			break
+	g.year = year0
 	check(tgt != "", "the overgrown government founds a system")
 	if tgt != "":
-		var same_cell: bool = P._cell(g._star_pos(tgt), P.FACTION_CELL_LY) \
-			== P._cell(g._star_pos(sec), P.FACTION_CELL_LY)
 		print("the splinter at %s is in the seceder's cell: %s" % [tgt, same_cell])
 		check(same_cell, "the test needs the splinter in the seceder's own cell")
 		check(str(g.star_polity[tgt]) != pid1,

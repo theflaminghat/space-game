@@ -477,20 +477,31 @@ static func all_stars() -> Array:
 		if _proc_stars.is_empty():
 			_proc_stars = _generate_procedural_stars()
 		var reach: float = observation_range()
+		var chunk_r: float = _chunk_reach(reach)
 		_all_stars = []
-		# The real catalogue is never range-filtered, and was not before: these are the stars
-		# that are actually there, and the bright ones among them (Deneb, Antares) are catalogued
-		# precisely because they are visible from much further than the telescopes reach.
-		_all_stars.append_array(STARS)
+		# The real catalogue, star by star, where the map resolves stars at all.  Inside the home
+		# cluster that is everywhere, for as long as the patch holds it, so the named neighbours
+		# are never range-filtered.
+		# Outside it a real star is one of its cluster's stars and loads with them.  Rigel and
+		# Deneb are always out there, and Betelgeuse, Antares, Polaris and Spica as the home
+		# cell's walls fall; they used to be put on the map from the first year as the only
+		# resolved stars anywhere past the home cell, standing alone among clusters drawn as
+		# points.
+		for st: Dictionary in STARS:
+			if _resolved_at(st["pos"] as Vector3, chunk_r):
+				_all_stars.append(st)
 		# The home-cell field, by LIVE distance: travel far enough and the old neighbourhood
-		# really does fall out of range behind you.
-		for s: Dictionary in _proc_stars:
-			if (s["pos"] as Vector3).distance_to(_sol_pos) <= reach:
-				_all_stars.append(s)
+		# really does fall out of range behind you.  And only while the patch holds the home
+		# cluster, like its real stars above: telescopes that reach further than the patch does
+		# would otherwise keep it on the map with no cluster drawn around it.
+		if _home_loaded():
+			for s: Dictionary in _proc_stars:
+				if (s["pos"] as Vector3).distance_to(_sol_pos) <= reach:
+					_all_stars.append(s)
 		# Sky the original field never covered.  Skipped inside the home cell, which the field
 		# above already owns — the two must not both populate the same volume.
 		if _sol_pos.length() > 0.0:
-			for s: Dictionary in StarChunks.stars_near(_sol_pos, _chunk_reach(reach), _galaxy_seed, _sky_year):
+			for s: Dictionary in StarChunks.stars_near(_sol_pos, chunk_r, _galaxy_seed, _sky_year):
 				var p: Vector3 = s["pos"]
 				if not in_sol_cell(p, p.length()):
 					_all_stars.append(s)
@@ -510,6 +521,41 @@ static func all_stars() -> Array:
 		_catalogue_version += 1     # _refresh_lod_cuts watches this and redoes the cuts
 		_stars_dirty = false
 	return _all_stars
+
+## Whether the map resolves individual stars at `p`, for a sky built with the chunk generator
+## reaching `chunk_r` around Sol.  Throughout the home cluster, whose stars are charted from the
+## first year, for as long as the patch holds it; outside it, only inside the sphere the chunk
+## generator fills around Sol once Sol has left its starting point.  Everywhere else a cluster is
+## drawn as a cluster and its stars are counted, not placed.
+##
+## Reads the patch as it stands rather than asking for it: building the patch empties this very
+## catalogue (see _ensure_patch), so all_stars() must never be the thing that triggers it.  Before
+## the galaxy is chosen there is no patch to be outside of.
+static func _resolved_at(p: Vector3, chunk_r: float) -> bool:
+	if in_sol_cell(p, p.length()):
+		return _home_loaded()
+	return _sol_pos.length() > 0.0 and p.distance_to(_sol_pos) <= chunk_r
+
+## Whether the patch holds the home cluster, whose territory is the home cell.  See _resolved_at
+## for why this reads the patch instead of building it.
+static func _home_loaded() -> bool:
+	return _loaded_patch.is_empty() or _loaded_patch.has(tile_of(Vector3.ZERO))
+
+## The real catalogue's stars that lie OUTSIDE the home cluster, for this galaxy.  They are not
+## in all_stars() until stars are resolved where they are, but they are real places: a probe
+## surveying the volume beside one finds it (Game._nearest_uncolonised), and a name lookup
+## always does (all_stars_full).
+static var _beyond_home: Array = []
+static var _beyond_home_ready: bool = false
+static func catalogue_beyond_home() -> Array:
+	if not _beyond_home_ready:
+		_beyond_home = []
+		for st: Dictionary in STARS:
+			var p: Vector3 = st["pos"]
+			if not in_sol_cell(p, p.length()):
+				_beyond_home.append(st)
+		_beyond_home_ready = _home_cell_ready
+	return _beyond_home
 
 ## Name → index into all_stars(), current with it.  The dictionary itself rather than a copy: it
 ## is cleared and refilled in place whenever the catalogue is rebuilt, so a holder keeps seeing it
@@ -562,6 +608,7 @@ static func set_galaxy_seed(v: int) -> void:
 	_seed_pos.clear()
 	_seed_half.clear()
 	_home_cell_ready = false
+	_beyond_home_ready = false
 	_home_volume = 0.0
 	_tile_volume = 0.0
 	_sol_cell_r_in = 0.0
@@ -1208,6 +1255,31 @@ static func loaded_tile() -> Vector2i:
 ## The tiles currently generated — Sol's and its six neighbours.
 static func loaded_tiles() -> Array:
 	return _loaded_patch.duplicate()
+
+
+## The loaded cluster whose territory holds `p` (measured from the origin, ly), or {} when no
+## loaded cluster does: `p` is in a tile the patch has not loaded, or above or below the slab the
+## clusters fill, where there is no cluster at all — a globular in the halo is one of those.
+##
+## Its territory is its Voronoi cell, so the owner is the nearest seed.  Only loaded seeds are
+## weighed: within about one cell of the patch's outer wall the true owner can be a seed in a tile
+## beyond it, and this then names the nearest loaded one instead.  A walk over every loaded
+## seed, so for occasional questions (a few landmarks once per patch), not per star per frame.
+static func cluster_containing(p: Vector3) -> Dictionary:
+	var gz: Vector3 = _galactic_basis()[2]
+	if absf(p.dot(gz)) > HEX_HEIGHT_LY * 0.5:
+		return {}
+	var all_cl: Array = star_clusters()
+	if not _loaded_patch.has(tile_of(p)):
+		return {}
+	var best: Dictionary = {}
+	var best_d2: float = INF
+	for cl: Dictionary in all_cl:
+		var d2: float = (cl["pos"] as Vector3).distance_squared_to(p)
+		if d2 < best_d2:
+			best_d2 = d2
+			best = cl
+	return best
 
 
 ## One tile's clusters, whether or not the patch holds it — for names that outlive the patch.
@@ -3052,7 +3124,37 @@ func _build_landmarks() -> void:
 			"pos":   _equatorial_to_xyz(float(m["ra_h"]), float(m["dec_deg"]), float(m["dist"])),
 			"kind":  str(m["kind"]),
 			"color": m["color"],
+			"cluster": "",
 		})
+	_landmarks_patch = -1
+
+## The patch_version() each landmark's "cluster" was found against.
+var _landmarks_patch: int = -1
+
+## Tie every landmark to the generated cluster whose territory holds it, for the patch as it
+## stands: "cluster" is that cluster's name, or "" while none of the loaded ones does.
+##
+## A landmark is part of the cluster it sits in and loads with it.  They used to be drawn at
+## their catalogued places whatever was loaded, so Omega Centauri, 47 Tucanae, M13 and the far
+## nebulae stood in empty space well past the edge of the clusters on the map.  The three
+## globulars are in the halo, above or below the slab the clusters fill, and so belong to none:
+## they are not drawn at all.  Redone only when the patch moves.
+func _sync_landmark_clusters() -> void:
+	if _landmarks_patch == patch_version() and _landmarks_patch >= 0:
+		return
+	star_clusters()
+	_landmarks_patch = patch_version()
+	for m: Dictionary in _landmarks:
+		m["cluster"] = str(cluster_containing(m["pos"] as Vector3).get("name", ""))
+
+## How strongly a landmark is drawn at this zoom, and 0 when it is not drawn at all — so not
+## picked either: its cluster is not loaded, or the zoom band has faded it out.  The draw and the
+## right-click both ask this, so what can be clicked is exactly what is on screen.
+func _landmark_alpha(m: Dictionary) -> float:
+	_sync_landmark_clusters()
+	if str(m.get("cluster", "")) == "":
+		return 0.0
+	return _detail_alpha(_rel(m["pos"]).length())
 
 ## Push the cosmic scale factor (≥1) from Game — proper distance of unbound galaxies
 ## grows by this as the universe ages.
@@ -4806,11 +4908,11 @@ func _draw() -> void:
 	# distinct labelled glyphs so the galaxy has recognisable features between the nearby stars
 	# and the extragalactic layer.
 	for m: Dictionary in _landmarks:
-		var mlp: Vector3 = _rel(m["pos"])
-		var ma: float = _detail_alpha(mlp.length())
+		var ma: float = _landmark_alpha(m)
 		if ma <= 0.0:
 			continue
-		_draw_landmark(_project(mlp, b, center, px_per_unit), str(m["kind"]), m["color"], ma, str(m["name"]))
+		_draw_landmark(_project(_rel(m["pos"]), b, center, px_per_unit), str(m["kind"]), m["color"],
+			ma, str(m["name"]))
 
 	# The generated cluster shell: everything the player can reach but cannot resolve star by
 	# star.  Near enough, each is a soft cloud of grains around a brighter core, so it reads as a
@@ -5474,12 +5576,11 @@ func _try_set_frame(mouse: Vector2) -> void:
 		best_d = float(hit[0])
 		best_pos = all_stars()[si]["pos"]
 		best_name = str(all_stars()[si]["name"])
-	# Nebulae / clusters (labelled markers — looser tolerance), while the band draws them.
+	# Nebulae / clusters (labelled markers — looser tolerance), while they are drawn.
 	for m: Dictionary in _landmarks:
-		var mlp: Vector3 = _rel(m["pos"])
-		if _detail_alpha(mlp.length()) <= 0.0:
+		if _landmark_alpha(m) <= 0.0:
 			continue
-		var dm := _project(mlp, b, center, px_per_unit).distance_to(mouse)
+		var dm := _project(_rel(m["pos"]), b, center, px_per_unit).distance_to(mouse)
 		if dm < FRAME_PICK_PX and dm < best_d:
 			best_d = dm
 			best_pos = m["pos"]
