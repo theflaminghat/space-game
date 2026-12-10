@@ -1485,6 +1485,7 @@ func start_new_game() -> void:
 	# neighbourhood — and it is saved, so a run always reloads into the galaxy it was played in.
 	# Set before anything asks for a star: _seed_star_factions below is the first thing that does.
 	galaxy_seed = randi()
+	StarMapPanel.set_home_sky(true)      # Sol's cell holds the real stars around the Sun
 	StarMapPanel.set_galaxy_seed(galaxy_seed)
 	_cluster_index_patch = -1   # a new seed's patch is generated lazily, so force the index to rebuild
 	# A fresh run gets an untouched Sol, back where it began, before anything measures from it.
@@ -12541,6 +12542,7 @@ func save_game(path: String = "") -> bool:
 	saved_res["energy"] = float(saved_res.get("energy", 0.0)) + _laser_charge
 	data["resources"]          = saved_res
 	data["galaxy_seed"]        = galaxy_seed
+	data["home_sky"]           = "real" if StarMapPanel.home_sky_real() else "procedural"
 	data["star_mass_msun"]     = SolarSystem.star_mass_msun
 	data["star_lifted_msun"]   = SolarSystem.star_lifted_msun
 	data["contact_doctrine"]   = contact_doctrine
@@ -12666,6 +12668,9 @@ func load_game(path: String = "") -> bool:
 	# every position, name and territory downstream is derived from it.  A save written before
 	# seeds existed has no key and gets 0, which reproduces exactly the sky it was written in.
 	galaxy_seed = int(data.get("galaxy_seed", 0))
+	# Which stars fill Sol's cell.  A save from before the real sky has no key: its colonies,
+	# contacts and probes are at invented stars, and it keeps them.
+	StarMapPanel.set_home_sky(str(data.get("home_sky", "procedural")) == "real")
 	StarMapPanel.set_galaxy_seed(galaxy_seed)
 	# The star is an autoload and outlives the run that shaped it, so it goes back to a pristine
 	# Sun before the saved one is applied.  Otherwise the last run's lifted total survived the

@@ -96,6 +96,8 @@ static func build() -> Dictionary:
 	return {
 		"research":           _research_state(),
 		"year":               1945,
+		# A fresh start, so the real stars in Sol's cell, as a new game has them.
+		"home_sky":           "real",
 		"month":              0,
 		"day":                0,
 		"population":         EARTH_POP,

@@ -1229,10 +1229,39 @@ Three sources, assembled by `StarMapPanel.all_stars()`:
    stand alone among clusters drawn as points (`_resolved_at()`). They stay in `all_stars_full()`
    for name lookups, and a probe's local survey weighs them, but civilisations are not seeded at
    them.
-2. The home-cell field — 6,000 procedural stars inside Sol's Voronoi cell (radius ≈ 460 ly),
-   generated once. **Untouched by the chunk generator**: a run in progress has colonies and
-   contacts there.
+2. The home-cell field (`_home_field`) — the stars inside Sol's Voronoi cell (reach ≈ 330–425 ly
+   across seeds), built once per galaxy. **Untouched by the chunk generator**: a run in progress
+   has colonies and contacts there. In a new game they are **real** (below); a save from before
+   that has no `home_sky` key and keeps its 6,000 procedural stars, the ones its colonies were
+   named in.
 3. `star_chunks.gd` — everything outside that cell, generated on demand.
+
+**The real home cell.** `data/home_stars.csv` is cut from the HYG database v4.4 (Hipparcos, Yale
+Bright Star and Gliese, merged by David Nash; CC BY-SA 4.0, credited in `CREDITS.md` and
+`data/HYG_LICENSE.md`) by `tools/build_home_stars.py`. Godot would import a CSV as translation
+tables, so its `.import` says `importer="keep"`. The script:
+- keeps every star within 520 ly with a measured distance, in light-years in the equatorial frame
+  `STARS` already uses;
+- drops the HYG entry of each curated `STARS` star (by name, then by position and type), so the
+  names the rest of the game uses stay;
+- names the rest by proper name, then Bayer ("Tau Ceti", "Alpha¹ Librae"), Flamsteed, Gliese, HD
+  or HIP, with a component letter where two would share one;
+- estimates a ZAMS mass and an age for each, because `StellarEvolution` runs on both and HYG has
+  neither: dwarfs by subtype or colour and a share of their lifetime, giants past it into the
+  red-giant branch, supergiants into theirs, white dwarfs past the planetary nebula. A type HYG
+  marks as a companion's ("F7V comp" for Dubhe) gives way to the colour and luminosity;
+- gives each star the density it needs to be drawn at, its luminosity rank in its 10 ly shell
+  over the shell's volume.
+
+`StarMapPanel._real_home_stars()` keeps the rows inside the cell whose need is at most
+`PROC_STAR_COUNT` over the cell's volume, the density the invented field had, so the map is no
+busier than before (about 6,000 stars) and keeps the brightest of each shell. HYG is
+brightness-limited: near the Sun it is thinned hard, and past ~300 ly it is thinner than that
+density, so the cell's far edge is sparser than the invented field was. Stars with a proper name
+and everything within `CATALOGUE_COMPLETE_LY` are always kept. Which stars count as home ground
+follows the seed's cell; the stars themselves are the same in every run. `set_home_sky()` switches
+the field (Game calls it before `set_galaxy_seed`, from a new game or the save's `home_sky`), and
+`spectral_color()` colours it by letter.
 
 The home cell's stars, real and procedural, are listed only while the patch holds the home tile:
 a Shkadov drift that evicts it takes them off the map with the cluster they belong to.

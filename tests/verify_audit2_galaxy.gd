@@ -338,7 +338,7 @@ func _run() -> void:
 	var field_pos: Vector3 = Vector3.ZERO
 	for s: Dictionary in SM.all_stars_full():
 		var p: Vector3 = s["pos"]
-		if str(s["name"]).begins_with("procedural") and p.length() > 250.0 and p.length() < 400.0 \
+		if SM._home_field.has(s) and p.length() > 250.0 and p.length() < 400.0 \
 				and not g.star_factions.has(str(s["name"])):
 			field = str(s["name"])
 			field_pos = p

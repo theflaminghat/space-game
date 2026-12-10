@@ -302,9 +302,11 @@ const PROC_TYPES: Array = [
 	["A", 0.02, 2.00, Color(0.85, 0.90, 1.00)],
 ]
 
-## Static catalogue: the full galaxy-wide procedural set (built once) and the currently-visible
-## list = real STARS + procedural stars within the observation range (rebuilt when it grows).
-static var _proc_stars:   Array = []
+## Static catalogue: the stars filling the home cell (built once per galaxy) and the currently-
+## visible list = curated STARS + the home field within the observation range (rebuilt when it
+## grows).  The home field is the real sky in a new game and the invented one in a save from
+## before it was (see _generate_home_field), and gains newborn stars as they form.
+static var _home_field:   Array = []
 static var _all_stars:    Array = []
 static var _all_full:     Array = []   # real + EVERY procedural star, ignoring range
 static var _obs_range_ly: float = PROC_BASE_RANGE_LY
@@ -424,10 +426,10 @@ static var _cluster_pos_patch: int = -1
 ## resolved their sun yet.  Every procedural entry lies in the home cell.
 static func all_stars_full() -> Array:
 	if _all_full.is_empty():
-		if _proc_stars.is_empty():
-			_proc_stars = _generate_procedural_stars()
+		if _home_field.is_empty():
+			_home_field = _generate_home_field()
 		_all_full = STARS.duplicate()
-		_all_full.append_array(_proc_stars)
+		_all_full.append_array(_home_field)
 	return _all_full
 
 ## How far out to GENERATE sky, as opposed to how far the telescopes reach.
@@ -476,8 +478,8 @@ static func set_sky_frame(sol_pos: Vector3, year: float) -> void:
 static func all_stars() -> Array:
 	if _stars_dirty or _all_stars.is_empty():
 		_name_to_idx.clear()   # rebuilt below, in step with the list it indexes
-		if _proc_stars.is_empty():
-			_proc_stars = _generate_procedural_stars()
+		if _home_field.is_empty():
+			_home_field = _generate_home_field()
 		var reach: float = observation_range()
 		var chunk_r: float = _chunk_reach(reach)
 		_all_stars = []
@@ -497,7 +499,7 @@ static func all_stars() -> Array:
 		# cluster, like its real stars above: telescopes that reach further than the patch does
 		# would otherwise keep it on the map with no cluster drawn around it.
 		if _home_loaded():
-			for s: Dictionary in _proc_stars:
+			for s: Dictionary in _home_field:
 				if (s["pos"] as Vector3).distance_to(_sol_pos) <= reach:
 					_all_stars.append(s)
 		# Sky the original field never covered.  Skipped inside the home cell, which the field
@@ -615,7 +617,7 @@ static func set_galaxy_seed(v: int) -> void:
 	_tile_volume = 0.0
 	_sol_cell_r_in = 0.0
 	_sol_cell_r_out = 0.0
-	_proc_stars.clear()
+	_home_field.clear()
 	_rank_ref = Vector3(INF, INF, INF)
 	_future.clear()
 	# Built here, as part of choosing the galaxy, rather than lazily on first use.  Everything
@@ -636,8 +638,8 @@ static func set_galaxy_seed(v: int) -> void:
 ## the pool is re-entered from the start; Game.load_game admits what had formed by the loaded
 ## year, and puts the range and Sol's position back, before the loaded run is shown.
 static func _reset_run_sky() -> void:
-	if not _proc_stars.is_empty() and _born_count > 0:
-		_proc_stars = _proc_stars.filter(func(s: Dictionary) -> bool: return not s.has("born"))
+	if not _home_field.is_empty() and _born_count > 0:
+		_home_field = _home_field.filter(func(s: Dictionary) -> bool: return not s.has("born"))
 	_born_count = 0
 	_born_year = 0.0
 	_obs_range_ly = PROC_BASE_RANGE_LY
@@ -714,17 +716,17 @@ static func _generate_future_stars() -> Array:
 ## a system cleared by weapons.
 static func advance_star_formation(y: float) -> Array:
 	# The standing population must exist before any newborn is appended to it.  The catalogue
-	# views generate it lazily only while _proc_stars is EMPTY, so if the first star to form
+	# views generate it lazily only while _home_field is EMPTY, so if the first star to form
 	# landed in the list first (a far-future save loaded and unpaused before anything asked for
 	# a star) the 6 000 home-cell stars were never generated at all.
-	if _proc_stars.is_empty():
-		_proc_stars = _generate_procedural_stars()
+	if _home_field.is_empty():
+		_home_field = _generate_home_field()
 	if _future.is_empty():
 		_future = _generate_future_stars()
 	_born_year = y
 	var born: Array = []
 	while _born_count < _future.size() and float(_future[_born_count]["born"]) <= y:
-		_proc_stars.append(_future[_born_count])
+		_home_field.append(_future[_born_count])
 		born.append(str((_future[_born_count] as Dictionary)["name"]))
 		_born_count += 1
 	if not born.is_empty():
@@ -793,6 +795,103 @@ static func _proc_star_at(rng: RandomNumberGenerator, star_name: String) -> Dict
 static func _sol_density_ceiling() -> float:
 	var rp: float = maxf(SOL_GC_LY - _sol_cell_r_out, 1.0)
 	return exp(-rp / DISK_SCALE_LY) + 2.0 * exp(-rp / BULGE_LY)
+
+# ── The real home cell ────────────────────────────────────────────────────────
+# A new game fills Sol's cell with the real stars around the Sun, from the HYG database (the
+# Hipparcos, Yale Bright Star and Gliese catalogues; David Nash, CC BY-SA 4.0 — see
+# data/HYG_LICENSE.md).  tools/build_home_stars.py turns it into data/home_stars.csv: every star
+# within 520 ly with a measured distance, minus the ones the curated STARS list already has, each
+# with a ZAMS mass and age that put it in the phase its spectrum says it is in.
+#
+# The map draws the cell at the density the invented field had, PROC_STAR_COUNT over the cell's
+# volume, so it is no more crowded than before.  The catalogue is brightness-limited — near the
+# Sun it holds far more than that, far out a little less — and each row carries the density it
+# needs to be drawn at: its rank by luminosity in its 10 ly shell over the shell's volume.  Keeping
+# the rows that need no more than the cell's density keeps the brightest stars of every shell.
+# Stars with a proper name, and every star within CATALOGUE_COMPLETE_LY, are kept regardless.
+#
+# The cell's shape comes from the galaxy seed, so which real stars are home ground differs from
+# run to run; the stars themselves never do.  Outside the cell the sky is generated as before.
+const HOME_STARS_PATH: String = "res://data/home_stars.csv"
+## Whether the home field is the real sky.  True for every new game; a save written before the
+## real sky existed has no "home_sky" and loads with the invented field its colonies and contacts
+## were named in.  Set by Game before set_galaxy_seed.
+static var _home_real: bool = true
+## The catalogue as read from HOME_STARS_PATH: [name, pos, spectral, mass, age, need, always] per
+## row.  Read once a session; only which rows the cell keeps changes with the seed.
+static var _home_rows: Array = []
+
+## Switch the home field between the real sky and the invented one.  Drops the field and everything
+## built over it, so the next request builds the other; newborn stars go with it, and a load puts
+## back the ones formed by the loaded year (Game.load_game) as it always has.
+static func set_home_sky(real: bool) -> void:
+	if real == _home_real:
+		return
+	_home_real = real
+	_home_field.clear()
+	_born_count = 0
+	_born_year = 0.0
+	_all_full.clear()
+	_all_stars.clear()
+	_name_to_idx.clear()
+	_rank_ref = Vector3(INF, INF, INF)
+	_stars_dirty = true
+
+static func home_sky_real() -> bool:
+	return _home_real
+
+## The stars that fill the home cell: the real ones, or for an old save the invented ones.
+static func _generate_home_field() -> Array:
+	return _real_home_stars() if _home_real else _generate_procedural_stars()
+
+## A spectral letter's colour on the map: the invented field's for M to A, and the curated list's
+## for the hotter stars and white dwarfs it has.
+static func spectral_color(letter: String) -> Color:
+	for t: Array in PROC_TYPES:
+		if str(t[0]) == letter:
+			return t[3]
+	match letter:
+		"B": return Color(0.80, 0.87, 1.0)
+		"O": return Color(0.75, 0.82, 1.0)
+		"D": return Color(0.90, 0.95, 1.0)
+	return Color(1.0, 0.93, 0.66)
+
+static func _home_catalogue() -> Array:
+	if not _home_rows.is_empty():
+		return _home_rows
+	var f := FileAccess.open(HOME_STARS_PATH, FileAccess.READ)
+	if f == null:
+		push_error("The home cell's star catalogue is missing: %s" % HOME_STARS_PATH)
+		return _home_rows
+	f.get_csv_line()                       # the header
+	while not f.eof_reached():
+		var c: PackedStringArray = f.get_csv_line()
+		if c.size() < 9:
+			continue
+		_home_rows.append([c[0], Vector3(c[1].to_float(), c[2].to_float(), c[3].to_float()), c[4],
+			c[5].to_float(), c[6].to_float(), c[7].to_float(), c[8] == "1"])
+	return _home_rows
+
+## The real stars in the home cell, thinned to the density the map draws it at.
+static func _real_home_stars() -> Array:
+	_ensure_home_cell()
+	if _sol_cell_r_out <= 0.0:
+		return []
+	var density: float = float(PROC_STAR_COUNT) / maxf(_home_volume, 1.0)
+	var out: Array = []
+	for row: Array in _home_catalogue():
+		var p: Vector3 = row[1]
+		var r: float = p.length()
+		if r > _sol_cell_r_out or not in_sol_cell(p, r):
+			continue                       # not our ground: a neighbouring cluster's
+		if not bool(row[6]) and float(row[5]) > density:
+			continue                       # dimmer than the brightest this shell can hold
+		out.append({
+			"name": row[0], "pos": p, "dist": r,
+			"spectral": row[2], "color": spectral_color(str(row[2])),
+			"mass": row[3], "age": row[4],
+		})
+	return out
 
 static func _generate_procedural_stars() -> Array:
 	var out: Array = []

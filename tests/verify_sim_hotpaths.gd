@@ -160,7 +160,8 @@ func _run() -> void:
 	# ── Civilisation seeding ──
 	var field: Dictionary = {}
 	for s: Dictionary in SM.all_stars():
-		if str(s["name"]).begins_with("procedural") and not g.star_factions.has(str(s["name"])):
+		# A home-field star: one of the cell's own, not a curated neighbour.
+		if SM._home_field.has(s) and not g.star_factions.has(str(s["name"])):
 			field = s
 			break
 	check(not field.is_empty(), "there is an unsettled field star to mark")

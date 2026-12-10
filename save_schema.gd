@@ -88,6 +88,10 @@ const FIELDS: Array[Dictionary] = [
 	# The seed is custom: every position, name and territory is derived from it, so it has to be
 	# pushed into StarMapPanel before anything asks for a star.
 	{"key": "galaxy_seed",      "custom": true},
+	# Whether Sol's cell holds the real stars (HYG) or the invented field.  Custom for the same
+	# reason as the seed, and because a save without it must load as "procedural": the field its
+	# stars were named in.
+	{"key": "home_sky",         "custom": true},
 	{"key": "setup_hostility",  "kind": FLOAT, "default": 1.0},
 	{"key": "setup_climate",    "kind": FLOAT, "default": 1.0},
 	# The "Neighbours" choice, as the two counts the simulation reads.  A save from before they

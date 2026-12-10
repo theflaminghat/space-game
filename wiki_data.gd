@@ -846,6 +846,7 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _li("The run survives the loss of the Sol system only if the species holds something beyond it: an interstellar colony, a share of a star cluster, or a settled galaxy region.")
 			t += _li("Sun's luminosity now: %.2f L☉." % SolarSystem.sun_luminosity_lsun(int(g.year)))
 		"interstellar":
+			t += _p("The stars of Sol's own cluster are the real ones around the Sun, where astronomers place them and by the names they use, from the HYG database: the Hipparcos, Yale Bright Star and Gliese catalogues, merged by David Nash (CC BY-SA 4.0). The map shows the brightest of them at the density it shows everywhere, and every star within 20 light-years. Past the cluster the sky is generated.")
 			t += _p("With %s researched, the star map can launch colony ships. A flight accelerates to the chosen speed, coasts and decelerates; its energy is the relativistic kinetic energy of a %s kg ship, paid twice." % [
 				_research_link("relativistic_navigation"), _n(StarMapPanel.SHIP_MASS)])
 			t += _li("Arrivals within %s ly of Sol become individually simulated colonies. Farther arrivals fold into the statistical region model, which then fills and spreads on its own." % _n(float(g.DETAILED_RADIUS_LY)))
