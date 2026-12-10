@@ -266,25 +266,26 @@ const SUN_SHADER: Shader = preload("res://sun_surface.gdshader")
 ## whole number of cycles per loop, so the phase wraps without a seam and never grows large enough
 ## to lose float precision on the GPU.
 const SUN_LOOP_SECONDS: float = 4096.0
-## Flow cycles per loop, the shader's FLOW_CYCLES: the cells renew every SUN_LOOP_SECONDS / this
-## (16 s) at 1x, and that many times faster at any other speed.
-const SUN_FLOW_CYCLES: float = 256.0
+## Loops per animation loop of an average cell centre, the shader's CELL_CYCLES: the cells go
+## through their changes every SUN_LOOP_SECONDS / this (16 s) at 1x, and that many times faster at
+## any other speed.
+const SUN_CELL_CYCLES: float = 256.0
 ## The quickest a cell may renew and still be followed.  Faster than this the surface is drawn as
 ## its average instead (sun_blurred): at 20x the cells renew every 0.8 s and are drawn, at 100x it
 ## would be every 0.16 s, which is flicker.
 const SUN_MIN_RENEW_SECONDS: float = 0.5
-## Map tiles per unit of radius for today's Sun: about fifty cells across the disc.  A bigger star
-## has bigger cells, by the square root of its size, so a red giant shows a handful of huge ones,
-## as the real ones are seen to.
-const SUN_CELL_SCALE: float = 1.2
-const SUN_CELL_SCALE_MIN: float = 0.2
-const SUN_CELL_SCALE_MAX: float = 3.0
+## Lattice cells per unit of radius for today's Sun (the shader's cell_scale): about fifty cells
+## across the disc.  A bigger star has bigger cells, by the square root of its size, so a red giant
+## shows a handful of huge ones, as the real ones are seen to.
+const SUN_CELL_SCALE: float = 20.0
+const SUN_CELL_SCALE_MIN: float = 3.5
+const SUN_CELL_SCALE_MAX: float = 50.0
 ## How strongly a white dwarf shows cells: it has no convecting surface to speak of.
 const SUN_DWARF_CELL_CONTRAST: float = 0.15
-## Side of the two noise maps, in texels.  Small: they repeat across the sphere, and are mipmapped.
+## Side of the spot map, in texels.  Small: it repeats across the sphere, and is mipmapped.
 const SUN_NOISE_SIZE: int = 256
-## The two maps the shader reads, made once for the whole run (Planet.sun_noise_maps).
-static var _sun_noise: Array = []
+## The spot map the shader reads, made once for the whole run (Planet.sun_spot_map).
+static var _sun_spot_map: ImageTexture = null
 
 ## Representative colour for each planet's post-freeze motion-blur ring.
 const PLANET_BLUR_COLORS: Dictionary = {
@@ -360,9 +361,7 @@ func _ready() -> void:
 		# over and clipped per channel, with darker lanes, spots and limb (sun_surface.gdshader).
 		_sun_mat = ShaderMaterial.new()
 		_sun_mat.shader = SUN_SHADER
-		var maps: Array = sun_noise_maps()
-		_sun_mat.set_shader_parameter("cell_tex", maps[0])
-		_sun_mat.set_shader_parameter("flow_tex", maps[1])
+		_sun_mat.set_shader_parameter("spot_tex", sun_spot_map())
 		_sun_mat.set_shader_parameter("blurred", false)
 		_sun_mat.set_shader_parameter("phase", _sun_phase)
 		set_surface_override_material(0, _sun_mat)
@@ -2015,7 +2014,7 @@ static func sun_churn_rate(speed_mult: float, paused: bool) -> float:
 static func sun_blurred(speed_mult: float, paused: bool) -> bool:
 	if paused:
 		return false
-	return SUN_LOOP_SECONDS / SUN_FLOW_CYCLES < SUN_MIN_RENEW_SECONDS * maxf(speed_mult, 0.0)
+	return SUN_LOOP_SECONDS / SUN_CELL_CYCLES < SUN_MIN_RENEW_SECONDS * maxf(speed_mult, 0.0)
 
 
 ## Move the surface on by a frame.  Too fast to follow, it is drawn smooth and held; when the fast
@@ -2039,32 +2038,21 @@ func _advance_sun_surface(delta: float) -> void:
 	_sun_mat.set_shader_parameter("phase", _sun_phase)
 
 
-## The two seamless noise maps the photosphere is read out of, made once: a cellular one for the
-## convection cells (F2 - F1, so 0 on the lanes between them) and a smooth fractal one for the way
-## they drift and where the spots are.  Made by FastNoiseLite in the engine, synchronously, so the
-## first frame already has them; about 20 ms, once.  Fixed seeds: the Sun looks
-## the same every run.
-static func sun_noise_maps() -> Array:
-	if _sun_noise.is_empty():
-		var cells := FastNoiseLite.new()
-		cells.seed = 1361
-		cells.noise_type = FastNoiseLite.TYPE_CELLULAR
-		cells.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
-		cells.cellular_distance_function = FastNoiseLite.DISTANCE_EUCLIDEAN
-		cells.cellular_jitter = 1.0
-		cells.fractal_type = FastNoiseLite.FRACTAL_NONE
-		cells.frequency = 20.0 / float(SUN_NOISE_SIZE)     # about twenty cells across the map
-		var flow := FastNoiseLite.new()
-		flow.seed = 5778
-		flow.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-		flow.fractal_type = FastNoiseLite.FRACTAL_FBM
-		flow.fractal_octaves = 3
-		flow.frequency = 4.0 / float(SUN_NOISE_SIZE)
-		for noise: FastNoiseLite in [cells, flow]:
-			var img: Image = noise.get_seamless_image(SUN_NOISE_SIZE, SUN_NOISE_SIZE)
-			img.generate_mipmaps()
-			_sun_noise.append(ImageTexture.create_from_image(img))
-	return _sun_noise
+## The seamless smooth noise map the spots are read out of, made once.  The cells need no map: the
+## shader works them out in 3D.  Made by FastNoiseLite in the engine, synchronously, so the first
+## frame already has it; a few milliseconds, once.  A fixed seed: the Sun looks the same every run.
+static func sun_spot_map() -> ImageTexture:
+	if _sun_spot_map == null:
+		var noise := FastNoiseLite.new()
+		noise.seed = 5778
+		noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+		noise.fractal_octaves = 3
+		noise.frequency = 4.0 / float(SUN_NOISE_SIZE)
+		var img: Image = noise.get_seamless_image(SUN_NOISE_SIZE, SUN_NOISE_SIZE)
+		img.generate_mipmaps()
+		_sun_spot_map = ImageTexture.create_from_image(img)
+	return _sun_spot_map
 
 
 ## The smallest the star is drawn, in the track's visual units (today's Sun is 1.0): about the size

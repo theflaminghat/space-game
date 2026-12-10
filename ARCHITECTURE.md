@@ -2143,34 +2143,45 @@ silhouette against the star, which is what the rule says and what it would be.
 Measured by sweeping the camera around a planet and summing frame luminance: **0.0 at 135°, 180°
 and 225°**, full brightness sunward.
 
-**The disc is a live photosphere** (`sun_surface.gdshader`). Convection cells flow and renew,
+**The disc is a live photosphere** (`sun_surface.gdshader`). Convection cells boil and renew,
 spots come and go in the belts either side of the equator, the surface turns, and the limb darkens
-and reddens. It costs twelve texture reads a fragment, none while fast-forwarding, and one float
-a frame:
-- **The maps.** Nothing is computed as noise on the GPU. Two 256² seamless maps are made once at
-  startup by FastNoiseLite (`Planet.sun_noise_maps`, about 20 ms) and shared. The cellular one
-  (F2 − F1) is 0 on the lanes between cells; the smooth fractal one gives the flow direction and
-  the spots.
-- **Laid on without UVs.** The maps go on triplanar, from the fragment's direction from the
-  centre, rather than through the mesh's UVs, which pinch at the poles the camera can look down on.
+and reddens. The CPU's share is one float a frame:
+- **One continuous pattern, in 3D.** The cells are worked out in the shader from the surface's own
+  3D position: a lattice of cell centres fills space (`cell_scale` lattice cells per radius, 20
+  today) and the sphere slices through their Voronoi cells. Nothing is laid onto the sphere, so
+  there are no seams and nothing pinches at the poles. They used to be read from a flat cellular
+  map laid on three ways (triplanar), which showed seams where the projections met, and drifted by
+  two copies of the map taking turns, which swapped whole patches of the pattern for others.
+- **Boiling, not swapping.** Each centre goes round a small loop of its own (`ORBIT`), at its own
+  whole number of times per animation loop, about every 16 s at 1×. As centres move towards and
+  away from the surface the cells swell, shrink and come and go, continuously. Centres stay in
+  their own lattice cells (`JITTER` / 2 + `ORBIT` < ½), so the 27 lattice cells around a point
+  always hold its nearest two.
 - **Plates, not a gradient.** The cells are flat plates with thin, hard, dark lanes between them:
-  the cell map is cut at `LANE_EDGE`, anti-aliased over one pixel (`fwidth`). Each of the three
-  projections and each of the two drifting copies is cut before they are blended; blending the raw
-  values first gave neither pattern's cells but blots where both were low. The flow turns within
-  about a third of a turn across a cell's neighbourhood, so the outlines drift rather than shear.
+  anything within `LANE_EDGE` of a cell's edge is lane, anti-aliased over one pixel. The distance
+  is measured along the surface, the gap between the nearest two centres' distances divided by how
+  fast it grows along the surface; the gap alone made a lane wide wherever a boundary met the
+  surface at a glancing angle.
+- **The cost.** About 0.8 ms for a whole 2.8-megapixel screen of it on an RTX 2070, against about
+  0.05 ms for the texture version (the scratch benchmark drew 24 screen-filling layers). A Sun the
+  usual size on screen is a tenth of that or less. Where a cell is under a few pixels (`FADE`) the
+  cells fade to their mean and are not worked out at all, so a distant Sun costs nothing for them,
+  and while fast-forwarding none of the surface is.
+- **The spots.** Read from one smooth 256² seamless map made once by FastNoiseLite
+  (`Planet.sun_spot_map`), laid on triplanar; being smooth it blends without a seam.
 - **Brighter than the star's colour, clipped per channel.** The disc is drawn `GAIN` (1.4) times
   `sun_disc_color` and clipped at 1. Under the linear tonemapping the clip is per channel: today's
   Sun's cream goes white-hot, while a red giant, whose green and blue are a few percent of its red,
   keeps its hue. The old emissive disc was up to 16× over and clipped a red giant to yellow.
 - **At the game's own speed.** `Planet._advance_sun_surface` moves the shader's `phase` by
   delta × the speed multiplier, and not at all while either pause flag is up. At 1× the cells
-  renew every 16 s and the surface turns in 85 s; at 20× that is 0.8 s and 4 s. The phase wraps at
+  go round every 16 s and the surface turns in 85 s; at 20× that is 0.8 s and 4 s. The phase wraps at
   1 so it never loses float precision. Every motion in the shader is a whole number of cycles per
-  loop, and the per-cycle jumps are 256ths of a tile, so the wrap is seamless.
+  loop, each cell centre's included, so the wrap is seamless.
 - **Too fast to follow, it is drawn as its average.** Past the speed at which a cell would renew
   in under `SUN_MIN_RENEW_SECONDS` (0.5 s), so from the 100× tier up, `sun_blurred` sets the
   shader's `blurred`. The disc is then the star's colour times `CELL_MEAN`, the cells' measured
-  average tone, so it neither brightens nor darkens, with the limb darkening kept. It reads no maps,
+  average tone, so it neither brightens nor darkens, with the limb darkening kept. It works none of it out,
   so the fast-forwarded Sun is the cheapest one. The phase is held while blurred. When the fast
   forward ends, by slowing down or by pausing (a paused frame is a still, and sharp at any speed),
   the surface comes back at a random place in the loop: a different surface, since the one it left

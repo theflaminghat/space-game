@@ -4,26 +4,32 @@ extends SceneTree
 ## ── What was asked ──
 ##
 ## The Sun was one flat colour.  Now its photosphere is a shader (sun_surface.gdshader): convection
-## cells that flow and renew, spots in the mid-latitude belts, the surface turning, and the limb
-## darkening.  Cheap: two small noise maps made once, read by the GPU, and one float a frame from
-## the CPU.  It moves at the game's own speed, is drawn as its average when that is too fast to
-## follow, and comes back as a new surface when the fast forward ends.
+## cells, spots in the mid-latitude belts, the surface turning, and the limb darkening.  It moves at
+## the game's own speed, is drawn as its average when that is too fast to follow, and comes back as
+## a new surface when the fast forward ends.  The cells are flat plates with hard lanes, the disc
+## brighter than the star's colour.  And the cells are one continuous pattern, worked out in 3D, with
+## no seams where map projections met and no copy of the pattern swapped for another; cheap still.
 ##
 ## ── What is checked ──
 ##
-## THE MATERIAL. The Sun draws with the shader, unshaded, its two maps bound: 256 square, mipmapped,
-## made once and shared, seamless across their edges, and the cell map running from lanes to cell
-## middles.
+## THE MATERIAL. The Sun draws with the shader, unshaded, its one map, for the spots, bound: 256
+## square, mipmapped, made once and shared, seamless across its edges.  The cells read no map.
 ## THE CLOCK. The surface moves at the game's own speed and is still when paused either way.  A
 ## frame moves the phase by delta x speed over the loop and the material carries it; the phase
 ## wraps inside 0..1; running frames move it and paused ones do not.  A seamless loop needs every
-## motion to make whole cycles per loop, which the shader's constants do.
+## motion to make whole cycles per loop, which the shader's constants do, each cell centre at its
+## own whole number.
 ## FAST FORWARD. The cells are drawn up to 20x; from 100x, where they would renew every 0.16 s, the
-## surface is drawn as its average and held, reading no maps, in the cells' mean tone.  When the fast forward ends, by slowing down or by
-## pausing, it comes back sharp as a different surface; a paused frame is sharp at any speed.
-## THE CELLS. Plates with hard lanes between them, not a ramp: each projection and each copy of the
-## map is cut at LANE_EDGE over a pixel before they are blended; the lanes are thin (8-25% of the
-## surface), dark and oranger; the blurred tone is their measured mean.
+## surface is drawn as its average and held, working none of it out, in the cells' mean tone.
+## When the fast forward ends, by slowing down or by pausing, it comes back sharp as a different
+## surface; a paused frame is sharp at any speed.
+## THE CELLS. Worked out from the sphere's own 3D position: a lattice of centres, each in its own
+## lattice cell, the nearest two of the 27 around found.  The same cells, worked out here in
+## GDScript the shader's way: plates with hard lanes a pixel's anti-aliasing wide, the lanes thin
+## (8-25% of the surface), dark and oranger, measured along the surface so they are an even width;
+## the blurred tone is their measured mean.  Continuous in time: a frame moves the cells' edges a
+## hair, the loop's wrap not at all, and a few seconds reshape them.  Too small to see, a few pixels
+## across, they fade to that mean and are not worked out.
 ## THE STAR. The colour is the model's, drawn brighter and clipped per channel, so today's Sun is
 ## whiter than its colour and the red giants stay red; a giant's cells are bigger than today's; a
 ## white dwarf is smooth and spotless, and a star coming back from one has its cells and spots back.
@@ -50,6 +56,53 @@ func _const(code: String, name: String) -> Variant:
 		return null
 	return expr.execute()
 
+func _fr(x: float) -> float:
+	return x - floor(x)
+
+func _frv(v: Vector3) -> Vector3:
+	return Vector3(_fr(v.x), _fr(v.y), _fr(v.z))
+
+## The shader's hash33, centre and cell_edge, line for line, to measure the cells it draws.
+func _hash33(p: Vector3) -> Vector3:
+	p = _frv(p * Vector3(0.1031, 0.1030, 0.0973))
+	p += Vector3.ONE * p.dot(Vector3(p.y, p.x, p.z) + Vector3.ONE * 33.33)
+	return _frv((Vector3(p.x, p.x, p.y) + Vector3(p.y, p.x, p.x)) * Vector3(p.z, p.y, p.x))
+
+var _cycles: float
+var _jitter: float
+var _orbit: float
+
+func _centre(cell: Vector3, phase: float) -> Vector3:
+	var h := _hash33(cell)
+	var g := _frv(Vector3(h.y, h.z, h.x) * 7.31 + Vector3(h.z, h.x, h.y) * 3.17)
+	var k: float = floor(_cycles * (0.75 + 0.75 * g.x))
+	var turn := _frv(Vector3.ONE * k * phase + g)
+	return Vector3.ONE * 0.5 + _jitter * (h - Vector3.ONE * 0.5) \
+		+ _orbit * Vector3(sin(TAU * turn.x), sin(TAU * turn.y), sin(TAU * turn.z))
+
+func _edge(p: Vector3, n: Vector3, phase: float) -> float:
+	var c := p.floor()
+	var f := p - c
+	var d1 := 9.0
+	var d2 := 9.0
+	var r1 := Vector3.ONE
+	var r2 := Vector3.ONE
+	for z in range(-1, 2):
+		for y in range(-1, 2):
+			for x in range(-1, 2):
+				var o := Vector3(x, y, z)
+				var r := o + _centre(c + o, phase) - f
+				var d := r.dot(r)
+				if d < d1:
+					d2 = d1; r2 = r1; d1 = d; r1 = r
+				elif d < d2:
+					d2 = d; r2 = r
+	var l1 := sqrt(d1)
+	var l2 := sqrt(d2)
+	var grow := r1 / l1 - r2 / l2
+	grow -= n * grow.dot(n)
+	return (l2 - l1) / maxf(grow.length(), 1.0e-3)
+
 func _whole(x: float) -> bool:
 	return absf(x - roundf(x)) < 1.0e-4
 
@@ -71,12 +124,11 @@ func _run() -> void:
 	check(mat.shader == load("res://sun_surface.gdshader"), "the photosphere shader")
 	var code: String = mat.shader.code
 	check(code.contains("render_mode unshaded") and not code.contains("EMISSION"), "unshaded, with no emission")
-	var cells: Texture2D = mat.get_shader_parameter("cell_tex")
-	var flow: Texture2D = mat.get_shader_parameter("flow_tex")
-	check(cells != null and flow != null, "both maps are bound")
-	var maps: Array = P.sun_noise_maps()
-	check(cells == maps[0] and flow == maps[1], "the ones made once and shared")
-	for t: Texture2D in [cells, flow]:
+	var spots: Texture2D = mat.get_shader_parameter("spot_tex")
+	check(spots != null, "the spot map is bound")
+	check(spots != null and spots == P.sun_spot_map(), "the one made once and shared")
+	check(not code.contains("cell_tex") and not code.contains("flow_tex"), "and the cells read no map")
+	for t: Texture2D in ([spots] if spots != null else []):
 		var img: Image = t.get_image()
 		check(img.get_size() == Vector2i(256, 256) and img.has_mipmaps(), "%s: 256 square and mipmapped" % t)
 		# Seamless: a column at one edge matches the other edge about as well as two neighbouring
@@ -87,15 +139,6 @@ func _run() -> void:
 			seam += absf(img.get_pixel(0, y).r - img.get_pixel(img.get_width() - 1, y).r)
 			step += absf(img.get_pixel(100, y).r - img.get_pixel(101, y).r)
 		check(seam <= step * 2.0 + 1.0, "%s: no seam at its edge: %.2f across it, %.2f between neighbours" % [t, seam, step])
-	var cimg: Image = cells.get_image()
-	var lo: float = 1.0
-	var hi: float = 0.0
-	for y in range(0, 256, 4):
-		for x in range(0, 256, 4):
-			var v: float = cimg.get_pixel(x, y).r
-			lo = minf(lo, v)
-			hi = maxf(hi, v)
-	check(lo < 0.1 and hi > 0.8, "the cell map runs from lanes to cell middles: %.2f..%.2f" % [lo, hi])
 
 	# ── The clock ──
 	for m: float in [1.0, 2.0, 20.0, 1.0e9]:
@@ -158,33 +201,102 @@ func _run() -> void:
 	sun._advance_sun_surface(1.0)
 	check(sun._sun_phase == still, "which then holds while paused")
 
-	# The cells are plates with hard lanes between them, not a ramp from lane to middle: the map is
-	# cut at LANE_EDGE, anti-aliased over a pixel and no more, and the lanes are thin.
+	# ── The cells ──
+	# One pattern, worked out from the sphere's own 3D position, so nothing is laid on and nothing
+	# meets anything: a lattice of centres, each kept in its own lattice cell so the 27 around are
+	# always enough, and nothing reset or swapped.
 	var edge: Variant = _const(code, "LANE_EDGE")
 	var lane: Variant = _const(code, "LANE")
-	check(code.contains("smoothstep(LANE_EDGE - aa, LANE_EDGE + aa, cells)") and code.contains("float aa = max(fwidth(cells)"),
+	var cyc: Variant = _const(code, "CELL_CYCLES")
+	var jit: Variant = _const(code, "JITTER")
+	var orb: Variant = _const(code, "ORBIT")
+	var fade: Variant = _const(code, "FADE")
+	check(edge is float and lane is Vector3 and cyc is float and jit is float and orb is float and fade is Vector2,
+		"the cells' constants are readable")
+	if not (edge is float and lane is Vector3 and cyc is float and jit is float and orb is float and fade is Vector2):
+		print("FAILS: %d" % fails); quit(); return
+	_cycles = cyc
+	_jitter = jit
+	_orbit = orb
+	check(code.contains("vec3 p = n * cell_scale;") and code.contains("cell_edge(p, n)"),
+		"the cells are worked out in 3D from the surface's own position")
+	# The GDScript cells below are measured as the shader draws them only while the shader still
+	# says, line for line, what they say.
+	for line: String in [
+		"p = fract(p * vec3(0.1031, 0.1030, 0.0973));",
+		"p += dot(p, p.yxz + 33.33);",
+		"return fract((p.xxy + p.yxx) * p.zyx);",
+		"vec3 h = hash33(cell);",
+		"vec3 g = fract(h.yzx * 7.31 + h.zxy * 3.17);",
+		"float k = floor(CELL_CYCLES * (0.75 + 0.75 * g.x));",
+		"vec3 turn = fract(k * phase + g);",
+		"return vec3(0.5) + JITTER * (h - 0.5) + ORBIT * sin(TAU * turn);",
+		"for (int z = -1; z <= 1; z++) {",
+		"for (int y = -1; y <= 1; y++) {",
+		"for (int x = -1; x <= 1; x++) {",
+		"vec3 r = o + centre(c + o) - f;",
+		"vec3 grow = r1 / l1 - r2 / l2;",
+		"grow -= n * dot(grow, n);",
+		"return (l2 - l1) / max(length(grow), 1.0e-3);"]:
+		check(code.contains(line), "the shader's cells are the ones measured here: %s" % line)
+	check(float(jit) * 0.5 + float(orb) < 0.5, "and each centre stays in its own lattice cell: %s + %s" % [float(jit) * 0.5, orb])
+	check(not code.contains("HANDOVER") and not code.contains("JUMP") and not code.contains("tri_plate"),
+		"no copies handed over, no jumps, no projections of the cells to meet")
+	# Plates with hard lanes, the lanes measured along the surface so they are an even width.
+	check(code.contains("smoothstep(LANE_EDGE - aa, LANE_EDGE + aa, cell_edge(p, n))") and code.contains("float aa = max(px, 1.0e-4);"),
 		"each cell ends in a hard edge, a pixel wide")
-	check(code.contains("plate(texture(cell_tex, p.yz") and code.contains("tri_plate(pc, w, jump0") and code.contains("tri_plate(pc, w, jump1"),
-		"and each projection and each copy of the map is cut before they are blended, so a lane stays a line")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261210
+	var dirs: Array = []
+	for _i in range(3000):
+		dirs.append(Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized())
+	var scale: float = P.SUN_CELL_SCALE
 	var lane_share := 0.0
 	var mean := Vector3.ZERO
-	if edge is float and lane is Vector3:
-		for y in range(0, 256, 2):
-			for x in range(0, 256, 2):
-				var in_lane: bool = cimg.get_pixel(x, y).r < float(edge)
-				lane_share += 1.0 if in_lane else 0.0
-				mean += (lane as Vector3) if in_lane else Vector3.ONE
-		lane_share /= 128.0 * 128.0
-		mean /= 128.0 * 128.0
+	for n: Vector3 in dirs:
+		var in_lane: bool = _edge(n * scale, n, 0.3) < float(edge)
+		lane_share += 1.0 if in_lane else 0.0
+		mean += (lane as Vector3) if in_lane else Vector3.ONE
+	lane_share /= dirs.size()
+	mean /= dirs.size()
 	check(lane_share > 0.08 and lane_share < 0.25, "the lanes are thin lines: %.0f%% of the surface" % (lane_share * 100.0))
-	check(lane is Vector3 and (lane as Vector3).x < 0.7 and (lane as Vector3).z < (lane as Vector3).x,
+	check((lane as Vector3).x < 0.7 and (lane as Vector3).z < (lane as Vector3).x,
 		"and dark and oranger, so they read: %s" % str(lane))
+	# Continuous in time: a frame at 1x moves the edges a hair, and the loop's wrap not at all; a
+	# few seconds reshape them.
+	var frame_flips := 0
+	var flipped := 0
+	var frame: float = 1.0 / 60.0 / P.SUN_LOOP_SECONDS
+	var seconds4: float = 4.0 / P.SUN_LOOP_SECONDS
+	for idx in range(600):
+		var n: Vector3 = dirs[idx]
+		var a: float = _edge(n * scale, n, 0.3)
+		if (a < float(edge)) != (_edge(n * scale, n, 0.3 + frame) < float(edge)):
+			frame_flips += 1
+		if (a < float(edge)) != (_edge(n * scale, n, 0.3 + seconds4) < float(edge)):
+			flipped += 1
+	var frame_move := 0.0
+	var wrap_move := 0.0
+	for _i in range(2000):
+		var cell := Vector3(rng.randi_range(-30, 30), rng.randi_range(-30, 30), rng.randi_range(-30, 30))
+		frame_move = maxf(frame_move, (_centre(cell, 0.3 + frame) - _centre(cell, 0.3)).length())
+		wrap_move = maxf(wrap_move, (_centre(cell, 1.0) - _centre(cell, 0.0)).length())
+	check(frame_move < 0.005 and frame_flips <= 12,
+		"a frame at 1x moves a centre a hair, %.4f lattice cells at most, and %d of 600 points change" % [frame_move, frame_flips])
+	check(wrap_move < 1.0e-4, "and the loop's wrap, phase 1 against 0, not at all: %.6f" % wrap_move)
+	check(flipped > 600 * 0.03, "while four seconds reshape them: %d of 600 points changed between cell and lane" % flipped)
+	check(code.contains("float k = floor(CELL_CYCLES * (0.75 + 0.75 * g.x));") and _whole(float(cyc)),
+		"each centre goes round its loop a whole number of times per loop")
+	# Too small to see they fade to their mean and are not worked out at all.
+	check(float(fade.x) > 0.05 and float(fade.x) < float(fade.y) and float(fade.y) < 0.5
+		and code.contains("if (detail > 0.0)") and code.contains("vec3 cells = CELL_MEAN;"),
+		"a cell a few pixels across fades to the mean, and then is not worked out: %s" % str(fade))
 
 	# The average is what the cells blur into, so the disc keeps its brightness either way.
 	var shader_mean: Variant = _const(code, "CELL_MEAN")
 	check(shader_mean is Vector3 and ((shader_mean as Vector3) - mean).length() < 0.02,
 		"its average tone is the cells' mean: %s vs %s" % [str(shader_mean), str(mean)])
-	check(code.contains("if (blurred)") and code.contains("col *= surface("), "and blurred, it reads no maps")
+	check(code.contains("if (blurred)") and code.contains("col *= surface("), "and blurred, none of it is worked out")
 
 	# Frames: at 5x the surface moves; paused it does not.
 	ss.paused = false
@@ -200,16 +312,13 @@ func _run() -> void:
 	check(sun._sun_phase == before, "paused frames do not")
 
 	# Every motion makes whole cycles per loop, or the wrap above would show.
-	var cycles: Variant = _const(code, "FLOW_CYCLES")
+	var cycles: Variant = _const(code, "CELL_CYCLES")
 	var turns: Variant = _const(code, "TURNS")
 	var drift: Variant = _const(code, "SPOT_DRIFT")
-	var jump: Variant = _const(code, "JUMP")
-	check(cycles != null and turns != null and drift != null and jump != null, "the shader's motions are readable")
-	if cycles != null and turns != null and drift != null and jump != null:
+	check(cycles != null and turns != null and drift != null, "the shader's motions are readable")
+	if cycles != null and turns != null and drift != null:
 		check(_whole(cycles) and _whole(turns) and _whole(drift), "whole cycles per loop: %s %s %s" % [cycles, turns, drift])
-		check(float(cycles) == P.SUN_FLOW_CYCLES, "and the cut-off counts the shader's flow cycles: %s vs %s" % [cycles, P.SUN_FLOW_CYCLES])
-		check(_whole(jump.x * cycles) and _whole(jump.y * cycles),
-			"and the jumps come back to whole tiles: %s" % str(jump * cycles))
+		check(float(cycles) == P.SUN_CELL_CYCLES, "and the cut-off counts the shader's cell cycles: %s vs %s" % [cycles, P.SUN_CELL_CYCLES])
 		check(code.contains("vec2(3.0, 2.0) / 3.0 * SPOT_DRIFT * phase") and _whole(2.0 / 3.0 * drift),
 			"the spots' drift too")
 
