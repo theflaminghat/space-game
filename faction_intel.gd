@@ -134,6 +134,7 @@ static func summaries(known: Dictionary, factions: Dictionary, groups: Dictionar
 			"id": pid,
 			"name": str(f.get("name", "?")),
 			"race": str(f.get("race_name", "?")),
+			"race_id": str(f.get("race_id", "")),
 			"alignment": str(f.get("alignment", "unknown")) if aligned else "unknown",
 			"n": int(gr["n"]),
 			"nearest": float(gr["nearest"]),
@@ -205,6 +206,7 @@ static func detail(pid: String, known: Dictionary, factions: Dictionary, star_po
 		"id": pid,
 		"name": str(f.get("name", "?")),
 		"race": str(f.get("race_name", "?")),
+		"race_id": str(f.get("race_id", "")),
 		"alignment": str(f.get("alignment", "unknown")) if aligned else "unknown",
 		"since": float(rec.get("since", -1.0)),
 		"parent": str(f.get("parent_name", "")),
@@ -222,13 +224,17 @@ static func detail(pid: String, known: Dictionary, factions: Dictionary, star_po
 
 ## How a government is coloured, the way the star map colours its systems: standing first,
 ## because it is known at any distance, then temperament if confirmed.  "gone" for one with no
-## system the player can see.
+## system the player can see, "allied" for one with an alliance — the one state that is a standing
+## rather than a temperament (Game._displayed_factions).  A trading partner shows its temperament,
+## which its reply revealed; one from before replies did is assumed peaceful.
 static func shown_alignment(n_systems: int, standing: Dictionary, alignment: String) -> String:
 	if n_systems <= 0:
 		return "gone"
 	if int(standing.get("war", 0)) > 0:
 		return "aggressive"
-	if int(standing.get("allied", 0)) > 0 or int(standing.get("trading", 0)) > 0:
+	if int(standing.get("allied", 0)) > 0:
+		return "allied"
+	if int(standing.get("trading", 0)) > 0 and alignment == "unknown":
 		return "peaceful"
 	return alignment
 

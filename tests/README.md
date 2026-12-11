@@ -50,6 +50,7 @@ material: do not regenerate them, or the thing they test is gone.
 | `verify_chunks.gd` | Chunk determinism, the density law, the 6:4 standing:future split, the year filter |
 | `verify_sky.gd` | The sky refills as Sol travels, thins with the density law, and empties to the home cluster's real stars outside the galaxy |
 | `verify_polities.gd` | Races vs polities, name/temperament agreement, the setup's hostile count in polities |
+| `verify_civ_states.gd` | Four temperaments in their shares, each named for itself, forcing leaving names alone; what each fields (unfriendly: lasers only, fired only at war), who accepts an alliance and who trades at what premium; allied shown as its own state; species colours distinct around Sol and across every face; the Stars / Alignment / Species views colour stars as they should, grey the empty, and list the species seen |
 | `verify_expansion.gd` | Alien colonisation extends existing states or splits them, never invents new ones |
 | `verify_wars.gd` | Aggressive polities take systems from each other within reach |
 | `verify_cluster.gd` | A cluster fills from 0% at the region rate off one probe, and announces once |

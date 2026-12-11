@@ -143,16 +143,13 @@ func select(id: String) -> void:
 	report_requested.emit(false)
 
 
+## The colour the star map paints a system in this state, so the list and the map agree.
 static func alignment_color(shown: String) -> Color:
-	match shown:
-		"aggressive":
-			return StarMapPanel.STATUS_COL_HOSTILE
-		"peaceful":
-			return StarMapPanel.STATUS_COL_PEACEFUL
-		"gone":
-			return UIPalette.DIM
-		_:
-			return StarMapPanel.STATUS_COL_UNKNOWN
+	if shown == "gone":
+		return UIPalette.DIM
+	if shown == "" or shown == "unknown":
+		return StarMapPanel.STATUS_COL_UNKNOWN
+	return StarMapPanel.alignment_color(shown)
 
 
 static func _shown(rec: Dictionary) -> String:
@@ -214,7 +211,13 @@ func _build_detail(rec: Dictionary) -> void:
 	_detail.add_child(_label(str(rec["name"]), 18, UIPalette.TITLE))
 
 	var align: String = str(rec["alignment"])
-	_fact("Species", str(rec["race"]))
+	# In the colour the star map's species view paints it, so the page names the colour too.
+	var race_col: Color = UIPalette.VALUE
+	if str(rec["race"]) == AllegianceData.HUMAN_RACE:
+		race_col = StarMapPanel.STATUS_COL_HUMAN
+	elif str(rec.get("race_id", "")) != "":
+		race_col = Polities.race_color(str(rec["race_id"]))
+	_fact("Species", str(rec["race"]), race_col)
 	_fact("Alignment", "unconfirmed" if align == "unknown" else align, alignment_color(align))
 	var since: float = float(rec["since"])
 	_fact("Known since", FactionIntel.fmt_year(since) if since >= 0.0 else "before records")

@@ -43,7 +43,7 @@ func _run() -> void:
 	# ── The checkbox list is the legend ──
 	# Every class names a colour, and it is the SAME colour the map paints that star — the two
 	# used to be one match statement and are now one table, which is the whole point.
-	check(sm.STAR_CLASSES.size() == 5, "five classes: %d" % sm.STAR_CLASSES.size())
+	check(sm.STAR_CLASSES.size() == 8, "eight classes: %d" % sm.STAR_CLASSES.size())
 	check(sm._status_color_of(true, "") == sm._class_color(sm.STAR_CLASS_HUMAN),
 		"a colonised star is drawn in the Human colour")
 	check(sm._status_color_of(false, "aggressive") == sm._class_color(sm.STAR_CLASS_HOSTILE),
@@ -52,6 +52,12 @@ func _run() -> void:
 		"a peaceful neighbour is what the panel calls Friendly")
 	check(sm._status_color_of(false, "unknown") == sm._class_color(sm.STAR_CLASS_UNKNOWN),
 		"and an unconfirmed one Unknown")
+	check(sm._status_color_of(false, "neutral") == sm._class_color(sm.STAR_CLASS_NEUTRAL),
+		"a neutral one Neutral")
+	check(sm._status_color_of(false, "unfriendly") == sm._class_color(sm.STAR_CLASS_UNFRIENDLY),
+		"an unfriendly one Unfriendly")
+	check(sm._status_color_of(false, "allied") == sm._class_color(sm.STAR_CLASS_ALLIED),
+		"and an ally Allied")
 	check(sm._status_color_of(false, "") == sm._class_color(sm.STAR_CLASS_EMPTY),
 		"and an empty system Uninhabited")
 	# Colonised beats whoever else is claimed to be there, in both.

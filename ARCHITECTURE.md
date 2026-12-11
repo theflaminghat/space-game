@@ -1318,6 +1318,31 @@ In `Game`: `star_factions[star]` keeps the alignment string every older system r
 `star_polity[star]` records the holding government; `_factions` / `_races` are the registries, and
 they are saved.
 
+**Four temperaments, and allied.** A polity is one of `Polities.TEMPERAMENTS`: aggressive,
+unfriendly, neutral or peaceful. The setup screen's hostile share decides how many are aggressive
+and `CALM_SHARES` splits the rest (0.3 / 0.35 / 0.35). The second roll is drawn whether or not the
+first is forced, so the setup arming a neighbour, or disarming one, leaves every later draw — and
+so the name — where it was. What each one does:
+
+| | Arms | Strikes | Alliance overture | Trade |
+|---|---|---|---|---|
+| aggressive | lasers, missiles, berserkers | unprovoked; conquers neighbours | war | refused |
+| unfriendly | lasers only (`fields_lasers`) | only once at war, with the lasers | declined | ×1.5 |
+| neutral | nothing | nothing to strike with | accepted only while trading | ×1.15 |
+| peaceful | nothing | nothing to strike with | accepted | at par |
+
+The trade factors are `TradeData.TEMPER_PREMIUM`, on top of the standing's `ACCEPT_RATIO`. A
+declined overture leaves the standing as it was (contact, if there was none) — declining is not
+resenting. **Allied is not a temperament**: it is the standing an accepted alliance sets, and
+`_displayed_factions()` shows it as a state of its own, as it shows war as aggressive. A trading
+partner shows its temperament now that a neutral or unfriendly one can trade too. Old saves hold
+only "aggressive" and "peaceful", which mean what they always did, so nothing is migrated.
+
+**A species has a colour** (`Polities.race_color`), from its territory cell alone, so nothing is
+saved: a step along x, y or z moves 1, 2 or 4 places round a twelve-colour palette, so territories
+sharing a face never match, and the eight cells meeting at Sol take the eight most distinct. Human
+green is not in the palette; humanity, and any human state that broke away, is drawn green.
+
 **Alien behaviour** (`_process_aliens`, on the year clock): signatures are detected when their
 light has had time to arrive; `_spread_aliens` colonises empty stars (a colony joins its parent's
 polity, and a government past `POLITY_SPLIT_SYSTEMS` = 40 spawns a breakaway state instead);
@@ -1930,11 +1955,12 @@ room left for an exemption to hide in.
 ### The star map's layer filter
 
 Checkboxes in the map's top-right corner decide what is drawn: **Stars** (with a class each for
-Human, Aggressive, Friendly, Unknown and Uninhabited), **Clusters**, **Galaxies**, **Our
-regions** and **Rival front**. All on by default, so a filter nobody touches changes nothing.
+Human, Allied, Friendly, Neutral, Unfriendly, Aggressive, Unknown and Uninhabited), **Clusters**,
+**Galaxies**, **Our regions** and **Rival front**. All on by default, so a filter nobody touches
+changes nothing.
 
 **Uninhabited is a class like the others**, and it is the one that makes the feature work: the
-four inhabited classes are a few dozen stars against six thousand empty ones, so without it the
+inhabited classes are a few dozen stars against six thousand empty ones, so without it the
 filter cannot answer "show me only my holdings".
 
 **The checkbox list is the legend.** The map has always been colour-coded by what is in a system
@@ -1961,6 +1987,22 @@ Three things the filter has to be careful about:
   six thousand stars for an answer that cannot vary.
 - **The filter is not saved.** It is a way of looking at the map rather than a property of the
   run, and a save that came back with half the galaxy missing would read as a bug.
+
+### The star map's views
+
+Three buttons above the filter choose how stars are coloured: **Stars** (the map as it always
+was — a body in its own light, its rings and every far point in its class colour), **Alignment**
+and **Species**. The two political views paint every inhabited star, body and point alike, by its
+class or by its species (`_view_color`), grey out the uninhabited (`VIEW_EMPTY_COL`, at a quarter
+opacity), and draw an inhabited star too small to be a body as a 4 px dot (`VIEW_DOT_PX`) in a
+batch of its own over the background: a two-pixel point says nothing in a view whose subject is
+who lives where.
+
+The species view lists the species seen above the filter, most systems first, each in its colour;
+Game pushes `star → race id` (`_displayed_species`) and the names with the faction map. A view
+only colours — the filter still decides what is drawn, so its checkboxes keep their alignment
+swatches — and, like the filter, it is not saved. Switching bumps `_filter_version`, and a species
+push bumps `_marked_version`, so the cached star pass rebuilds for either.
 
 ### The band: one size of hardware, and a gap wider than it
 

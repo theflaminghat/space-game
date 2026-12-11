@@ -2267,7 +2267,7 @@ var _gc_pos: Vector3 = Vector3.ZERO # galactic centre, relative to Sol
 
 ## Interstellar state pushed by Game.gd.
 var _colonized: Dictionary = {}      # star name → true
-var _factions: Dictionary = {}       # star name → "aggressive" | "peaceful"
+var _factions: Dictionary = {}       # star name → a temperament | "allied" | "unknown"
 
 # ── Layer filter ──────────────────────────────────────────────────────────────
 ## What the map draws, from the checkboxes in the top-right corner.  All on, which is the map
@@ -2348,6 +2348,10 @@ var _region_marks: TerritoryMarks = TerritoryMarks.new()
 # answer, and that is most frames: a map is read far more than it is turned.
 var _st_pts: PackedVector2Array = PackedVector2Array()
 var _st_col: PackedColorArray = PackedColorArray()
+## The alignment and species views' inhabited points, drawn as dots (VIEW_DOT_PX) in a batch of
+## their own: a two-pixel point says nothing in a view whose whole subject is who lives where.
+var _st_dots: PackedVector2Array = PackedVector2Array()
+var _st_dot_col: PackedColorArray = PackedColorArray()
 var _st_vis: Array = []
 var _st_key: Array = []
 var _st_ref: Vector3 = Vector3(INF, INF, INF)
@@ -2382,7 +2386,7 @@ var _sv_idx: PackedInt32Array = PackedInt32Array()      # index into all_stars()
 var _sv_lp: PackedVector3Array = PackedVector3Array()   # _rel(pos), the log-space position
 var _sv_d: PackedFloat32Array = PackedFloat32Array()    # distance from the reference frame, ly
 var _sv_dr: PackedFloat32Array = PackedFloat32Array()   # _display_radius of that
-var _sv_col: PackedColorArray = PackedColorArray()      # status colour, for the point tiers
+var _sv_col: PackedColorArray = PackedColorArray()      # the view's colour (_view_color), for the point tiers
 ## 1 = draws whatever the zoom says (selected, ours, or somebody's), 0 = fades with the band.
 var _sv_imp: PackedByteArray = PackedByteArray()
 ## 1 = too far to be drawn AS a star, so it is a status point and needs no evolved state at all.
@@ -2462,7 +2466,10 @@ func _ensure_star_view_cache(star_list: Array, tol: float) -> void:
 		_sv_lp.append(_rel(s0["pos"]))
 		_sv_d.append(d0)
 		_sv_dr.append(_display_radius(d0))
-		_sv_col.append(_status_color_of(col0, fac0))
+		# The species view needs the star's name, and only for an inhabited one: the lookup is
+		# skipped for the thousands of empty stars and in the other views.
+		_sv_col.append(_view_color(col0, fac0,
+			str(s0["name"]) if (fac0 != "" and not col0 and _view == VIEW_SPECIES) else ""))
 		_sv_imp.append(1 if (selected or col0 or fac0 != "") else 0)
 		_sv_far.append(1 if (not selected and d0 > STATUS_COLOR_LY) else 0)
 ## Bumped whenever who-holds-what is pushed in, so a colony lost and another gained between two
@@ -2585,6 +2592,134 @@ var _layer_ui: PanelContainer = null
 var _layer_boxes: Dictionary = {}        # layer id → CheckBox
 var _class_boxes: Dictionary = {}        # star class id → CheckBox
 
+# ── Views: what a star's colour says ─────────────────────────────────────────
+## The map can be read three ways, chosen at the top of the filter panel.  STARS is the map as it
+## always was: a star near enough to be drawn as a body shows its own light, and its rings and
+## every point say who holds it.  ALIGNMENT and SPECIES paint every inhabited star, body and point
+## alike, in the colour of where it stands with us or of the species that lives there, and grey
+## out the uninhabited, so the political shape of the neighbourhood reads at a glance.
+##
+## A view only colours.  The filter below it still decides what is drawn, in every view — which is
+## why its checkboxes keep their alignment colours in the species view, where the species list
+## above them is the legend.  Like the filter, the view is not saved.
+const VIEW_STARS: String = "stars"
+const VIEW_ALIGNMENT: String = "alignment"
+const VIEW_SPECIES: String = "species"
+const VIEWS: Array[Dictionary] = [
+	{"id": VIEW_STARS, "label": "Stars",
+		"tip": "Stars in their own light; rings and far points show who holds each system."},
+	{"id": VIEW_ALIGNMENT, "label": "Alignment",
+		"tip": "Every inhabited system in the colour of where it stands with us, uninhabited ones greyed. The classes below are the legend."},
+	{"id": VIEW_SPECIES, "label": "Species",
+		"tip": "Every inhabited system in the colour of the species living there, uninhabited ones greyed. Humanity is green, whichever government holds the system."},
+]
+var _view: String = VIEW_STARS
+var _view_buttons: Dictionary = {}       # view id → Button
+## The race id the species view gives humanity — ours, and any human state that broke away.
+const SPECIES_HUMAN: String = "human"
+## An uninhabited star in the alignment and species views: grey and faint, so what is inhabited
+## stands out of the field.  The alpha scales a point's and a body's opacity.
+const VIEW_EMPTY_COL: Color = Color(0.55, 0.58, 0.66, 0.25)
+## How big an inhabited star too small to draw as a body is drawn in those two views: a square dot
+## this many pixels across, where the Stars view draws a STAR_POINT_W point.
+const VIEW_DOT_PX: float = 4.0
+## The species at each detected alien system and what each is called, pushed by Game
+## (_displayed_species / _species_names): star → race id, race id → name.
+var _star_race: Dictionary = {}
+var _race_names: Dictionary = {}
+## The species view's legend: one line per species seen, most systems first.
+var _species_legend: VBoxContainer = null
+const SPECIES_LEGEND_MAX: int = 10
+
+## Which view the map is in: one of VIEWS' ids.
+func view_mode() -> String:
+	return _view
+
+## Switch the view.  It changes what every star is painted, so it invalidates the star pass the
+## way a filter change does.
+func set_view(id: String) -> void:
+	var known: bool = false
+	for v: Dictionary in VIEWS:
+		known = known or str(v["id"]) == id
+	if not known:
+		return
+	_view = id
+	for vid: String in _view_buttons:
+		(_view_buttons[vid] as Button).set_pressed_no_signal(vid == id)
+	_refresh_species_legend()
+	_on_filter_changed()
+
+## Push who lives where by species.  Pushed with everything else four times a second, so only a
+## real change bumps the star pass.
+func set_star_species(star_race: Dictionary, race_names: Dictionary) -> void:
+	if star_race == _star_race and race_names == _race_names:
+		return
+	_star_race = star_race
+	_race_names = race_names
+	_marked_version += 1
+	_refresh_species_legend()
+	queue_redraw()
+
+## The colour a species is painted in the species view.
+static func species_color(race_id: String) -> Color:
+	if race_id == SPECIES_HUMAN:
+		return STATUS_COL_HUMAN
+	return Polities.race_color(race_id)
+
+## The colour the current view paints a star, from the facts the culling pass has: whether it is
+## ours, what Game says of whoever else is there, and — only asked in the species view, and only
+## of an inhabited star — its name.  Alpha below 1 dims it (VIEW_EMPTY_COL).
+func _view_color(colonised: bool, faction: String, star_name: String) -> Color:
+	if _view == VIEW_STARS or colonised:
+		return _status_color_of(colonised, faction)
+	if faction == "":
+		return VIEW_EMPTY_COL
+	if _view == VIEW_SPECIES:
+		var rid: String = str(_star_race.get(star_name, ""))
+		return species_color(rid) if rid != "" else STATUS_COL_UNKNOWN
+	return _status_color_of(colonised, faction)
+
+## Rebuild the species legend: shown only in the species view, one line per species with a
+## detected system, most systems first, in the colour the map paints it.
+func _refresh_species_legend() -> void:
+	if _species_legend == null:
+		return
+	_species_legend.visible = _view == VIEW_SPECIES
+	if not _species_legend.visible:
+		return
+	for c in _species_legend.get_children():
+		_species_legend.remove_child(c)
+		c.queue_free()
+	var counts: Dictionary = {}
+	for star: String in _star_race:
+		var rid: String = str(_star_race[star])
+		counts[rid] = int(counts.get(rid, 0)) + 1
+	var rows: Array = []
+	for rid: String in counts:
+		rows.append([-int(counts[rid]), str(_race_names.get(rid, "?")), rid])
+	rows.sort()
+	var head := Label.new()
+	head.text = "Species seen" if not rows.is_empty() else "No other species seen"
+	head.add_theme_font_size_override("font_size", 11)
+	head.add_theme_color_override("font_color", UIPalette.DIM)
+	_species_legend.add_child(head)
+	for k in range(mini(rows.size(), SPECIES_LEGEND_MAX)):
+		var r: Array = rows[k]
+		var n: int = -int(r[0])
+		var l := Label.new()
+		l.text = "■ %s · %d" % [str(r[1]), n]
+		l.tooltip_text = "%s: %d detected system%s." % [str(r[1]), n, "" if n == 1 else "s"]
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		l.add_theme_font_size_override("font_size", 11)
+		l.add_theme_color_override("font_color", species_color(str(r[2])))
+		_species_legend.add_child(l)
+	if rows.size() > SPECIES_LEGEND_MAX:
+		var more := Label.new()
+		more.text = "and %d more" % (rows.size() - SPECIES_LEGEND_MAX)
+		more.add_theme_font_size_override("font_size", 11)
+		more.add_theme_color_override("font_color", UIPalette.DIM)
+		_species_legend.add_child(more)
+
 ## Whether a layer is drawn.
 func layer_shown(id: String) -> bool:
 	return bool(_layers.get(id, true))
@@ -2669,6 +2804,34 @@ func _build_layer_ui() -> void:
 		mc.add_theme_constant_override(m, 8)
 	mc.add_child(vb)
 	_layer_ui.add_child(mc)
+
+	# The view, above the filter: how stars are coloured, before which of them are drawn.
+	var vrow := HBoxContainer.new()
+	vrow.add_theme_constant_override("separation", 2)
+	var vgroup := ButtonGroup.new()
+	for v: Dictionary in VIEWS:
+		var vid: String = str(v["id"])
+		var vbtn := Button.new()
+		vbtn.text = str(v["label"])
+		vbtn.tooltip_text = str(v["tip"])
+		vbtn.toggle_mode = true
+		vbtn.button_group = vgroup
+		vbtn.button_pressed = vid == _view
+		vbtn.focus_mode = Control.FOCUS_NONE
+		vbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vbtn.add_theme_font_size_override("font_size", 11)
+		vbtn.toggled.connect(func(on: bool) -> void:
+			if on:
+				set_view(vid))
+		UISound.mark(vbtn, UISound.SELECT)
+		vrow.add_child(vbtn)
+		_view_buttons[vid] = vbtn
+	vb.add_child(vrow)
+	_species_legend = VBoxContainer.new()
+	_species_legend.add_theme_constant_override("separation", 0)
+	_species_legend.visible = false
+	vb.add_child(_species_legend)
+	vb.add_child(HSeparator.new())
 
 	_layer_boxes["stars"] = _layer_box(vb, "Stars", "stars",
 		"Every catalogued and generated star. The classes below refine which of them.")
@@ -3598,7 +3761,8 @@ func _cluster_pickable(ci: int) -> bool:
 		return false
 	return _home_cluster_selectable or not bool((cl[ci] as Dictionary).get("is_home", false))
 
-## Push alien presence (star name → "aggressive"/"peaceful") for the red/blue highlights.
+## Push alien presence (star name → a temperament, "allied" or "unknown"; see
+## Game._displayed_factions) for the class highlights.
 func set_star_factions(factions: Dictionary) -> void:
 	# Same rule as set_interstellar_state: pushed every frame, so bump only on a real change.
 	if factions != _factions:
@@ -4248,7 +4412,10 @@ const STATUS_COLOR_LY: float = 100.0
 const STATUS_COL_EMPTY:    Color = Color(0.92, 0.94, 1.00)   # nobody there, or nothing known
 const STATUS_COL_HUMAN:    Color = Color(0.40, 0.95, 0.55)   # ours
 const STATUS_COL_UNKNOWN:  Color = Color(1.00, 0.88, 0.30)   # inhabited, alignment unconfirmed
+const STATUS_COL_ALLIED:   Color = Color(0.30, 0.92, 0.92)   # inhabited, allied with us
 const STATUS_COL_PEACEFUL: Color = Color(0.50, 0.70, 1.00)   # inhabited, friendly
+const STATUS_COL_NEUTRAL:  Color = Color(0.76, 0.60, 1.00)   # inhabited, neutral
+const STATUS_COL_UNFRIENDLY: Color = Color(1.00, 0.60, 0.22) # inhabited, unfriendly
 const STATUS_COL_HOSTILE:  Color = Color(1.00, 0.35, 0.35)   # inhabited, hostile
 
 # ── What a star IS, in one place ──────────────────────────────────────────────
@@ -4256,36 +4423,57 @@ const STATUS_COL_HOSTILE:  Color = Color(1.00, 0.35, 0.35)   # inhabited, hostil
 # they both go through star_class().  "peaceful" is the word the simulation uses and "friendly"
 # is the word on the checkbox; this is where the two meet.
 const STAR_CLASS_HUMAN:    String = "human"
+const STAR_CLASS_ALLIED:   String = "allied"
 const STAR_CLASS_HOSTILE:  String = "aggressive"
+const STAR_CLASS_UNFRIENDLY: String = "unfriendly"
+const STAR_CLASS_NEUTRAL:  String = "neutral"
 const STAR_CLASS_FRIENDLY: String = "friendly"
 const STAR_CLASS_UNKNOWN:  String = "unknown"
 ## Nobody there, or nothing known about it — which is almost the whole catalogue.  It is a class
 ## like the others because without it the filter cannot answer "show me only my holdings": the
-## four inhabited classes are a few dozen stars against six thousand empty ones.
+## inhabited classes are a few dozen stars against six thousand empty ones.
 const STAR_CLASS_EMPTY:    String = "empty"
 
 ## Every class, in the order the filter lists them, with the label and the colour each one is
-## drawn in.  The panel reads this, so the checkbox list IS the legend.
+## drawn in.  The panel reads this, so the checkbox list IS the legend.  The other civilisations
+## run friendliest first: Allied is a standing (an alliance accepted), the four after it are the
+## temperaments of Polities.TEMPERAMENTS.
 const STAR_CLASSES: Array[Dictionary] = [
-	{"id": STAR_CLASS_HUMAN,    "label": "Human",       "color": STATUS_COL_HUMAN},
-	{"id": STAR_CLASS_HOSTILE,  "label": "Aggressive",  "color": STATUS_COL_HOSTILE},
-	{"id": STAR_CLASS_FRIENDLY, "label": "Friendly",    "color": STATUS_COL_PEACEFUL},
-	{"id": STAR_CLASS_UNKNOWN,  "label": "Unknown",     "color": STATUS_COL_UNKNOWN},
-	{"id": STAR_CLASS_EMPTY,    "label": "Uninhabited", "color": STATUS_COL_EMPTY},
+	{"id": STAR_CLASS_HUMAN,      "label": "Human",       "color": STATUS_COL_HUMAN},
+	{"id": STAR_CLASS_ALLIED,     "label": "Allied",      "color": STATUS_COL_ALLIED},
+	{"id": STAR_CLASS_FRIENDLY,   "label": "Friendly",    "color": STATUS_COL_PEACEFUL},
+	{"id": STAR_CLASS_NEUTRAL,    "label": "Neutral",     "color": STATUS_COL_NEUTRAL},
+	{"id": STAR_CLASS_UNFRIENDLY, "label": "Unfriendly",  "color": STATUS_COL_UNFRIENDLY},
+	{"id": STAR_CLASS_HOSTILE,    "label": "Aggressive",  "color": STATUS_COL_HOSTILE},
+	{"id": STAR_CLASS_UNKNOWN,    "label": "Unknown",     "color": STATUS_COL_UNKNOWN},
+	{"id": STAR_CLASS_EMPTY,      "label": "Uninhabited", "color": STATUS_COL_EMPTY},
 ]
 
 ## Which class a star falls in, from the two facts the culling pass has already established.
+## `faction` is what Game._displayed_factions says of it: a temperament, "allied", "unknown", or
+## "" for nobody there.
 static func star_class(colonised: bool, faction: String) -> String:
 	if colonised:
 		return STAR_CLASS_HUMAN
 	match faction:
+		"allied":
+			return STAR_CLASS_ALLIED
 		"aggressive":
 			return STAR_CLASS_HOSTILE
+		"unfriendly":
+			return STAR_CLASS_UNFRIENDLY
+		"neutral":
+			return STAR_CLASS_NEUTRAL
 		"peaceful":
 			return STAR_CLASS_FRIENDLY
 		"unknown":
 			return STAR_CLASS_UNKNOWN
 	return STAR_CLASS_EMPTY
+
+## The colour a civilisation in this state is drawn in — for anything outside the map that has to
+## agree with it (the politics page's government list).
+static func alignment_color(faction: String) -> Color:
+	return _class_color(star_class(false, faction))
 
 ## The colour of any star drawn as a point: what is there, not what it is.  The hues are the ones
 ## the rings around a drawn body already use, so the two halves of the map agree.  Takes facts the
@@ -4458,7 +4646,7 @@ func _draw_star_body(sp: Vector2, rad: float, col: Color) -> void:
 	if rad >= STAR_CORE_PX and heat > 0.0:
 		var cw: float = rad * STAR_CORE_FRAC * 2.0
 		draw_texture_rect(_core_texture(), Rect2(sp - Vector2(cw, cw) * 0.5, Vector2(cw, cw)),
-			false, Color(1.0, 1.0, 1.0, STAR_CORE_PEAK * heat))
+			false, Color(1.0, 1.0, 1.0, STAR_CORE_PEAK * heat * col.a))
 
 
 ## A star drawn smaller than this on screen is not worth a sprite: it goes into the batched point
@@ -5287,6 +5475,9 @@ func _draw() -> void:
 	var vis: Array = []
 	var pt_seg := PackedVector2Array()      # the point cloud: two vertices per star
 	var pt_col := PackedColorArray()
+	var dot_seg := PackedVector2Array()     # the political views' inhabited dots, likewise
+	var dot_col := PackedColorArray()
+	var dots: bool = _view != VIEW_STARS
 	# Everything the pass below depends on, besides the frame origin, which gets its own
 	# movement tolerance the way the cluster cache's does.  Who holds what enters as two COUNTS:
 	# a name entering or leaving moves one of them, except in the single case where a colony is
@@ -5339,10 +5530,15 @@ func _draw() -> void:
 			# overwhelming majority of the catalogue: the evolved state and the screen radius below
 			# are never even computed for them, and they cost one shared draw call between the lot.
 			if _sv_far[k] == 1:
+				var fc: Color = _sv_col[k]
+				if dots and important:
+					dot_seg.append(sp0 - Vector2(VIEW_DOT_PX * 0.5, 0.0))
+					dot_seg.append(sp0 + Vector2(VIEW_DOT_PX * 0.5, 0.0))
+					dot_col.append(Color(fc, 1.0))
+					continue
 				pt_seg.append(sp0)
 				pt_seg.append(sp0 + Vector2(1.0, 0.0))
-				var fc: Color = _sv_col[k]
-				pt_col.append(Color(fc.r, fc.g, fc.b, maxf(a0, STAR_POINT_ALPHA)))
+				pt_col.append(Color(fc.r, fc.g, fc.b, maxf(a0, STAR_POINT_ALPHA) * fc.a))
 				continue
 			# Evolved state and screen radius are resolved HERE and carried forward, so the draw
 			# loop below never asks for either a second time.  Both are needed to decide the tier,
@@ -5364,6 +5560,11 @@ func _draw() -> void:
 			# never disappears; it just stops pretending to be a sphere at a zoom where nothing
 			# could be.
 			if not selected and (rad0 < STAR_POINT_PX or d0 > _star_body_cut):
+				if dots and important:
+					dot_seg.append(sp0 - Vector2(VIEW_DOT_PX * 0.5, 0.0))
+					dot_seg.append(sp0 + Vector2(VIEW_DOT_PX * 0.5, 0.0))
+					dot_col.append(Color(_sv_col[k], 1.0))
+					continue
 				pt_seg.append(sp0)
 				pt_seg.append(sp0 + Vector2(1.0, 0.0))
 				# A point reports STATUS, near or far.  A one-pixel dot cannot say anything useful
@@ -5371,23 +5572,30 @@ func _draw() -> void:
 				# field of indistinguishable specks — which is exactly the view the player is in
 				# when looking for who is out there.
 				var pc: Color = _sv_col[k]
-				pt_col.append(Color(pc.r, pc.g, pc.b, maxf(a0, STAR_POINT_ALPHA)))
+				pt_col.append(Color(pc.r, pc.g, pc.b, maxf(a0, STAR_POINT_ALPHA) * pc.a))
 				continue
 			# Depth is carried in the entry, not recomputed inside the comparator: _depth on both
 			# sides of every comparison was thousands of calls a frame for a number that never
 			# changes during the sort.
-			vis.append([si, lp0, maxf(a0, 0.0), lp0.dot(b.z), rad0, st0, sp0, d0])
+			vis.append([si, lp0, maxf(a0, 0.0), lp0.dot(b.z), rad0, st0, sp0, d0, _sv_col[k]])
 		_st_vis = vis
 		_st_pts = pt_seg
 		_st_col = pt_col
+		_st_dots = dot_seg
+		_st_dot_col = dot_col
 	# Reused when nothing the pass depends on has moved, which is most frames: a map is read far
 	# more often than it is turned.
 	vis = _st_vis
 	pt_seg = _st_pts
 	pt_col = _st_col
+	dot_seg = _st_dots
+	dot_col = _st_dot_col
 	# The whole anonymous background in one call.
 	if pt_seg.size() >= 2:
 		draw_multiline_colors(pt_seg, pt_col, STAR_POINT_W)
+	# Over the background, so a holding is never hidden behind an empty star's point.
+	if dot_seg.size() >= 2:
+		draw_multiline_colors(dot_seg, dot_col, VIEW_DOT_PX)
 	vis.sort_custom(func(x: Array, y: Array) -> bool: return float(x[3]) < float(y[3]))
 	# Which stars get labelled, decided once for the whole frame.  Candidates are the ones inside
 	# the name range that have cleared the inner edge of the view; the biggest of those win, so
@@ -5429,24 +5637,24 @@ func _draw() -> void:
 		var rad: float = float(e[4])
 		# A body is the one thing on the map with room to show a star's own light, so it does:
 		# spectral class, evolved phase, the reddening of a giant.  Its rings carry the status.
-		var col: Color = (e[5] as Dictionary)["color"]
+		# The alignment and species views give that up for the view's own colour, which is
+		# their point: every inhabited body painted by who lives there, the rest greyed.
+		var col: Color = (e[5] as Dictionary)["color"] if _view == VIEW_STARS else (e[8] as Color)
 		if i == _selected:
 			draw_circle(sp, rad + 6.0, Color(1.0, 1.0, 1.0, 0.22), true, -1.0, true)
 			draw_arc(sp, rad + 6.0, 0.0, TAU, 40, Color(0.9, 0.95, 1.0, 0.9), 1.5, true)
 		_draw_star_body(sp, rad, col)
-		# Alien presence highlight: red = aggressive, blue = peaceful, yellow = alignment
-		# still unknown.  The HIGHLIGHT is unconditional — it costs one ring and says somebody
-		# is there; the NAME is not, and goes by the same band every star's does.
+		# Alien presence highlight, in the class colour of STAR_CLASSES — red aggressive, orange
+		# unfriendly, violet neutral, blue friendly, cyan allied, yellow still unknown — or the
+		# species' colour in the species view.  The HIGHLIGHT is unconditional — it costs one
+		# ring and says somebody is there; the NAME is not, and goes by the same band every
+		# star's does.
 		var fac: String = str(_factions.get(str(s["name"]), ""))
-		if fac == "aggressive":
-			draw_circle(sp, rad + 3.0, Color(1.0, 0.30, 0.30, 0.28))
-			draw_arc(sp, rad + 5.5, 0.0, TAU, 32, Color(1.0, 0.35, 0.35, 0.95), 2.0, true)
-		elif fac == "peaceful":
-			draw_circle(sp, rad + 3.0, Color(0.40, 0.60, 1.0, 0.28))
-			draw_arc(sp, rad + 5.5, 0.0, TAU, 32, Color(0.50, 0.70, 1.0, 0.95), 2.0, true)
-		elif fac == "unknown":
-			draw_circle(sp, rad + 3.0, Color(1.0, 0.85, 0.25, 0.22))
-			draw_arc(sp, rad + 5.5, 0.0, TAU, 32, Color(1.0, 0.88, 0.30, 0.95), 2.0, true)
+		var ring_col: Color = Color(0, 0, 0, 0)
+		if fac != "":
+			ring_col = (e[8] as Color) if _view == VIEW_SPECIES else _status_color_of(false, fac)
+			draw_circle(sp, rad + 3.0, Color(ring_col, 0.26))
+			draw_arc(sp, rad + 5.5, 0.0, TAU, 32, Color(ring_col, 0.95), 2.0, true)
 		# Colonised stars get a steady green ring (named regardless of zoom).
 		var colonised: bool = _colonized.has(str(s["name"]))
 		if colonised:
@@ -5466,16 +5674,12 @@ func _draw() -> void:
 		if _star_label_shown(i == _selected, named.has(i), alpha):
 			var lbl_col: Color = Color(0.88, 0.93, 1.0, 0.95) if i == _selected \
 				else Color(0.78, 0.84, 0.96, 0.6)
-			if fac == "aggressive":
-				lbl_col = Color(1.0, 0.55, 0.55, 0.95)
-			elif fac == "peaceful":
-				lbl_col = Color(0.6, 0.78, 1.0, 0.95)
-			elif fac == "unknown":
-				lbl_col = Color(1.0, 0.90, 0.50, 0.95)
+			if fac != "":
+				lbl_col = Color(ring_col.lerp(Color.WHITE, 0.25), 0.95)
 			if colonised:
 				lbl_col = Color(0.6, 0.95, 0.7, 0.95)
 			# Brightness follows the band like any other star's.  A civilisation's label is
-			# already red, blue or yellow; the colour carries the distinction and does not need
+			# already in its ring's colour; the colour carries the distinction and does not need
 			# the label held at full strength to make it.
 			var la: float = 1.0 if i == _selected else alpha
 			draw_string(_font, sp + Vector2(rad + 4.0, 4.0), str(s["name"]),
@@ -5704,12 +5908,19 @@ func _draw() -> void:
 			lines.append("Main-sequence span %s  ·  ends as %s" % [
 				Units.format_si(msl, "yr"), StellarEvolution.remnant_kind(zams)])
 		var sfac: String = str(_factions.get(str(s["name"]), ""))
-		if sfac == "aggressive":
-			lines.append("⚠ Aggressive alien force")
-		elif sfac == "peaceful":
-			lines.append("◇ Peaceful alien contact")
-		elif sfac == "unknown":
-			lines.append("? Alien presence — alignment unknown")
+		match sfac:
+			"aggressive":
+				lines.append("⚠ Aggressive alien force")
+			"unfriendly":
+				lines.append("▽ Unfriendly alien power: armed, wants to be left alone")
+			"neutral":
+				lines.append("○ Neutral alien civilisation")
+			"peaceful":
+				lines.append("◇ Peaceful alien contact")
+			"allied":
+				lines.append("◆ Allied alien civilisation")
+			"unknown":
+				lines.append("? Alien presence — alignment unknown")
 		# Who is there and what they hold, under the star they hold it at. These used to be three
 		# labels in the action panel two corners away, which asked the player to read the system
 		# in one place and act on it in another, and repeated the name and distance to do it.

@@ -532,7 +532,8 @@ func _gal_axes() -> Array:
 ## In-flight weapon strikes on star systems: [{target, kind:"laser"|"berserker",
 ## start_year, end_year}].  Laser pulses cross at light speed; berserkers crawl sub-light.
 var interstellar_attacks: Array = []
-## Alien presence at stars: star_name → "aggressive" | "peaceful" (the TRUE alignment).
+## Alien presence at stars: star_name → one of Polities.TEMPERAMENTS — "aggressive",
+## "unfriendly", "neutral" or "peaceful" (the TRUE alignment).
 ## Seeded per game.  Hidden from the player until its signature is detected — see below.
 var star_factions: Dictionary = {}
 ## The polity holding each inhabited star: star_name → faction id.  star_factions above keeps
@@ -695,7 +696,7 @@ const RKKV_LAUNCH_NOTICE_GAP: float = 150.0   # min game-years between "inbound"
 ## looked like `distance` years ago), resolved in detail only as far as telescopes allow.
 const ALIEN_DYSON_YEARS:   float = 2.0e6   # years for a civilisation to complete a Dyson swarm
 const ALIEN_TELESCOPE_YEARS: float = 6.0e4 # years per orbital telescope it fields
-const ALIEN_LASER_YEARS:   float = 9.0e4   # years per orbital laser (aggressive systems only)
+const ALIEN_LASER_YEARS:   float = 9.0e4   # years per orbital laser (aggressive and unfriendly systems)
 const ALIEN_MISSILE_YEARS:   float = 4.0e4 # years per relativistic missile stockpiled (aggressive)
 const ALIEN_BERSERKER_YEARS: float = 1.5e5 # years per berserker seed stockpiled (aggressive)
 const INFRA_DETAIL_REACH:  float = 3.0     # telescope-power ÷ (this × ly) → 0..1 resolution
@@ -9974,6 +9975,8 @@ func refresh_star_map() -> void:
 	sidebar.star_map.set_cluster_aliens(calien)
 	sidebar.star_map.set_home_cluster_selectable(left_sol_cell)
 	sidebar.star_map.set_star_factions(_displayed_factions())
+	var species: Dictionary = _displayed_species()
+	sidebar.star_map.set_star_species(species, _species_names(species))
 	# In-flight weapon strikes (laser pulses + berserker swarms) with their progress.
 	#
 	# A salvo is ONE track.  Every round in it left the same year for the same star on the same
@@ -10097,23 +10100,60 @@ func _push_observation_range() -> void:
 ## Where the two disagree, DIPLOMATIC STANDING outranks alignment, at any distance.  Standing is
 ## something the player knows rather than something their telescopes have to resolve, so it is
 ## the one fact about a far-off neighbour that does not decay with range — an ally four hundred
-## light-years away is a friend on the map (blue), and a civilisation we are at war with is drawn
-## as hostile (red) whatever its temperament was before we shot at it.  That last case is not
+## light-years away is an ally on the map, and a civilisation we are at war with is drawn as
+## hostile (red) whatever its temperament was before we shot at it.  That last case is not
 ## hypothetical: a first strike ordered by doctrine sets "war" without ever revealing alignment,
 ## so such a system used to sit on the map as a peaceful blue or an unknown yellow while its
 ## missiles were already on their way.
+##
+## "allied" is the one value here that is not a temperament (Polities.TEMPERAMENTS): it is the
+## standing, shown as a state of its own.  A trading partner shows its temperament — a neutral
+## or an unfriendly civilisation trades too, and reads as what it is.  Its reply revealed that
+## temperament; a partner from before replies did so is assumed peaceful, as it always was.
 func _displayed_factions() -> Dictionary:
 	var out: Dictionary = {}
 	for star: String in star_factions:
 		if not _detected_aliens.has(star):
 			continue
 		match str(_diplo_status.get(star, "")):
-			"allied", "trading":
-				out[star] = "peaceful"
+			"allied":
+				out[star] = "allied"
 			"war":
 				out[star] = "aggressive"
+			"trading":
+				out[star] = str(star_factions[star]) if _known_alignments.has(star) else "peaceful"
 			_:
 				out[star] = str(star_factions[star]) if _known_alignments.has(star) else "unknown"
+	return out
+
+## The species at each detected alien system, for the star map's species view: star → race id.
+## A species is known the moment a system is detected — its government's name says whose it is —
+## so unlike the temperament there is no "unknown" here.  A human state that broke away is
+## humanity's, whatever its government: StarMapPanel.SPECIES_HUMAN.
+func _displayed_species() -> Dictionary:
+	var out: Dictionary = {}
+	for star: String in star_factions:
+		if not _detected_aliens.has(star):
+			continue
+		var f: Dictionary = _factions.get(str(star_polity.get(star, "")), {})
+		var rid: String = str(f.get("race_id", ""))
+		if str(f.get("race_name", "")) == AllegianceData.HUMAN_RACE:
+			rid = StarMapPanel.SPECIES_HUMAN
+		if rid != "":
+			out[star] = rid
+	return out
+
+## What each species in _displayed_species is called: race id → name.
+func _species_names(species: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	for star: String in species:
+		var rid: String = str(species[star])
+		if out.has(rid):
+			continue
+		if rid == StarMapPanel.SPECIES_HUMAN:
+			out[rid] = AllegianceData.HUMAN_RACE
+		else:
+			out[rid] = str((_races.get(rid, {}) as Dictionary).get("name", "?"))
 	return out
 
 ## Reveal a system's true alignment (called on first contact — a colony ship arriving).
@@ -10507,10 +10547,14 @@ func _alien_infra_at(star: String, obs_year: float) -> Dictionary:
 	var lasers: int = 0
 	var missiles: int = 0
 	var berserkers: int = 0
-	if str(star_factions.get(star, "peaceful")) == "aggressive":
-		# Only hostiles ring their world with weapons and manufacture an offensive arsenal;
-		# both grow steadily with the civilisation's age (their "crafting" over deep time).
+	var temper: String = str(star_factions.get(star, "peaceful"))
+	# Hostiles and the unfriendly ring their worlds with lasers; both grow steadily with the
+	# civilisation's age (their "crafting" over deep time).  An unfriendly system builds nothing
+	# else: the lasers are to be left alone with, and it only turns them on us once at war.
+	if Polities.fields_lasers(temper):
 		lasers = int(age / ALIEN_LASER_YEARS)
+	if temper == "aggressive":
+		# Only hostiles manufacture an offensive arsenal.
 		missiles = int(age / ALIEN_MISSILE_YEARS)
 		berserkers = int(age / ALIEN_BERSERKER_YEARS)
 		# Subtract the consumable munitions this system has already spent — lasers are reusable
@@ -11580,8 +11624,9 @@ func _resolve_own_colony_trade(m: Dictionary, star: String, world: String, where
 		"ship_%s_%d" % [star, year])
 
 
-## Apply a diplomatic reply.  Peaceful systems accept alliance/trade; aggressive ones rebuff
-## (and an overture to a hostile can turn it openly warlike).  Any contact reveals alignment.
+## Apply a diplomatic reply.  Peaceful systems accept alliance/trade, neutral ones trade and ally
+## only once trading, unfriendly ones decline both; aggressive ones rebuff (and an overture to a
+## hostile turns it openly warlike).  Any contact reveals alignment.
 func _resolve_message(star: String, kind: String) -> void:
 	if not star_factions.has(star):
 		return   # the system is gone
@@ -11595,30 +11640,47 @@ func _resolve_message(star: String, kind: String) -> void:
 			_announce("Reply from %s" % star,
 				"Contact established. Alignment resolved: %s." % align, "reply_%s_%d" % [star, year])
 		"ally":
-			# A peaceful system we have struck, or declared war on, is at war with us and will
-			# neither trade nor ally (doctrine.gd).  TradeData.assess already refuses a trade on
-			# the same status.
-			if align == "peaceful" and str(_diplo_status.get(star, "")) == "war":
-				_chronicle_known_at(star, "Reply from %s: alliance refused. Standing: at war." % star)
-				_announce("Reply from %s" % star,
-					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
-			elif align == "peaceful":
-				_diplo_status[star] = "allied"
-				_chronicle_known_at(star, "Reply from %s: alliance accepted." % star)
-				_announce("Reply from %s" % star, "%s accepts an alliance." % star, "reply_%s_%d" % [star, year])
-			else:
+			# Who accepts depends on temperament (Polities.TEMPERAMENTS): a peaceful system allies
+			# with anyone, a neutral one only with a civilisation it already trades with, an
+			# unfriendly one never — and a hostile one takes the overture as an opening and goes
+			# to war.  Any system we have struck, or declared war on, is at war with us and will
+			# neither trade nor ally (doctrine.gd); TradeData.assess refuses a trade on the same
+			# status.
+			var standing: String = str(_diplo_status.get(star, ""))
+			if align == "aggressive":
 				_diplo_status[star] = "war"
 				_chronicle_known_at(star, "Reply from %s: overture rebuffed. Standing: at war." % star)
 				_announce("Reply from %s" % star,
 					"%s rebuffs the overture and turns openly hostile." % star, "reply_%s_%d" % [star, year])
+			elif standing == "war":
+				_chronicle_known_at(star, "Reply from %s: alliance refused. Standing: at war." % star)
+				_announce("Reply from %s" % star,
+					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
+			elif align == "peaceful" or (align == "neutral" and standing == "trading"):
+				_diplo_status[star] = "allied"
+				_chronicle_known_at(star, "Reply from %s: alliance accepted." % star)
+				_announce("Reply from %s" % star, "%s accepts an alliance." % star, "reply_%s_%d" % [star, year])
+			else:
+				# Declined, not resented: the standing is what it was, or contact if there was none.
+				if standing == "":
+					_diplo_status[star] = "contact"
+				var why: String = "it takes no side with a civilisation it does not yet trade with" \
+					if align == "neutral" else "it allies with no one and wants only to be left alone"
+				_chronicle_known_at(star, "Reply from %s: alliance declined (%s). Standing: %s." % [
+					star, align, FactionIntel.standing_label(str(_diplo_status[star])).to_lower()])
+				_announce("Reply from %s" % star,
+					"%s declines the alliance: %s." % [star, why], "reply_%s_%d" % [star, year])
 		"trade":
 			# A fixed-cache trade message, from saves made before trade proposals existed (a
-			# proposal carries an "offer" and is resolved by _resolve_trade instead).
-			if align == "peaceful" and str(_diplo_status.get(star, "")) == "war":
+			# proposal carries an "offer" and is resolved by _resolve_trade instead).  A neutral
+			# system takes it as a peaceful one does; an unfriendly one wants better terms than a
+			# fixed cache, and refuses.
+			var trades: bool = align == "peaceful" or align == "neutral"
+			if trades and str(_diplo_status.get(star, "")) == "war":
 				_chronicle_known_at(star, "Reply from %s: trade refused. Standing: at war." % star)
 				_announce("Reply from %s" % star,
 					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
-			elif align == "peaceful":
+			elif trades:
 				if _diplo_status.get(star, "") != "allied":
 					_diplo_status[star] = "trading"
 				ResearchTree.resources["science"]  = float(ResearchTree.resources.get("science", 0.0)) + 5.0e12

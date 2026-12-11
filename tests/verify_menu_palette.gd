@@ -33,6 +33,8 @@ func check(ok: bool, msg: String) -> void:
 const DATA: Array = [
 	"allegiance.gd", "asteroid_belt.gd", "buildings.gd", "compound_data.gd", "disassembly.gd",
 	"events.gd", "init_planets.gd", "planet.gd", "politics_data.gd", "satellite.gd",
+	# A species' colour on the map's species view: which people it is, not window chrome.
+	"polities.gd",
 	"star_model.gd", "star_sky.gd", "stellar_evolution.gd", "stock_data.gd",
 	"timeline_events.gd",
 	# A view that is mostly a drawn sky: the stars, nebulae, galaxies and diplomatic states it

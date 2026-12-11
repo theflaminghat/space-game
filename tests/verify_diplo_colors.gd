@@ -3,8 +3,9 @@ extends SceneTree
 ## The star map colours a star by WHO IS THERE, and past STATUS_COLOR_LY (100 ly) that colour is
 ## all it says — so the colour has to be right for distant systems, which is every seeded
 ## civilisation in a fresh run.  Diplomatic standing is the one fact that does not decay with
-## range, so it outranks alignment: allies and trade partners are friendly blue at any distance,
-## and anyone we are at war with is hostile red even if we never confirmed what they were.
+## range, so it outranks alignment: allies are the allied cyan at any distance, and anyone we are
+## at war with is hostile red even if we never confirmed what they were.  A trade partner shows its
+## temperament, which its reply revealed.
 
 var fails := 0
 func check(ok: bool, msg: String) -> void:
@@ -63,19 +64,26 @@ func _run() -> void:
 	check(panel._status_color_of(false, "unknown") == panel.STATUS_COL_UNKNOWN,
 		"unknown maps to the yellow swatch")
 
-	# ── Allied: blue, with alignment still unconfirmed ──
+	# ── Allied: its own state, with alignment still unconfirmed ──
 	diplo[peaceful] = "allied"
 	disp = g._displayed_factions()
-	check(str(disp.get(peaceful, "")) == "peaceful", "an ally reads peaceful")
-	check(panel._status_color_of(false, str(disp[peaceful])) == panel.STATUS_COL_PEACEFUL,
-		"an ally is drawn in the friendly blue")
+	check(str(disp.get(peaceful, "")) == "allied", "an ally reads allied")
+	check(panel._status_color_of(false, str(disp[peaceful])) == panel.STATUS_COL_ALLIED,
+		"an ally is drawn in the allied cyan")
 	check(not known.has(peaceful),
 		"the ally's alignment was never revealed, so standing alone carried the colour")
 
-	# ── Trading: also blue ──
+	# ── Trading: its temperament — peaceful if never confirmed, as before replies revealed it ──
 	diplo[peaceful] = "trading"
 	disp = g._displayed_factions()
-	check(str(disp.get(peaceful, "")) == "peaceful", "a trade partner reads peaceful")
+	check(str(disp.get(peaceful, "")) == "peaceful", "an unconfirmed trade partner reads peaceful")
+	known[peaceful] = true
+	g.star_factions[peaceful] = "neutral"
+	disp = g._displayed_factions()
+	check(str(disp.get(peaceful, "")) == "neutral",
+		"a confirmed neutral trade partner reads neutral: '%s'" % disp.get(peaceful, ""))
+	g.star_factions[peaceful] = "peaceful"
+	known.erase(peaceful)
 
 	# ── War with a peaceful civilisation: red, not blue ──
 	# This is the case a first strike ordered by doctrine creates.
@@ -113,7 +121,7 @@ func _run() -> void:
 	g.refresh_star_map()
 	for _i in range(4): await process_frame
 	var pushed: Dictionary = panel.get("_factions")
-	check(str(pushed.get(peaceful, "")) == "peaceful",
+	check(str(pushed.get(peaceful, "")) == "allied",
 		"the colour reaches the star map through refresh_star_map")
 
 	print("FAILS: %d" % fails)

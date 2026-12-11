@@ -267,7 +267,7 @@ func _refresh() -> void:
 	var v: Dictionary = TradeData.assess(ov, rv, status, assumed, float(_ctx.get("capacity", 0.0)))
 	var lines: Array = []
 	if align == "unknown":
-		lines.append("[color=#ffd24a]Alignment unknown. A hostile civilisation refuses every proposal; the forecast below assumes a peaceful one.[/color]")
+		lines.append("[color=#ffd24a]Alignment unknown. A hostile civilisation refuses every proposal and neutral and unfriendly ones ask more; the forecast below assumes a peaceful one.[/color]")
 	match str(v["reason"]):
 		"hostile":
 			lines.append("[color=#f07366]Hostile civilisation: the proposal will be refused and the offered goods returned.[/color]")
@@ -278,11 +278,16 @@ func _refresh() -> void:
 				Units.format_si(rv, "J"), Units.format_si(float(_ctx.get("capacity", 0.0)), "J")])
 		"gift":
 			if ov > 0.0:
-				lines.append("[color=#74e08c]Nothing is requested: a gift. A peaceful civilisation accepts it.[/color]")
+				lines.append("[color=#74e08c]Nothing is requested: a gift. Any civilisation that is not hostile accepts it.[/color]")
 		"terms":
 			var ok: bool = bool(v["accept"])
-			lines.append("Offer is worth [b]%d %%[/b] of the request. At standing \"%s\" they accept at %d %% or more. [color=%s]%s[/color]" % [
+			# A neutral or unfriendly partner drives a harder bargain (TradeData.TEMPER_PREMIUM),
+			# and the line says so, or the figure would look like the standing's alone.
+			var who: String = "they" if not TradeData.TEMPER_PREMIUM.has(assumed) \
+				else ("an %s civilisation" if assumed == "unfriendly" else "a %s civilisation") % assumed
+			lines.append("Offer is worth [b]%d %%[/b] of the request. At standing \"%s\" %s accept%s at %d %% or more. [color=%s]%s[/color]" % [
 				int(round(float(v["ratio"]) * 100.0)), status if status != "" else "none",
+				who, "" if who == "they" else "s",
 				int(round(float(v["need"]) * 100.0)), "#74e08c" if ok else "#f07366",
 				"Likely accepted." if ok else "Likely refused."])
 	lines.append("[color=#9ea8bd]Value is embodied energy: what each good costs to produce. Offered goods leave %s's stores when the proposal is sent and return if it is refused; what is received arrives there with the reply. Energy above storage capacity is lost.[/color]" % _world_display())

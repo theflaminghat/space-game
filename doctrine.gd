@@ -52,9 +52,9 @@ static func mission_claims(id: String) -> bool:
 ## ── How this civilisation answers contact with another ──────────────────────
 ##
 ## The alien systems in the star map are a repeated game, not a scripted one: each has a true
-## alignment (aggressive or peaceful), each can strike, and each strike is observed.  A doctrine
-## is the player's standing rule for that game — the strategy they commit to in advance and
-## cannot quietly abandon the moment it costs something.
+## alignment (aggressive, unfriendly, neutral or peaceful), each can strike, and each strike is
+## observed.  A doctrine is the player's standing rule for that game — the strategy they commit
+## to in advance and cannot quietly abandon the moment it costs something.
 ##
 ## Every entry carries the same four levers:
 ##   provocation  – multiplier on how often hostiles choose to strike the player.  Posture is
