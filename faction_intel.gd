@@ -176,6 +176,7 @@ static func detail(pid: String, known: Dictionary, factions: Dictionary, star_po
 		# What a telescope sees left the system this long ago; a probe's report is current.
 		row["observed_ago"] = 0.0 if bool(row["probed"]) else float(row["dist"])
 		row["aligned"] = str(d.get("alignment", "unknown")) != "unknown"
+		row["punish"] = int(d.get("punish", -1))
 		rows.append(row)
 	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a["dist"]) < float(b["dist"]))
@@ -187,6 +188,13 @@ static func detail(pid: String, known: Dictionary, factions: Dictionary, star_po
 		var s: String = str(row["standing"])
 		if s != "":
 			standing[s] = int(standing.get(s, 0)) + 1
+	# Systems of it the alliance is pursuing, and the strikes sent so far (Game._punish_owed).
+	var punish_n: int = 0
+	var punish_strikes: int = 0
+	for row: Dictionary in rows:
+		if int(row["punish"]) >= 0:
+			punish_n += 1
+			punish_strikes += int(row["punish"])
 	var owed: int = 0
 	for star: String in grudges:
 		if str(star_polity.get(star, "")) == pid:
@@ -216,6 +224,8 @@ static func detail(pid: String, known: Dictionary, factions: Dictionary, star_po
 		"n": rows.size(),
 		"standing": standing,
 		"owed": owed,
+		"punish_n": punish_n,
+		"punish_strikes": punish_strikes,
 		"inbound": n_inbound,
 		"next_arrival": next_arrival,
 		"log": entries,

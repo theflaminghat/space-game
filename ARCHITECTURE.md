@@ -1439,6 +1439,55 @@ there is now answered for a target **before** anything is erased, so every weapo
 that year tells the same truth. `incoming_attacks` already accumulated into one event and was left
 alone.
 
+### Allies punish aggression
+
+The doctrine is the two-party game: who strikes, who answers. Allies are a third party. They punish
+an aggression against the alliance by striking the system responsible, and they keep striking until
+one strike gets through.
+
+**What counts.** `_record_aggression(src, what, against_us)` is called in two places:
+- `_launch_alien_attacks`: a system fires at a human world;
+- `_alien_wars`: an aggressor takes a system allied with us.
+
+A weapon fired at us counts only if we did not strike first. `_first_hostile`, keyed by government
+(polity id, or the star for one without), holds `"us"` or `"them"` from whichever side was first:
+- our missile, laser and berserker launches and a declaration of war call `_note_our_hostility`;
+- an alien launch sets `"them"`.
+
+The first entry is never overwritten, so answering them never makes us the aggressor, and their
+answer to us is not an aggression. Taking an ally counts whoever started it. The taken system also
+stops being an ally: the alliance was with the government that held it. Left in place, the standing
+made the conqueror an ally that would punish itself.
+
+**The account.** `_punish_owed[offender]` holds `{year, act, acts, attempts, next}`. It opens only
+while at least one ally stands (`_punishers_of`: allied with us, still inhabited, not the offender's
+own government). Further acts by the same system add to `acts` on the same account.
+
+**Who fires, and when.** `_apply_alliance_punishment` runs each year tick after `_apply_doctrine`.
+For each offender with no strike already in flight, the nearest ally that has seen the act fires one
+missile at `RKKV_BETA`. An ally has seen it when `year ≥ act year + distance`; until then nothing
+fires. The strike goes into `allied_strikes` as `{by, target, start_year, end_year}`.
+`allied_strikes` is kept apart from `interstellar_attacks` because these strikes are not ours: they
+can be stopped, and they land as the alliance's, not as an order the player gave. The list is
+bounded by `PUNISH_MAX_INFLIGHT`, and each pass acts on at most `PUNISH_PER_CALL` accounts.
+
+**Arrival.** `_check_allied_strikes` runs beside `_check_interstellar_attacks`. The target's lasers
+get one shot at each strike, `lasers / (lasers + PUNISH_DEFENCE_HALF)`, mirroring our Orbital
+Lasers against an incoming missile.
+- If the strike is stopped, the account stays open. `next` is set to the year word of the failure
+  reaches the ally that fired (arrival + the distance back), and the alliance tries again from then.
+- If it gets through, the system is wiped by `_wipe_system`, the same erase our own strikes use,
+  and the account closes.
+- An account also closes if the offender is removed some other way.
+
+The map draws allied strikes from the ally, in `STATUS_COL_ALLIED`. They are pushed through
+`set_attacks` with `kind = "allied"` and a `source`. The system's intel line and the Politics →
+Factions page show what is owed and how many strikes have been sent. All three dictionaries are
+saved; an older save starts with nothing owed.
+
+Not covered: the alliance does not punish *our* aggression. A first strike by the player against
+an ally's neighbour has no third-party cost yet.
+
 ### Automation runs on both clocks, and carries a hold
 
 Two faults that looked like one.

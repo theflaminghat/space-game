@@ -4099,6 +4099,11 @@ func _intel_block(star_name: String) -> String:
 	if diplo != "":
 		head += "  [%s]" % diplo
 	lines.append(head)
+	# Owed a punishment by the alliance (Game._punish_owed).
+	var punish: int = int(d.get("punish", -1))
+	if punish >= 0:
+		lines.append("Allied punishment pending: %s" % ("no strike yet" if punish == 0
+			else "%d strike%s so far" % [punish, "" if punish == 1 else "s"]))
 	lines.append("Known infrastructure%s:" % ("" if probed else " (light-delayed)"))
 	# What the view resolves is FactionIntel's to say, so this readout and the politics page's
 	# Factions tab state the same figures for the same system.
@@ -4909,28 +4914,41 @@ func _draw_berserker_swarm(from: Vector2, to: Vector2, progress: float, count: i
 
 ## Incoming relativistic missile: a faint red trajectory from the hostile source to the
 ## target, with a sharp bright head and a short trailing streak at the missile's progress.
-func _draw_incoming_missile(from: Vector2, to: Vector2, progress: float, count: int = 1) -> void:
+## `tint` recolours it — an allied strike is the same missile in the allied colour; the default
+## (alpha 0) is the hostile red.
+func _draw_incoming_missile(from: Vector2, to: Vector2, progress: float, count: int = 1,
+		tint: Color = Color(0, 0, 0, 0)) -> void:
 	var d := to - from
 	var total := d.length()
 	if total < 1.0:
 		return
 	var dir := d / total
+	var line_c := Color(1.0, 0.25, 0.22, 0.28)
+	var streak_c := Color(1.0, 0.35, 0.28, 0.95)
+	var glow_c := Color(1.0, 0.55, 0.35, 0.30)
+	var head_c := Color(1.0, 0.85, 0.60, 1.0)
+	var count_c := Color(1.0, 0.75, 0.55)
+	if tint.a > 0.0:
+		line_c = Color(tint, 0.28)
+		streak_c = Color(tint, 0.95)
+		glow_c = Color(tint, 0.30)
+		head_c = Color(tint.lerp(Color.WHITE, 0.6), 1.0)
+		count_c = tint.lerp(Color.WHITE, 0.3)
 	# Faint full trajectory so the player can trace where it's coming from — the part of it on
 	# the panel, as the other tracks are clipped.
 	var span: Array = []
 	if _clip_segment(from, to, 16.0, span):
-		draw_line(from + d * float(span[0]), from + d * float(span[1]),
-			Color(1.0, 0.25, 0.22, 0.28), 1.0, true)
+		draw_line(from + d * float(span[0]), from + d * float(span[1]), line_c, 1.0, true)
 	var p := clampf(progress, 0.0, 1.0)
 	var head := from + dir * (total * p)
 	if not _on_panel(head, 40.0):
 		return
 	# Bright leading streak (the missile), tapering back along its path.
 	var tail := head - dir * minf(26.0, total * p)
-	draw_line(tail, head, Color(1.0, 0.35, 0.28, 0.95), 2.5, true)
-	draw_circle(head, 4.5, Color(1.0, 0.55, 0.35, 0.30))
-	draw_circle(head, 2.4, Color(1.0, 0.85, 0.60, 1.0))
-	_draw_salvo_count(head, dir, count, Color(1.0, 0.75, 0.55))
+	draw_line(tail, head, streak_c, 2.5, true)
+	draw_circle(head, 4.5, glow_c)
+	draw_circle(head, 2.4, head_c)
+	_draw_salvo_count(head, dir, count, count_c)
 
 # ── Projection ────────────────────────────────────────────────────────────────
 
@@ -5748,6 +5766,13 @@ func _draw() -> void:
 		var adst := _project(_rel(apos[0]), b, center, px_per_unit)
 		var ap := _track_progress(atk)
 		var an: int = int(atk.get("count", 1))
+		# The alliance's, from the ally that fired it, in the allied colour.
+		if str(atk.get("kind", "")) == "allied":
+			var spos: Array = []
+			if _target_pos(str(atk.get("source", "")), spos):
+				_draw_incoming_missile(_project(_rel(spos[0]), b, center, px_per_unit), adst, ap, an,
+					STATUS_COL_ALLIED)
+			continue
 		match str(atk.get("kind", "")):
 			"laser":
 				_draw_laser_pulse(sol_px, adst, ap, float(atk.get("power", 1.0)), an)

@@ -256,6 +256,11 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "has_left_solar_system", "kind": BOOL, "default": false},
 	{"key": "diplo_status",     "prop": "_diplo_status", "kind": DICT_STR, "default": null},
 	{"key": "grudges",          "prop": "_grudges", "kind": DICT_INT, "default": null},
+	# Third-party punishment: what the alliance owes whom, its strikes in flight, and who struck
+	# first with each government.  An older save has none, and starts with nothing owed.
+	{"key": "punish_owed",      "prop": "_punish_owed", "kind": DICT_DICT, "default": null},
+	{"key": "allied_strikes",   "kind": ARRAY_DICT, "default": null},
+	{"key": "first_hostile",    "prop": "_first_hostile", "kind": DICT_STR, "default": null},
 	# The governments the player has seen, and what has passed with each.  An older save has
 	# neither; Game._migrate_faction_known lists its detected governments with empty records.
 	{"key": "faction_known",    "prop": "_faction_known", "kind": RAW_DICT, "default": null},

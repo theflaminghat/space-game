@@ -236,6 +236,13 @@ func _build_detail(rec: Dictionary) -> void:
 	if int(rec["owed"]) > 0:
 		_fact("Retaliation owed", "%d strike%s, under the contact doctrine" % [
 			int(rec["owed"]), "" if int(rec["owed"]) == 1 else "s"])
+	if int(rec.get("punish_n", 0)) > 0:
+		var pn: int = int(rec["punish_n"])
+		var ps: int = int(rec.get("punish_strikes", 0))
+		_fact("Allied punishment", "%d system%s to be punished for aggression against the alliance; %s" % [
+			pn, "" if pn == 1 else "s",
+			"no strike yet" if ps == 0 else "%d strike%s sent so far" % [ps, "" if ps == 1 else "s"]],
+			StarMapPanel.STATUS_COL_ALLIED)
 	if int(rec["inbound"]) > 0:
 		_fact("Inbound", "%d projectile%s from its systems. Next arrival: %s" % [
 			int(rec["inbound"]), "" if int(rec["inbound"]) == 1 else "s",

@@ -633,6 +633,23 @@ const WEAPON_DEFAULT_MAX: int = 1000000
 ## Systems that have struck the player and not yet been answered — the memory Tit for Tat and
 ## Grim Trigger both need.  star → attacks still owed a reply.
 var _grudges: Dictionary = {}
+## ── Third-party punishment ──
+## An aggression against the alliance — a weapon fired at a human world by a system that was not
+## answering one of ours, or an allied system taken by force — is punished by our allies, who
+## strike the system responsible until a strike gets through.  See _record_aggression.
+##
+## Offender star → {"year": of the act, "act": what it did, "acts": how many since, "attempts":
+## strikes launched at it so far, "next": the year the alliance can next fire — after a strike is
+## stopped, the year word of that reaches the ally that sent it}.  Saved.
+var _punish_owed: Dictionary = {}
+## The alliance's strikes in flight: [{by: the allied star that fired, target, start_year,
+## end_year}].  Kept apart from interstellar_attacks, which are ours: theirs can be stopped by the
+## target's lasers, and land as the alliance's, not as an order of ours.  Saved.
+var allied_strikes: Array = []
+## Who struck first between us and each government: polity id (the star, for one without) →
+## "us" | "them".  Set once, by the first weapon or declaration of war either way.  A government
+## we struck first is answering us when it fires, and an answer is not an aggression.  Saved.
+var _first_hostile: Dictionary = {}
 ## Stars carrying a communication relay built by a probe.  Every relay is another aperture
 ## listening from somewhere that is not here, so the network resolves faint signatures the
 ## home telescopes never would (see _telescope_power).
@@ -682,6 +699,14 @@ const DETERRENCE_STACK:     float = 0.82      # each extra unit of arsenal multi
 const DETERRENCE_FLOOR:     float = 0.02      # strongest possible deterrence — never fully stops attacks
 const MISSILE_DETER_WEIGHT: float = 0.25      # a stockpiled missile deters a quarter as much as a berserker
 const RKKV_BETA:            float = 0.95      # relativistic missile cruise speed (fraction of c)
+## Third-party punishment.  A punitive strike is one missile, and the target's lasers get a shot at
+## it the way our Orbital Lasers get one at an incoming missile: a system with this many lasers
+## stops half of them, more stop more (_allied_intercept_chance).
+const PUNISH_DEFENCE_HALF:  float = 4.0
+## At most this many allied strikes in flight, and this many accounts acted on per pass — the same
+## bounds every other flight list keeps, so a war-torn late game cannot grow them without limit.
+const PUNISH_MAX_INFLIGHT:  int   = 24
+const PUNISH_PER_CALL:      int   = 32
 const RKKV_HOME_SURVIVAL:   float = 0.10      # fraction of population that survives a Sol strike
 ## Anti-flood caps: bound the concurrent missiles (keeps the array + per-tick work small),
 ## the number of systems whose count feeds the launch rate (late-game spread fills the map),
@@ -3038,11 +3063,13 @@ func advance_day() -> void:
 			_check_lineage_transfers()
 			_check_interstellar_arrivals()
 			_check_interstellar_attacks()
+			_check_allied_strikes()
 			_process_aliens()
 			_update_regions()
 			_advance_front(1.0)
 			_check_incoming_attacks()
 			_apply_doctrine()
+			_apply_alliance_punishment()
 			_check_probe_arrivals()
 			_check_message_arrivals()
 			_check_asteroid_impact()
@@ -5534,11 +5561,13 @@ func _on_years_advanced_fast(_years_advanced: int) -> void:
 		_check_lineage_transfers()
 		_check_interstellar_arrivals()
 		_check_interstellar_attacks()
+		_check_allied_strikes()
 		_process_aliens()
 		_update_regions()
 		_advance_front(maxf(float(_years_advanced), 1.0))
 		_check_incoming_attacks()
 		_apply_doctrine()
+		_apply_alliance_punishment()
 		_check_probe_arrivals()
 		_check_message_arrivals()
 		_check_asteroid_impact()
@@ -10001,6 +10030,21 @@ func refresh_star_map() -> void:
 		atk.append({"target": tgt, "progress": p, "kind": kind,
 			"power": float(a.get("power", 1.0)), "count": 1,
 			"start_year": sy, "end_year": ey})
+	# The alliance's strikes, from the ally that fired each, grouped the same way.
+	for a in allied_strikes:
+		var asy: float = float(a.get("start_year", year))
+		var aey: float = float(a.get("end_year", year))
+		var aby: String = str(a.get("by", ""))
+		var atg: String = str(a.get("target", ""))
+		var akey: String = "allied|%s|%s|%.6f|%.6f" % [aby, atg, asy, aey]
+		if salvo.has(akey):
+			var ae: Dictionary = atk[int(salvo[akey])]
+			ae["count"] = int(ae["count"]) + 1
+			continue
+		salvo[akey] = atk.size()
+		atk.append({"target": atg, "source": aby, "kind": "allied", "count": 1,
+			"progress": 0.0 if aey <= asy else clampf((float(year) - asy) / (aey - asy), 0.0, 1.0),
+			"start_year": asy, "end_year": aey})
 	sidebar.star_map.set_attacks(atk)
 	# Incoming relativistic missiles: a red streak from the hostile source toward the target.
 	# Grouped the same way: a hostile volley on the same track is one track with a count.
@@ -10607,6 +10651,9 @@ func _alien_intel_for(star: String, tel: float, dist: float) -> Dictionary:
 		"diplo":      str(_diplo_status.get(star, "")),
 		"probed":     probed,
 		"dist":       dist,
+		# The alliance's strikes at it so far, or -1 when it owes nothing (_punish_owed).
+		"punish":     int((_punish_owed[star] as Dictionary).get("attempts", 0))
+			if _punish_owed.has(star) else -1,
 	}
 
 ## A player interstellar colony's infrastructure, grown deterministically from its founding year
@@ -10867,6 +10914,12 @@ func _alien_wars(dyears: float) -> void:
 		var loser: Dictionary = _factions.get(loser_pid, {})
 		var winner: Dictionary = _factions.get(src_pid, {})
 		_attach_star_to_polity(tgt, src_pid)
+		# An ally taken by force.  The alliance was with the government that held it, which no
+		# longer does — left in place, the standing made the conqueror's new system one of our
+		# allies, and a punisher of itself.  The taking is an aggression the rest punish.
+		if str(_diplo_status.get(tgt, "")) == "allied":
+			_diplo_status.erase(tgt)
+			_record_aggression(src, "took the allied system %s by force" % tgt, false)
 		# A conquered system is a damaged one: its development is set back, which also means its
 		# captured arsenal is not immediately turned on the next neighbour.
 		_alien_since[tgt] = minf(float(year),
@@ -11024,6 +11077,9 @@ func _launch_alien_attacks(dyears: float) -> void:
 			"source": src, "target": tgt, "kind": kind,
 			"start_year": float(year), "end_year": float(year) + dist / beta,
 		})
+		# Fired at us: an aggression the alliance punishes — unless we struck first.
+		_record_aggression(src, "fired %s at %s" % [FactionIntel.weapon_text(kind),
+			_body_display_name(tgt) if PLANET_TYPES.has(tgt) else tgt], true)
 		# Recorded whoever fired it — see _faction_log.
 		_chronicle(str(star_polity.get(src, "")), "%s launched at %s from %s. Arrival due: %s." % [
 			FactionIntel.weapon_text(kind),
@@ -11216,6 +11272,7 @@ func _on_laser_requested(star_name: String, power: float) -> void:
 		"target": star_name, "kind": "laser", "power": pw,
 		"start_year": float(year), "end_year": float(year) + dist,   # light speed: 1 ly/yr
 	})
+	_note_our_hostility(star_name)
 	_chronicle_known_at(star_name, "Laser pulse fired at %s. Impact due: %s." % [
 		star_name, FactionIntel.fmt_year(float(year) + dist)])
 	_announce("Laser Fired",
@@ -11253,6 +11310,7 @@ func _on_berserker_requested(star_name: String, gamma_max: float, accel: float, 
 		launched += 1
 	if launched == 0:
 		return
+	_note_our_hostility(star_name)
 	_chronicle_known_at(star_name, "%s launched at %s. Arrival due: %s." % [
 		FactionIntel.weapon_text("berserker", launched), star_name,
 		FactionIntel.fmt_year(float(year) + years)])
@@ -11302,6 +11360,7 @@ func _on_missile_requested(star_name: String, gamma_max: float, accel: float, co
 		launched += 1
 	if launched == 0:
 		return
+	_note_our_hostility(star_name)
 	_chronicle_known_at(star_name, "%s launched at %s. Impact due: %s." % [
 		FactionIntel.weapon_text("missile", launched), star_name,
 		FactionIntel.fmt_year(float(year) + years)])
@@ -11413,6 +11472,191 @@ func _apply_doctrine() -> void:
 			_diplo_status[star] = "war"
 			_chronicle_known_at(star, "Standing set to war with %s: first strike under %s." % [
 				star, str(DoctrineData.get_doctrine(contact_doctrine).get("name", contact_doctrine))])
+
+# ── Third-party punishment ────────────────────────────────────────────────────
+#
+# A norm is only as good as what happens to whoever breaks it, and the party wronged is not the
+# only one who can make something happen.  Our allies punish an aggression against the alliance —
+# against us, or against one of them — by striking the system that committed it, and keep striking
+# until a strike gets through.  The game the doctrine plays is two-sided; this is the third side.
+#
+# Everything here is light-delayed: an ally acts on an aggression once its light has reached them,
+# and learns its strike was stopped once that light has come back.  The nearest ally that has seen
+# the act is the one that fires, so a far-flung alliance answers slowly and a close one quickly.
+
+## The government a star belongs to, for who-struck-first: its polity, or the star itself.
+func _hostility_key(star: String) -> String:
+	var pid: String = str(star_polity.get(star, ""))
+	return pid if pid != "" else star
+
+## We fired on `star`, or declared war on it.  Recorded for its government, and only if nobody has
+## struck first yet: if it struck us first, ours is the answer and the record already says so.
+func _note_our_hostility(star: String) -> void:
+	if star == "" or is_cluster(star):
+		return
+	var k: String = _hostility_key(star)
+	if not _first_hostile.has(k):
+		_first_hostile[k] = "us"
+
+## Every system allied with us that still stands.
+func _allied_systems() -> Array:
+	var out: Array = []
+	for star: String in _diplo_status:
+		if str(_diplo_status[star]) == "allied" and star_factions.has(star):
+			out.append(star)
+	return out
+
+## The alliance, as far as `offender` is concerned: every ally (`allied`, from _allied_systems,
+## when the caller already has it) that is not of the offender's own government.  A government
+## does not punish itself.
+func _punishers_of(offender: String, allied: Variant = null) -> Array:
+	var opid: String = str(star_polity.get(offender, ""))
+	var out: Array = []
+	for star: String in (allied if allied != null else _allied_systems()):
+		if opid != "" and str(star_polity.get(star, "")) == opid:
+			continue
+		out.append(star)
+	return out
+
+## An aggression against the alliance: `src` did `what`.  `against_us` is a weapon fired at a human
+## world, and is only an aggression if we did not strike its government first — answering us is
+## not.  Taking an allied system is an aggression whoever struck whom.
+##
+## Opened only while there is an alliance to punish it; an account already open counts the act
+## and waits on the strike already owed.
+func _record_aggression(src: String, what: String, against_us: bool) -> void:
+	if src == "" or not star_factions.has(src):
+		return
+	if against_us:
+		var k: String = _hostility_key(src)
+		if str(_first_hostile.get(k, "them")) == "us":
+			return                          # we started it: this is its answer
+		_first_hostile[k] = "them"
+	if _punish_owed.has(src):
+		var rec: Dictionary = _punish_owed[src]
+		rec["acts"] = int(rec.get("acts", 1)) + 1
+		return
+	var allies: Array = _punishers_of(src)
+	if allies.is_empty():
+		return
+	_punish_owed[src] = {"year": float(year), "act": what, "acts": 1, "attempts": 0,
+		"next": float(year)}
+	_chronicle_known_at(src, "%s %s. The alliance will punish it." % [src, what])
+	_announce("The alliance will answer %s" % src,
+		"%s %s. Our allies (%d system%s) will strike it until it has been punished: each acts once the light of it reaches them, and the nearest to have seen it fires." % [
+			src, what, allies.size(), "" if allies.size() == 1 else "s"],
+		"punish_owed_%s_%d" % [src, year], {"star": src})
+
+## The chance the target's lasers stop one punitive strike.
+static func _allied_intercept_chance(lasers: int) -> float:
+	var l: float = maxf(float(lasers), 0.0)
+	return l / (l + PUNISH_DEFENCE_HALF)
+
+## Act on what is owed: for each offender not already under fire, the nearest ally that has seen
+## the act launches a strike at it.
+func _apply_alliance_punishment() -> void:
+	if game_over or _punish_owed.is_empty():
+		return
+	var under_fire: Dictionary = {}
+	for a: Dictionary in allied_strikes:
+		under_fire[str(a.get("target", ""))] = true
+	var acted: int = 0
+	var launched: bool = false
+	var allied: Array = _allied_systems()   # once: every account below is weighed against it
+	for off: String in _punish_owed.keys():
+		if not star_factions.has(off):
+			_close_punishment(off, "gone")   # removed by somebody else: there is nothing to punish
+			continue
+		if under_fire.has(off):
+			continue                        # the strike owed is on its way
+		var rec: Dictionary = _punish_owed[off]
+		if float(year) < float(rec.get("next", 0.0)):
+			continue                        # the last one was stopped, and they do not know yet
+		if allied_strikes.size() >= PUNISH_MAX_INFLIGHT or acted >= PUNISH_PER_CALL:
+			break
+		var opos: Vector3 = _star_pos(off)
+		var by: String = ""
+		var by_d: float = INF
+		for ally: String in _punishers_of(off, allied):
+			var d: float = opos.distance_to(_star_pos(ally))
+			if float(year) < float(rec.get("year", year)) + d:
+				continue                    # its light has not reached them yet
+			if d < by_d:
+				by = ally
+				by_d = d
+		if by == "":
+			continue                        # nobody has seen it yet, or the alliance is gone
+		acted += 1
+		var due: float = float(year) + by_d / RKKV_BETA
+		allied_strikes.append({"by": by, "target": off, "start_year": float(year), "end_year": due})
+		rec["attempts"] = int(rec.get("attempts", 0)) + 1
+		launched = true
+		_chronicle_known_at(off, "Allied strike launched at %s from %s, to punish it. Impact due: %s." % [
+			off, by, FactionIntel.fmt_year(due)])
+		_chronicle_known_at(by, "%s launched a strike at %s, to punish it for an aggression against the alliance." % [by, off])
+		_announce("Allied strike launched",
+			"%s fires on %s to punish it: %s %s. Impact in ~%s.%s" % [by, off, off,
+				str(rec.get("act", "attacked the alliance")), Units.format_si(due - float(year), "yr"),
+				"" if int(rec["attempts"]) == 1 else " Attempt %d." % int(rec["attempts"])],
+			"punish_launch_%s_%d" % [off, year], {"star": off})
+	if launched:
+		_star_map_changed()
+
+## Allied strikes arriving.  The target's lasers get one shot at each; one that gets through removes
+## the civilisation there and settles the account, one that is stopped leaves it open until the
+## sender learns of it — then the alliance tries again.
+func _check_allied_strikes() -> void:
+	if allied_strikes.is_empty():
+		return
+	var still: Array = []
+	var changed: bool = false
+	for a: Dictionary in allied_strikes:
+		var due: float = float(a.get("end_year", INF))
+		if float(year) < due:
+			still.append(a)
+			continue
+		changed = true
+		var t: String = str(a.get("target", ""))
+		var by: String = str(a.get("by", ""))
+		# Nobody there, or nobody owing: the account was settled while this was in flight, and
+		# whoever has settled the empty system since did nothing to the alliance.
+		if not star_factions.has(t) or not _punish_owed.has(t):
+			_close_punishment(t, "gone")
+			continue
+		var lasers: int = int(_alien_infra_at(t, due)["lasers"])
+		if _roll("allied_intercept", int(due), t.hash()) < _allied_intercept_chance(lasers):
+			var heard: float = due + _star_pos(t).distance_to(_star_pos(by))
+			if _punish_owed.has(t):
+				(_punish_owed[t] as Dictionary)["next"] = heard
+			_chronicle_known_at(t, "The allied strike from %s was stopped by the lasers at %s." % [by, t])
+			_announce("Allied strike stopped",
+				"The lasers at %s stop the strike from %s. The alliance will try again once word of it reaches %s, in ~%s." % [
+					t, by, by, Units.format_si(maxf(heard - float(year), 0.0), "yr")],
+				"punish_stopped_%s_%d" % [t, year], {"star": t})
+			continue
+		var what: String = str((_punish_owed.get(t, {}) as Dictionary).get("act", "attacked the alliance"))
+		_chronicle_known_at(t, "Allied strike from %s reached %s. Civilisation at %s removed: punished for an aggression against the alliance." % [by, t, t])
+		_wipe_system(t)
+		_close_punishment(t, "punished", by, what)
+	allied_strikes = still
+	if changed:
+		_star_map_changed()
+
+## Settle an account: `how` is "punished" (an allied strike from `by` got through) or "gone" (the
+## system was removed some other way, and there is no one left to punish).
+func _close_punishment(off: String, how: String, by: String = "", what: String = "") -> void:
+	if not _punish_owed.has(off):
+		return
+	var rec: Dictionary = _punish_owed[off]
+	_punish_owed.erase(off)
+	if how == "punished":
+		var n: int = int(rec.get("attempts", 1))
+		_announce("Punished: %s" % off,
+			"The allied strike from %s reaches %s, which %s. The civilisation there is gone and the alliance stands down%s." % [
+				by, off, what, "" if n <= 1 else ", after %d strikes" % n],
+			"punish_done_%s_%d" % [off, year], {"star": off})
+	else:
+		_chronicle_known_at(off, "The alliance stands down: nobody is left at %s to punish." % off)
 
 ## Seed a star with a crafted von Neumann Probe.  This replaces the old automation toggle: the
 ## fleet is no longer a switch you flip but an object you build, launch, and then cannot recall
@@ -11549,6 +11793,8 @@ func _on_message_requested(star_name: String, kind: String) -> void:
 		"target": star_name, "kind": kind,
 		"start_year": float(year), "end_year": float(year) + 2.0 * dist,   # there and back
 	})
+	if kind == "war":
+		_note_our_hostility(star_name)      # a declaration of war is striking first in words
 	_chronicle_known_at(star_name, "%s sent to %s. Reply due: %s." % [
 		str(MESSAGE_NAMES.get(kind, kind.capitalize())), star_name,
 		FactionIntel.fmt_year(float(year) + 2.0 * dist)])
@@ -11962,23 +12208,7 @@ func _check_interstellar_attacks() -> void:
 		if not defended.has(t):
 			defended[t] = star_factions.has(t)
 	for t: String in defended:
-		if star_factions.has(t):
-			# The system is now empty, and empty means COLONISABLE.  Remembered so a colony near
-			# it can be woken: everything nearby retired long ago, when this star was somebody
-			# else's and there was nowhere else to go.
-			_vn_freed.append(t)
-		star_factions.erase(t)        # the force there is wiped out
-		_diplo_status.erase(t)
-		_infra_probed.erase(t)
-		# And everything else recorded about who lived there, so a polity that later spreads into
-		# the empty system starts from nothing: no munitions spent by the dead to subtract from
-		# its arsenal, and no detection or alignment it has not earned.  star_polity is kept: it
-		# is the record that stops _seed_generated_factions bringing the dead civilisation back.
-		_alien_since.erase(t)
-		_alien_fired.erase(t)
-		_detected_aliens.erase(t)
-		_known_alignments.erase(t)
-		_grudges.erase(t)             # nothing left to answer
+		_wipe_system(t)
 
 	for g: Dictionary in landed:
 		var target: String = str(g["target"])
@@ -12017,6 +12247,27 @@ func _check_interstellar_attacks() -> void:
 					"lance" if many else "lances", target, outcome],
 				"laser_hit_%s_%d" % [target, year])
 	_star_map_changed()
+
+## A strike got through: the civilisation at `t` is gone, and everything recorded about it with it.
+## Ours and the alliance's alike land here.
+func _wipe_system(t: String) -> void:
+	if star_factions.has(t):
+		# The system is now empty, and empty means COLONISABLE.  Remembered so a colony near
+		# it can be woken: everything nearby retired long ago, when this star was somebody
+		# else's and there was nowhere else to go.
+		_vn_freed.append(t)
+	star_factions.erase(t)        # the force there is wiped out
+	_diplo_status.erase(t)
+	_infra_probed.erase(t)
+	# And everything else recorded about who lived there, so a polity that later spreads into
+	# the empty system starts from nothing: no munitions spent by the dead to subtract from
+	# its arsenal, and no detection or alignment it has not earned.  star_polity is kept: it
+	# is the record that stops _seed_generated_factions bringing the dead civilisation back.
+	_alien_since.erase(t)
+	_alien_fired.erase(t)
+	_detected_aliens.erase(t)
+	_known_alignments.erase(t)
+	_grudges.erase(t)             # nothing left to answer
 
 ## Hang the night sky on WorldRoot.
 ##
