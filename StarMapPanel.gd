@@ -2874,6 +2874,11 @@ func _build_action_dialog() -> void:
 
 	_action_dialog = PanelContainer.new()
 	_action_dialog.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	# Grown out from the centre both ways.  The preset is struck while the panel is still empty,
+	# so it pins the TOP-LEFT corner to the middle of the map and the content then grew right and
+	# down from there: the dialog hung half its width and height off centre.
+	_action_dialog.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_action_dialog.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_action_dialog.custom_minimum_size = Vector2(380, 0)
 	_action_dialog.mouse_filter = Control.MOUSE_FILTER_STOP
 	_dialog_backdrop.add_child(_action_dialog)
@@ -3101,6 +3106,8 @@ func _on_default_salvo_changed(v: float) -> void:
 func _build_weapon_picker() -> void:
 	_weapon_picker = PanelContainer.new()
 	_weapon_picker.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_weapon_picker.grow_horizontal = Control.GROW_DIRECTION_BOTH   # centred: see _build_action_dialog
+	_weapon_picker.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_weapon_picker.custom_minimum_size = Vector2(380, 0)
 	_weapon_picker.mouse_filter = Control.MOUSE_FILTER_STOP
 	_weapon_picker.hide()

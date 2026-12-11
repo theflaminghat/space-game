@@ -11,7 +11,7 @@ extends SceneTree
 ## ── What is checked ──
 ##
 ## ONE BUTTON. The action panel holds the Fire weapon button and none of the three weapons; they
-## are rows of the chooser it opens.  It is shut at a colony of ours, says "research" before any
+## are rows of the chooser it opens, which sits centred on the map, as does the dialog.  It is shut at a colony of ours, says "research" before any
 ## weapon is researched and "none ready" when nothing is stocked or built, and is open as soon as
 ## one weapon is.  It opens the chooser, titled with the system, over the same backdrop as the
 ## dialog, which a click outside closes.  A row opens that weapon's dialog at the chooser's own
@@ -93,6 +93,11 @@ func _run() -> void:
 	check(not sm._missile_btn.disabled and sm._missile_btn.text.contains("10 in stock"),
 		"missiles are offered with their stock: '%s'" % sm._missile_btn.text)
 	check(sm._laser_btn.disabled, "the laser is not, with none built: '%s'" % sm._laser_btn.text)
+	for _i in range(3): await process_frame
+	var mid: Vector2 = sm._dialog_backdrop.get_global_rect().get_center()
+	var pk: Rect2 = sm._weapon_picker.get_global_rect()
+	check(pk.size.x > 0.0 and pk.get_center().distance_to(mid) < 1.0,
+		"centred on the map: %s against %s" % [str(pk.get_center()), str(mid)])
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
 	click.pressed = true
@@ -107,6 +112,10 @@ func _run() -> void:
 	check(sm._action_dialog.visible and not sm._weapon_picker.visible and sm._dlg_kind == "missile",
 		"choosing missiles opens the missile dialog in its place")
 	check(sm._dlg_target == tgt, "aimed at the chooser's target, not the new selection: '%s'" % sm._dlg_target)
+	for _i in range(3): await process_frame
+	var dr: Rect2 = sm._action_dialog.get_global_rect()
+	check(dr.size.x > 0.0 and dr.get_center().distance_to(sm._dialog_backdrop.get_global_rect().get_center()) < 1.0,
+		"and that is centred too: %s" % str(dr.get_center()))
 	check(sm._dlg_default_row.visible and sm._dlg_count_row.visible, "with a number and a default")
 	check(int(sm._dlg_count.value) == 1 and int(sm._dlg_default.value) == 1,
 		"both starting at one: %d / %d" % [int(sm._dlg_count.value), int(sm._dlg_default.value)])
