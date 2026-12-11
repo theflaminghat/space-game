@@ -66,10 +66,11 @@ const MODELS := [
 	},
 	{
 		"type": "Core Mixing Array", "kind": "core_mixer",
-		"model": "res://models/orbital_core_mixer.glb",
-		"texture": "res://models/orbital_core_mixer_albedo.png",
-		# A bundle of lances hung below a shield: it reaches along the radial axis, inward.
+		"model": "res://stellar_mixing_array.glb", "texture": "", "own": true,
+		# Six lances through a sunshade, a hydrogen tank and two fins behind it: it reaches along
+		# the radial axis, lances at the star.
 		"y_is": "long",
+		"tip": ["White", 1, "its tank and fins trail outward, in the shade's shadow"],
 	},
 	{
 		"type": "Microwave Uplink", "kind": "uplink",
@@ -115,10 +116,10 @@ const MODELS := [
 	},
 	{
 		"type": "Orbital Rectenna", "kind": "rectenna",
-		"model": "res://models/orbital_rectenna.glb",
-		"texture": "res://models/orbital_rectenna_albedo.png",
-		# A canted collector dish: wider across than deep.
+		"model": "res://orbital_rectenna.glb", "texture": "", "own": true,
+		# A hexagonal receiving face on a short boom: wider across than deep.
 		"y_is": "shallow",
+		"tip": ["White", 1, "its receiving face looks out, its output boom at the body it powers"],
 	},
 	{
 		"type": "Orbital Ring Store", "kind": "ring_store",
@@ -180,9 +181,10 @@ const MODELS := [
 	},
 	{
 		"type": "Thermal Radiator", "kind": "thermal",
-		"model": "res://models/orbital_thermal_radiator.glb",
-		"texture": "res://models/orbital_thermal_radiator_albedo.png",
-		"y_is": "flat",
+		"model": "res://thermal_radiator.glb", "texture": "", "own": true,
+		# A sunshade with four fins trailing behind it: it runs along the radial axis.
+		"y_is": "long",
+		"tip": ["White", 1, "its fins trail outward, in the sunshade's shadow"],
 	},
 ]
 

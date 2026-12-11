@@ -2023,15 +2023,18 @@ arriving at a much bigger number because its lanes are half a world unit apart.
 
 Most lane models are `tools/build_models.sh` output: one surface, no material, UV-unwrapped,
 authored to the band's conventions, and coloured by a baked albedo map the lane lays over them as
-`material_override`. Seven are not: the Space Telescope, Orbital Laser, Orbital Vault, Orbital
-Battery, Orbital Habitat, Orbital Compute Core and Star Lifter come straight from Blender
+`material_override`. Ten are not: the Space Telescope, Orbital Laser, Orbital Vault, Orbital
+Battery, Orbital Habitat, Orbital Compute Core, Star Lifter, Core Mixing Array, Thermal Radiator
+and Orbital Rectenna come straight from Blender
 (`build_*.py` and the `.glb` files in the project root) as several objects with flat named
 materials — gold foil, blue cells, white tankage — in metres, each pointed as suited it.
 
 They are listed in `Planet.LANE_MODEL_IMPORT`, and `_merge_model()` turns them into lane meshes on
 load: every object merged into one mesh with a surface per material; turned so the axis that
 belongs radially outward is +Y (the laser's barrel looks out, the telescope's tube reaches out,
-the lifter's funnel points at the body it orbits); centred; and scaled to 0.3 units on its longest
+the lifter's funnel points at the body it orbits, and so do the core mixer's lances and the
+thermal radiator's sunshade, which face the star with everything else trailing in their shadow;
+the rectenna's receiving face looks out and its output boom points at the body it powers); centred; and scaled to 0.3 units on its longest
 side, the size the band's own models are authored at. Two effect meshes are left out — the
 laser's beam and the lifter's plasma stream, drawn as if permanently firing — and emission is
 stripped from every material, because everything is lit by the sun. The lane lays no override
@@ -2047,7 +2050,10 @@ at the ground. So it is turned the other way, the tube reaching out and the door
 
 Since lanes size a model by its longest dimension, these read smaller than the compact old
 hulls: the compute core's solar wings are four times its module stack. `verify_lane_models`
-holds both kinds to their contracts, including which way the laser and the lifter face.
+holds both kinds to their contracts, including which way the laser, the lifter, the mixer, the
+radiator and the rectenna face. The three older build-script models those last three replaced
+(`models/orbital_core_mixer.glb`, `orbital_thermal_radiator.glb`, `orbital_rectenna.glb` and their
+maps) are no longer loaded by anything.
 
 ### Orbital structures are right-handed
 

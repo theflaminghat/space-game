@@ -158,15 +158,14 @@ const INFRA_LANES := [
 	{"type": "Orbital Laser",         "order": 3, "color": Color(1.00, 0.45, 0.40), "mesh": "laser"},
 	{"type": "Space Telescope",       "order": 5, "color": Color(0.60, 0.85, 1.00), "mesh": "telescope"},
 	{"type": "Thermal Radiator",      "order": 6, "color": Color(0.95, 0.75, 0.40),
-		"mesh": "thermal", "ground": true,
-		"texture": "res://models/orbital_thermal_radiator_albedo.png"},
+		"mesh": "thermal", "ground": true},
 	{"type": "Orbital Vault",         "order": 7, "color": Color(0.72, 0.74, 0.80), "mesh": "depot"},
 	{"type": "Orbital Battery",       "order": 8, "color": Color(0.50, 0.95, 0.62), "mesh": "battery"},
 	# Power link: receiving and transmitting apertures.
 	{"type": "Microwave Uplink",      "order": 9, "color": Color(0.55, 0.80, 0.95),
 		"mesh": "uplink", "texture": "res://models/orbital_uplink_albedo.png"},
 	{"type": "Orbital Rectenna",      "order": 10, "color": Color(0.45, 0.75, 1.00),
-		"mesh": "rectenna", "texture": "res://models/orbital_rectenna_albedo.png"},
+		"mesh": "rectenna"},
 	{"type": "Power Relay Satellite", "order": 11, "color": Color(0.70, 0.70, 1.00),
 		"mesh": "relay", "texture": "res://models/orbital_relay_sat_albedo.png"},
 	{"type": "Orbital Power Grid",    "order": 12, "color": Color(0.60, 0.72, 1.00),
@@ -197,7 +196,7 @@ const INFRA_LANES := [
 	{"type": "Sunshade Constellation","order": 2, "color": Color(0.70, 0.78, 0.95),
 		"mesh": "sunshade", "texture": "res://models/orbital_sunshade_albedo.png"},
 	{"type": "Core Mixing Array",     "order": 0, "color": Color(0.95, 0.60, 0.95),
-		"mesh": "core_mixer", "texture": "res://models/orbital_core_mixer_albedo.png"},
+		"mesh": "core_mixer"},
 	# The Shkadov Mirror has NO LANE.  There is one of it, it does not orbit, and it stands at
 	# the photosphere rather than out in the band — see "The Shkadov mirror" below.
 ]
@@ -1249,7 +1248,7 @@ func _infra_mesh(kind: String) -> Mesh:
 const LANE_MODELS := {
 	"battery": "res://orbital_battery.glb",
 	"compute_core": "res://orbital_compute_core.glb",
-	"core_mixer": "res://models/orbital_core_mixer.glb",
+	"core_mixer": "res://stellar_mixing_array.glb",
 	"depot":   "res://orbital_depot.glb",
 	"grid":    "res://models/orbital_power_grid.glb",
 	"habitat": "res://orbital_habitat.glb",
@@ -1257,14 +1256,14 @@ const LANE_MODELS := {
 	"lifter":  "res://stellar_lifter.glb",
 	"radiator": "res://models/orbital_radiator_array.glb",
 	"rect_grid": "res://models/orbital_rectenna_grid.glb",
-	"rectenna": "res://models/orbital_rectenna.glb",
+	"rectenna": "res://orbital_rectenna.glb",
 	"relay":   "res://models/orbital_relay_sat.glb",
 	"ring_store": "res://models/orbital_ring_store.glb",
 	"sc_ring": "res://models/orbital_storage_ring.glb",
 	"station": "res://models/orbital_construction_station.glb",
 	"sunshade": "res://models/orbital_sunshade.glb",
 	"swarm_relay": "res://models/orbital_swarm_relay.glb",
-	"thermal": "res://models/orbital_thermal_radiator.glb",
+	"thermal": "res://thermal_radiator.glb",
 	"telescope": "res://chandra_lowpoly.glb",
 	"uplink":  "res://models/orbital_uplink.glb",
 }
@@ -1283,6 +1282,11 @@ const LANE_MODELS := {
 ##   up    the axis of the model, as exported, that goes radially outward.  The laser's barrel
 ##         looks out; the lifter's funnel points at the star, so its outward axis is the one
 ##         opposite it; and the telescope's tube reaches out, so it is turned the same way.
+##         The core mixer's lances and the thermal radiator's sunshade face the star (+X) with
+##         everything else trailing in the shade's shadow, so they turn like the lifter: shade
+##         to the body, fins out.  The rectenna's receiving face is +X too, but a rectenna
+##         catches what is beamed at it from the sky and hands it down, so its face looks out
+##         and its output node points at the body it powers.
 ##         Chandra's aperture is at the door end (+X), but its long thin tube is what reads as
 ##         where it points, and with the door out it looked aimed at the planet.
 ##   drop  objects left out: the laser's beam and the lifter's plasma stream are effects shown
@@ -1298,6 +1302,9 @@ const LANE_MODEL_IMPORT := {
 	"lifter":       {"up": Vector3.LEFT, "drop": ["PlasmaStream"]},
 	"battery":      {"up": Vector3.UP},
 	"compute_core": {"up": Vector3.UP},
+	"core_mixer":   {"up": Vector3.LEFT},
+	"thermal":      {"up": Vector3.LEFT},
+	"rectenna":     {"up": Vector3.RIGHT},
 }
 ## The longest dimension a LANE_MODEL_IMPORT model is baked to: the size the band's own models
 ## were authored at, so every lane model reaches infra_model_norm() at the same scale.
