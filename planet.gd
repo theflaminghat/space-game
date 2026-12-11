@@ -781,6 +781,22 @@ func engulf() -> void:
 	if _rings:       _rings.visible        = false
 	set_process(false)                   # no more orbit / moon / infra updates for a dead world
 
+## Whether this body's own orbit is drawn at the current speed: whenever the system's is, and for
+## a gas giant past that for as long as its year is long enough to follow
+## (SolarSystem.giant_orbit_resolvable).  Only the body itself: its lanes, satellites and the
+## rest of the system still go by solar_system_active.
+func orbit_drawn() -> bool:
+	if SolarSystem.solar_system_active:
+		return true
+	if type != Type.GAS_GIANT or not _use_kepler or _mean_motion_rad_per_day <= 0.0 or _engulfed:
+		return false
+	return SolarSystem.giant_orbit_resolvable(TAU / _mean_motion_rad_per_day)
+
+## What _sync_visibility last applied, so _process can tell when a giant crosses its own cutoff:
+## the speed moving between two rungs past 100x does not flip solar_system_active, so nothing
+## else would announce it.
+var _orbit_drawn_state: bool = true
+
 func _sync_visibility() -> void:
 	# Before the early returns below: the STAR takes one, and solar orbit is where most of this
 	# infrastructure actually is.
@@ -794,14 +810,23 @@ func _sync_visibility() -> void:
 		visible = true
 		return
 	# Body shows during normal sim, or whenever paused so the player can inspect it.
-	var body_on := SolarSystem.solar_system_active or SolarSystem.paused or SolarSystem.ui_paused
+	var drawn: bool = orbit_drawn()
+	var was_drawn: bool = _orbit_drawn_state
+	_orbit_drawn_state = drawn
+	var body_on := drawn or SolarSystem.paused or SolarSystem.ui_paused
 	visible = body_on
 	# When motion is frozen (past the orbit-freeze cutoff) the body normally holds
 	# its last position.  If we're showing it because the player paused, snap it to
 	# its true position at the snap year (chosen by Game so the viewed planet keeps
 	# its place and the rest fall into their correct relative positions).
-	if body_on and not SolarSystem.solar_system_active:
+	if body_on and not drawn:
 		_snap_to_year(SolarSystem.snap_year)
+	# A giant taking up its own orbit again while the rest of the system is still a blur — the
+	# speed dropped back under its cutoff, not under the system's — takes up the calendar's date
+	# rather than the spot it froze at, as every body does when the system comes back
+	# (Game._on_orbits_toggled).
+	elif drawn and not was_drawn and not SolarSystem.solar_system_active:
+		_snap_to_year(_date_now())
 	# Orbit lines stay drawn even past the freeze cutoff (when the planet bodies
 	# are hidden), so the system's layout remains legible.
 	if _orbit_line:
@@ -811,6 +836,13 @@ func _sync_visibility() -> void:
 	# band whipping round its orbit too fast to resolve.
 	if _blur_torus:
 		_blur_torus.visible = not body_on
+
+## Today's fractional date, from Game where there is one.
+func _date_now() -> float:
+	var game: Node = get_tree().current_scene if is_inside_tree() else null
+	if game != null and game.has_method("year_continuous"):
+		return float(game.year_continuous())
+	return float(SolarSystem.current_year)
 
 ## Place the planet at the true Keplerian position it would occupy at year `y`.
 ## A body's mean anomaly advances by one full revolution every a^1.5 years
@@ -896,7 +928,13 @@ func _process(delta: float) -> void:
 			_sun_last_year = cur_year
 			_update_sun_appearance(cur_year)
 
-	if not SolarSystem.solar_system_active:
+	# A giant's own cutoff is crossed between two rungs past 100x, which flips nothing else.
+	if type == Type.GAS_GIANT:
+		if orbit_drawn() != _orbit_drawn_state:
+			_sync_visibility()
+		if not _orbit_drawn_state:
+			return
+	elif not SolarSystem.solar_system_active:
 		return
 	if SolarSystem.ui_paused or SolarSystem.paused:
 		return

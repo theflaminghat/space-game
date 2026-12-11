@@ -19,6 +19,18 @@ const TIMESCALE_BASE: float = 0.25
 ## and never restored the bodies when the run slowed back down.
 const ORBIT_BLUR_ABOVE_MULT: float = 100.0
 
+## The quickest a gas giant's year may go by, in real seconds, and the giant still be drawn past
+## ORBIT_BLUR_ABOVE_MULT.
+##
+## One cutoff for the whole system blurred the giants with the inner planets, though their years
+## are twelve to a hundred and sixty-five times Earth's: at 1 000x Jupiter goes round in a second
+## and Neptune in fifteen, which the eye follows perfectly well.  Half a second is about thirty
+## frames an orbit, twelve degrees a frame — still a planet going round rather than a strobe.  So
+## at 1 000x all four giants are drawn, at 10 000x Jupiter (0.11 s) and Saturn (0.27 s) blur while
+## Uranus (0.77 s) and Neptune (1.5 s) hold, and past that every one of them is a ring.  The rocky
+## worlds never pass it on the ladder (Mars at 1 000x is 0.17 s), so they blur with the cutoff.
+const GIANT_ORBIT_MIN_SECONDS: float = 0.5
+
 ## Real seconds per game-day.  Assigning it re-derives whether orbits are still worth drawing,
 ## so no caller has to remember to — including one that sets it directly rather than through the
 ## speed ladder.
@@ -455,6 +467,12 @@ func speed_multiplier() -> float:
 ## the float division above, so the rung that IS 100x is never judged to be 100.000001x.
 func orbits_resolvable() -> bool:
 	return speed_multiplier() <= ORBIT_BLUR_ABOVE_MULT * 1.001
+
+
+## Whether a giant whose year is `period_days` game-days long is still drawn: whenever the system
+## is, and past the cutoff for as long as its own year takes GIANT_ORBIT_MIN_SECONDS.
+func giant_orbit_resolvable(period_days: float) -> bool:
+	return solar_system_active or period_days * seconds_per_day >= GIANT_ORBIT_MIN_SECONDS
 
 
 ## Re-derive the orbit rendering state from the current speed.  Fires active_changed when it

@@ -253,6 +253,18 @@ Three things make this reliable, and all three were bugs first:
   super-linear function of the date so "late" and "fast" were the same thing. It was also one-way:
   once a run passed the year, the bodies never came back however far it slowed down.
 
+**The gas giants have their own cutoff.** One threshold for the whole system blurred them with the
+inner planets, though their years are 12 to 165 of Earth's: at 1 000× Jupiter goes round in a
+second and Neptune in fifteen. `Planet.orbit_drawn()` keeps a giant drawn past the system's cutoff
+for as long as its own year takes `SolarSystem.GIANT_ORBIT_MIN_SECONDS` (0.5 s, about thirty
+frames an orbit) of real time — all four at 1 000×, Uranus and Neptune at 10 000×, none past that.
+Only the body and its moons and rings: its lanes and satellites still go by `solar_system_active`.
+Moving between two rungs past 100× flips nothing global, so each giant compares `orbit_drawn()`
+with what it last applied every frame, and one that comes back while the system is still a blur
+takes up today's date (`_date_now`, Game's `year_continuous`), as every body does when the system
+comes back. The rocky worlds never pass it on the ladder (Mars at 1 000× is 0.17 s), and the
+belt's hub keeps its own rules, so the cutoff is for giants only.
+
 **The ring is lit like the planet it smears, and only its near surface is seen.** It was an
 unlit tube drawn from both sides at 0.06 each: one flat tint all round, with the far wall of the
 tube always showing through the near one, and edge-on the far stretch of the ring through the

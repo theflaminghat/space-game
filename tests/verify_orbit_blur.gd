@@ -1,7 +1,8 @@
 extends SceneTree
 
 ## Above SolarSystem.ORBIT_BLUR_ABOVE_MULT the bodies stop being drawn individually and each
-## orbit shows a blurred ring instead.
+## orbit shows a blurred ring instead — except a gas giant, which holds on until its own year takes
+## under SolarSystem.GIANT_ORBIT_MIN_SECONDS of real time, and comes back at today's date.
 ##
 ## The cutoff used to be a YEAR (ORBIT_FREEZE_YEAR, 1 000 000), from when the timescale was a
 ## fixed super-linear function of the date so "late" and "fast" meant the same thing. They do not
@@ -13,6 +14,13 @@ func check(ok: bool, msg: String) -> void:
 	if not ok:
 		fails += 1
 		print("FAIL: ", msg)
+
+## The ladder rung at `mult`.
+func _tier(g: Node, mult: float) -> int:
+	for i in range(g.SPEED_TIERS.size()):
+		if is_equal_approx(float(g.SPEED_TIERS[i]["mult"]), mult):
+			return i
+	return 0
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -58,6 +66,79 @@ func _run() -> void:
 			"%sx body visible=%s (wanted %s)" % [str(mult), str(earth.visible), str(want_bodies)])
 		check(torus.visible == (not want_bodies),
 			"%sx blur ring visible=%s (wanted %s)" % [str(mult), str(torus.visible), str(not want_bodies)])
+
+	# ── The giants hold on longer ──
+	# Their years are long enough to follow well past the cutoff: each blurs only once its own
+	# orbit takes under GIANT_ORBIT_MIN_SECONDS.  At 1 000x all four are drawn and Mars is not;
+	# at 10 000x Jupiter and Saturn blur and Uranus and Neptune hold; past that, all are rings.
+	var want: Dictionary = {
+		1000.0: {"mars": false, "jupiter": true, "saturn": true, "uranus": true, "neptune": true},
+		10000.0: {"mars": false, "jupiter": false, "saturn": false, "uranus": true, "neptune": true},
+		100000.0: {"mars": false, "jupiter": false, "saturn": false, "uranus": false, "neptune": false},
+	}
+	for i in range(g.SPEED_TIERS.size()):
+		var tm: float = float(g.SPEED_TIERS[i]["mult"])
+		if not want.has(tm):
+			continue
+		g.set_speed_tier(i)
+		for _k in range(2):
+			ss.paused = false
+			ss.ui_paused = false
+			for _j in range(3): await process_frame
+		if ss.paused or ss.ui_paused:
+			continue
+		check(not ss.solar_system_active, "%sx is past the system's cutoff" % str(tm))
+		for nm: String in want[tm]:
+			var body: Node3D = g.get_node("WorldRoot/Planets/" + nm)
+			var ring: Node3D = g.get_node("WorldRoot/Planets/%s_blur_torus" % nm)
+			var on: bool = bool(want[tm][nm])
+			check(body.visible == on and ring.visible == (not on),
+				"%sx: %s %s (body %s, ring %s)" % [str(tm), nm, "drawn" if on else "a ring",
+					str(body.visible), str(ring.visible)])
+	var jupiter: Node3D = g.get_node("WorldRoot/Planets/jupiter")
+	var uranus: Node3D = g.get_node("WorldRoot/Planets/uranus")
+	var mars: Node3D = g.get_node("WorldRoot/Planets/mars")
+	# A giant that is drawn goes round; a body that is a ring holds still.
+	g.set_speed_tier(_tier(g, 1000.0))
+	for _k in range(2):
+		ss.paused = false
+		ss.ui_paused = false
+		for _j in range(3): await process_frame
+	var j0: float = jupiter._mean_anomaly_rad
+	var m0: float = mars._mean_anomaly_rad
+	for _j in range(5): await process_frame
+	if not (ss.paused or ss.ui_paused):
+		check(not is_equal_approx(jupiter._mean_anomaly_rad, j0), "at 1 000x Jupiter goes round")
+		check(is_equal_approx(mars._mean_anomaly_rad, m0), "and Mars, a ring, holds")
+	# Dropping back under a giant's own cutoff, with the system still a blur: it takes up the
+	# calendar's date, not the place it froze at.
+	g.set_speed_tier(_tier(g, 100000.0))
+	for _k in range(2):
+		ss.paused = false
+		ss.ui_paused = false
+		for _j in range(3): await process_frame
+	uranus._mean_anomaly_rad = fposmod(uranus._mean_anomaly_rad + 2.0, TAU)   # frozen somewhere else
+	g.set_speed_tier(_tier(g, 10000.0))
+	ss.paused = false
+	ss.ui_paused = false
+	await process_frame
+	var y: float = g.year_continuous()
+	var a_u: float = uranus._semi_major_axis_au
+	var due: float = fposmod(uranus._mean_anomaly_epoch
+		+ (y - float(uranus.GAME_EPOCH_YEAR)) * TAU / pow(a_u, 1.5), TAU)
+	var off: float = absf(angle_difference(uranus._mean_anomaly_rad, due))
+	# It was put 2 rad from where it should be.  A frame at 10 000x is a couple of game-years,
+	# about a tenth of a radian of Uranus's orbit, so anything inside 0.3 is the date, not the spot.
+	check(uranus.visible and off < 0.3,
+		"slowing to 10 000x brings Uranus back at today's date: %.4f rad off" % off)
+	# Paused, everything shows whatever its own cutoff.
+	ss.paused = true
+	for _j in range(3): await process_frame
+	check(jupiter.visible and mars.visible and uranus.visible, "pausing at 10 000x shows them all")
+	ss.paused = false
+	for _j in range(3): await process_frame
+	if not ss.ui_paused:
+		check(not jupiter.visible and uranus.visible, "and unpausing puts Jupiter back in its ring")
 
 	# ── It goes BOTH ways ──
 	# The old year trigger never restored anything; this is the half that was missing.
