@@ -33,8 +33,8 @@ Everything else falls into four groups:
   `planet_data.gd`, `compound_data.gd`, `missions.gd`, `ResearchTreeData.gd`, `politics_data.gd`,
   `doctrine.gd`, `unlocks.gd`, `trade_data.gd`, `star_model.gd`, `polities.gd`, `star_chunks.gd`,
   `wiki_data.gd`.
-- **Scene scripts** — `planet.gd`, `asteroid_belt.gd`, `satellite.gd`, `camera_pivot.gd`,
-  `init_planets.gd`, `body_picker.gd`.
+- **Scene scripts** — `planet.gd`, `asteroid_belt.gd`, `kuiper_belt.gd`, `satellite.gd`,
+  `camera_pivot.gd`, `init_planets.gd`, `body_picker.gd`.
 - **Panels** — one script per screen: `BuildPanel`, `LaunchPanel`, `StarMapPanel`,
   `ProductionPanel`, `AutomationPanel`, `PlanetInfoPage`, `InventoryPage`, `ExtractionPage`,
   and the rest.
@@ -838,15 +838,44 @@ branch on, which defaults alone can never express.
 
 `planet.gd` draws and moves each body: Kepler orbits, cosmetic moons, rings, orbit lines, and
 `INFRA_LANES` — one ring per orbital structure type, with the instance count polled from the
-roster. `asteroid_belt.gd` extends it. `init_planets.gd` draws the Dyson swarm.
+roster. `asteroid_belt.gd` extends it, and `kuiper_belt.gd` extends that. `init_planets.gd` adds
+both belts and draws the Dyson swarm.
 
-**The belt thins as it is mined.** `Game.belt_remaining_fraction()` is what is left of its one
-mineable layer, by mass. The belt draws that share of its 160 rocks (`_sync_rock_count`, polled
-twice a second), and `impact_rate_mult()` — the comets' tenth plus the belt's nine tenths times
-that share — divides the span the gap to the next major impact is rolled in
-(`_impact_gap_min/max`). Every roll of the impact schedule goes through it: the strike, the
-forecast, a new run and a load. So the forecast keeps naming the year the rock comes, and a run
-that never mines the belt keeps exactly the schedule it had.
+**Two belts, one class.** The Kuiper belt is the main belt's kind of world past Neptune: the
+"belt" body type, so every building rule, the launch lists, colony founding and the build panel
+treat it as they treat the main belt. `AsteroidBelt` holds what differs between the two in
+instance fields: `body_id`, the band (`inner_au`/`outer_au`), `rock_count`, `lane_margin_au`,
+`rock_seed` and `rocks_extent`. Its `_init` sets them to the main belt's constants, and
+`KuiperBelt._init` sets its own. How each rock is rolled is a set of hooks: `_sample_semi_major`,
+`_sample_eccentricity`, `_sample_inclination`, `_sample_size` and `_asteroid_tint`. They are
+called in the order the old inline code drew them, so the main belt's sequence, and so its rocks,
+are unchanged.
+
+`KuiperBelt` rolls its rocks as the real belt's populations. `_sample_semi_major` picks a
+population and records it in `_pops`, and the later hooks for the same rock read it:
+- Plutinos at Neptune's 3:2 resonance, 39.4 AU;
+- twotinos at the 2:1, 47.8 AU;
+- a few in the 5:4 and 4:3;
+- a thin, near-circular, very red cold classical disc from 42.4 to 47 AU;
+- a hot population at 40–48 AU tilted up to 25°.
+
+Unlike the main belt's Kirkwood gaps, the resonances here are where the bodies crowd. The band is
+30–50 AU and the hub is Pluto, on its real orbit (`PlanetData.PLANETS["kuiper_belt"]`). Its
+perihelion falls inside Neptune's orbit, and the orbit line shows it. As with Ceres, the hub is
+not drawn.
+
+**The belts thin as they are mined.** `Game.belt_remaining_fraction(body)` is what is left of a
+belt's one mineable layer, by mass (the main belt if none is named). Each belt draws that share of
+its rocks (`_sync_rock_count`, polled twice a second). `impact_rate_mult()` divides the span the
+gap to the next major impact is rolled in (`_impact_gap_min/max`). It is the sum of three shares:
+- long-period comets from the Oort cloud, `IMPACT_COMET_SHARE − IMPACT_KUIPER_SHARE`, which
+  nothing reaches;
+- short-period comets fed in from the Kuiper belt, `IMPACT_KUIPER_SHARE`, times what is left of it;
+- asteroids, the remaining nine tenths, times what is left of the main belt.
+
+Every roll of the impact schedule goes through it: the strike, the forecast, a new run and a load.
+So the forecast keeps naming the year the rock comes, and a run that never mines either belt keeps
+exactly the schedule it had.
 
 **Everything in solar orbit sits inside Mercury's.** The lanes span 4.79 to 8.37 world units
 against a solar surface at 2.35 and Mercury's **perihelion** at 8.58 — perihelion, not the 10.47

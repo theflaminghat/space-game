@@ -664,4 +664,70 @@ const PLANETS: Dictionary = {
 			},
 		},
 	},
+
+	# ── Kuiper belt ───────────────────────────────────────────────────────────
+	# Played as the main belt is (see kuiper_belt.gd): the orbital elements are PLUTO's, its
+	# largest member and the hub its traffic lands at; the mass and composition are the WHOLE
+	# belt's.
+	#
+	# Elements: JPL approximate elements, Table 1 (1800–2050 AD), J2000.  Pluto's eccentricity
+	# takes it inside Neptune's orbit at perihelion (29.7 AU, last in 1989); the 3:2 resonance with
+	# Neptune keeps the two apart.
+	# Belt mass: 1.97e-2 Earth masses (Pitjeva & Pitjev 2018, from planetary ephemerides — the same
+	# study the main belt's mass is from).
+	"kuiper_belt": {
+		"mass_kg":                  1.18e23,
+		"radius_km":                1188.3,         # Pluto
+		"semi_major_axis_au":       39.48211675,
+		"eccentricity":             0.24882730,
+		"inclination_deg":          17.14001206,
+		"lan_deg":                  110.30393684,
+		"long_periapsis_deg":       224.06891629,
+		"mean_longitude_deg":       238.92903833,
+		"da_au_per_cy":            -0.00031596,
+		"de_per_cy":                0.00005170,
+		"di_deg_per_cy":            0.00004818,
+		"dlan_deg_per_cy":         -0.01183482,
+		"dlong_peri_deg_per_cy":   -0.04062942,
+		"dmL_deg_per_cy":           145.20780515,   # 360° per 248-year period
+		# One mineable layer, as for the main belt, weighted by mass.  Kuiper belt objects are
+		# rock and ice in roughly equal parts — Pluto ~2/3 rock by its 1.85 g/cm³ density, the
+		# small ones far icier and more porous (Arrokoth, ~0.2–0.5 g/cm³):
+		#   ~45 %  rock — chondritic silicates, iron-nickel metal and troilite, as the main belt's
+		#          stony and carbonaceous bodies (oxides as for the planets)
+		#   ~50 %  ices — water above all; CO₂ seen on nearly every surface JWST has looked at;
+		#          methane and nitrogen frosts on the largest (Pluto, Eris, Makemake), whose
+		#          gravity holds them; carbon monoxide; ammonia hydrates (Charon, Orcus)
+		#   ~ 6 %  organics — the irradiated carbon ("tholins") that reddens the surfaces,
+		#          reported as carbon as the main belt's is
+		# No helium-3: no solar wind worth the name out here, and nothing implants it.
+		# Sources: McKinnon et al. (2017) — Pluto's bulk; Pinilla-Alonso et al. (2024) — JWST
+		# DiSCo-TNOs ices; Grundy et al. (2016) — New Horizons at Pluto; Stern et al. (2019) —
+		# Arrokoth; Lodders (2003) CI bulk for the rock.
+		"composition_g": {
+			"crust": {
+				"H2O":   4.59e25,  # 38.9 % — water ice, the bedrock of every body here
+				"SiO2":  2.01e25,  # 17.0 % — silicate framework
+				"MgO":   1.30e25,  # 11.0 % — magnesium silicates
+				"FeO":   8.26e24,  #  7.0 % — silicate iron
+				"C":     7.08e24,  #  6.0 % — tholins and refractory organics
+				"FeS":   4.72e24,  #  4.0 % — troilite
+				"CO2":   3.54e24,  #  3.0 % — carbon dioxide ice
+				"Fe":    2.36e24,  #  2.0 % — iron-nickel metal
+				"CO":    2.36e24,  #  2.0 % — carbon monoxide ice
+				"CH4":   2.36e24,  #  2.0 % — methane frost
+				"N2":    2.36e24,  #  2.0 % — nitrogen ice (Pluto's Sputnik Planitia)
+				"NH3":   1.77e24,  #  1.5 % — ammonia hydrates
+				"Al2O3": 1.53e24,  #  1.3 %
+				"CaO":   1.18e24,  #  1.0 %
+				"Ni":    5.90e23,  #  0.5 % — alloyed with the iron
+				"Na2O":  5.90e23,  #  0.5 %
+				"P2O5":  2.36e23,  #  0.2 %
+				"TiO2":  8.30e22,  #  0.07 %
+				"K2O":   7.10e22,  #  0.06 %
+				"ThO2":  1.9e18,   # ~16 ppb — chondritic, in the rock half
+				"UO2":   5.2e17,   # ~4 ppb
+			},
+		},
+	},
 }

@@ -65,6 +65,7 @@ const MECHANICS: Array = [
 	["manufacturing", "Manufacturing, farms and labour"],
 	["tiers", "Building levels"],
 	["belt", "The asteroid belt"],
+	["kuiper", "The Kuiper belt"],
 	["population", "Population and carrying capacity"],
 	["food", "Food and famine"],
 	["climate", "Climate"],
@@ -237,10 +238,12 @@ static func _building_page(base: String, game: Node) -> String:
 	t += _li("Built on Earth, on colonised planets and on the moons of either" \
 		+ (", and in solar orbit once %s is researched" % _research_link(str(game.SOLAR_ORBIT_RESEARCH)) \
 			if game and types.has("star") else "") + ".")
+	var belts: String = "%s and the %s" % [_link("Mechanics", "belt", "asteroid belt"),
+		_link("Mechanics", "kuiper", "Kuiper belt")]
 	if types.has("belt"):
-		t += _li("Can be built in the %s once it is colonised." % _link("Mechanics", "belt", "asteroid belt"))
+		t += _li("Can be built in the %s once each is colonised." % belts)
 	else:
-		t += _li("[color=%s]Cannot be built in the %s.[/color]" % [COL_DIM, _link("Mechanics", "belt", "asteroid belt")])
+		t += _li("[color=%s]Cannot be built in the %s.[/color]" % [COL_DIM, belts])
 	t += _li("Construction draws on the world's spare " + _link("Mechanics", "manufacturing", "factory capacity") + ".")
 	if int(b0.get("min_count", 0)) > 0:
 		t += _li("At least %d must remain on each world; the last cannot be demolished." % int(b0["min_count"]))
@@ -345,7 +348,7 @@ static func _allowed_text(types: Array) -> String:
 	if types.has("gas_giant"):
 		parts.append("gas giants")
 	if types.has("belt"):
-		parts.append("the asteroid belt")
+		parts.append("the asteroid and Kuiper belts")
 	if types.has("star"):
 		parts.append("solar orbit")
 	if parts.is_empty():
@@ -381,9 +384,11 @@ static func _item_page(c: String, game: Node) -> String:
 			var l: Dictionary = comp.get(layer, {})
 			if not l.has(c):
 				continue
-			if p == AsteroidBelt.BODY_NAME:
+			if p == AsteroidBelt.BODY_NAME or p == KuiperBelt.BODY_ID:
 				src.append("Mined in the %s (%s of it by mass)" % [
-					_link("Mechanics", "belt", "asteroid belt"), _frac(float(l[c]) / _sum(l))])
+					_link("Mechanics", "belt", "asteroid belt") if p == AsteroidBelt.BODY_NAME
+						else _link("Mechanics", "kuiper", "Kuiper belt"),
+					_frac(float(l[c]) / _sum(l))])
 			else:
 				src.append("%s from the %s of %s (%s of it by mass)" % [
 					"Mined" if layer == "crust" else "Condensed", layer, p.capitalize(), _frac(float(l[c]) / _sum(l))])
@@ -797,6 +802,11 @@ static func _mechanics_page(key: String, game: Node) -> String:
 				_n(float(g.IMPACT_GAP_MIN) / float(g.IMPACT_COMET_SHARE)),
 				_n(float(g.IMPACT_GAP_MAX) / float(g.IMPACT_COMET_SHARE)),
 				_n(float(g._impact_gap_min())), _n(float(g._impact_gap_max()))])
+			t += _li("Of the comets, %s of all impactors are short-period ones fed in from the %s, and mining it makes those rarer the same way; the other %s are long-period comets from the Oort cloud, which nothing reaches. With both belts gone the gaps are %s–%s years." % [
+				_frac(float(g.IMPACT_KUIPER_SHARE)), _link("Mechanics", "kuiper", "Kuiper belt"),
+				_frac(float(g.IMPACT_COMET_SHARE) - float(g.IMPACT_KUIPER_SHARE)),
+				_n(float(g.IMPACT_GAP_MIN) / (float(g.IMPACT_COMET_SHARE) - float(g.IMPACT_KUIPER_SHARE))),
+				_n(float(g.IMPACT_GAP_MAX) / (float(g.IMPACT_COMET_SHARE) - float(g.IMPACT_KUIPER_SHARE)))])
 			t += _li("[b]Engineered pandemic[/b] — rolled every %s–%s years once any bioengineering research is done. Probability rises with that research, with AI autonomy and with poor life expectancy, and falls as humanity spreads across worlds. Kills 70–95 %% of the Sol system's population, divided by the number of inhabited worlds; interstellar colonies are untouched." % [
 				_n(float(g.PANDEMIC_GAP_MIN)), _n(float(g.PANDEMIC_GAP_MAX))])
 			t += _li("[b]Nuclear war[/b] — rolled every %s–%s years. Risk = geopolitical tension × means. Tension is highest with humanity on one world under crowding and high military spending; each colonised planet dilutes it and each interstellar colony twice as much. Means = military spending plus latent capability from Nuclear Plants. Kills 55–90 %% of Earth's population, divided by the number of inhabited worlds, and destroys about half of Earth's structures; bunkers and what is in orbit survive." % [
@@ -921,6 +931,19 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _p(", ".join(yes))
 			t += _h2("Not buildable here (%d)" % no.size())
 			t += _p("Structures that need an atmosphere, weather, open ground, a water cycle or a gravity well: " + ", ".join(no) + ".")
+		"kuiper":
+			t += _p("The Kuiper belt, between %s and %s AU — from Neptune's orbit out to where the belt ends — is played as a world of its own, as the %s is. Its hub is Pluto, the largest body in it: launches arrive there and the camera focuses on it. Pluto's orbit is drawn; at perihelion it passes inside Neptune's. Orbital structures built here orbit the Sun among its bodies, each type on its own lane across the band. Hovering anywhere on the band outlines the belt; clicking selects it." % [
+				_n(KuiperBelt.INNER_AU), _n(KuiperBelt.OUTER_AU), _link("Mechanics", "belt", "asteroid belt")])
+			t += _li("Its bodies are drawn as its real populations: Plutinos crowding Neptune's 3:2 resonance at %s AU on eccentric, tilted orbits, twotinos at the 2:1 at %s AU, a thin disc of cold classical bodies on near-circular orbits, all very red, and a thick hot population tilted up to 25° in greys and reds." % [
+				_n(KuiperBelt.RES_3_2), _n(KuiperBelt.RES_2_1)])
+			t += _li("Settled like a planet: a Colony Ship to the Kuiper Belt founds a colony, and from then on it can be built on. The same structures stand here as in the asteroid belt.")
+			t += _li("Its mines work the whole belt's bulk chemistry: rock and ice in roughly equal parts. Water ice above all, carbon dioxide, carbon monoxide, methane, nitrogen and ammonia ices; chondritic silicates, troilite and iron-nickel metal; and the irradiated organics, mined as carbon, that make it red. It has no atmosphere.")
+			t += _li("Sunlight there, at Pluto's mean distance, is 1/%s of what reaches Earth, and a Solar Farm collects that share." % _n(round(1.0 / float(g._insolation_at(KuiperBelt.BODY_ID)))))
+			t += _li("It has no biosphere: its population is whatever habitat is built for it.")
+			t += _li("Asteroid impacts never target it.")
+			t += _li("Mining thins it. %d %% of its mass is left; it draws that share of its bodies, and short-period comets come less often as it goes (see %s)." % [
+				int(round(100.0 * float(g.belt_remaining_fraction(KuiperBelt.BODY_ID)))), _link("Mechanics", "catastrophes", "Catastrophes")])
+			t += _li("Nothing the Sun does reaches it but the end: it is lost only when the Sun ejects its envelope.")
 		"evolution":
 			t += _p("A population reproductively isolated on one world for 0.5–1 million years diverges into a distinct lineage, H. sapiens <world>. Earth's clock starts in 1945; each colony's at its founding. A colony's lineage descends from the lineage of the world that settled it, if that world had already diverged. Lineages appear in the Evolution panel.")
 	return t

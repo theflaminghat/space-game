@@ -60,19 +60,21 @@ func _run() -> void:
 	var g: Node = current_scene
 	var P = load("res://planet.gd")
 
-	# The belt is under Planets too and has lanes of its own, but they ring the SUN rather than
-	# a body and are keyed by their heliocentric radius. It gets its own section at the end.
+	# The belts are under Planets too and have lanes of their own, but they ring the SUN rather
+	# than a body and are keyed by their heliocentric radius. They get their own section at the
+	# end.  Told apart by what only a belt has, its rocks.
 	var bodies: Array = []
-	var belt: Node = null
+	var belts: Array = []
 	for n: Node in g.get_node("WorldRoot/Planets").get_children():
 		if not (n is Node3D) or (n as Node3D).get("_infra") == null:
 			continue
-		if str(n.name) == "asteroid_belt":
-			belt = n
+		if n.get("rock_count") != null:
+			belts.append(n)
 		else:
 			bodies.append(n)
 	check(bodies.size() >= 9, "every body is here: %d" % bodies.size())
-	check(belt != null, "and the belt")
+	var belt_names: Array = belts.map(func(n: Node) -> String: return str(n.name))
+	check(belt_names.has("asteroid_belt") and belt_names.has("kuiper_belt"), "and both belts: %s" % [belt_names])
 
 
 	# ── One size, whatever the model was authored at ──
@@ -168,15 +170,15 @@ func _run() -> void:
 			check(r - m3.scale.x * 0.5 > outer,
 				"%s orbits outside the band: %.3f vs %.3f" % [str(n.name), r, outer])
 
-	# ── The belt's heliocentric lanes, by the same rule ──
+	# ── Each belt's heliocentric lanes, by the same rule ──
 	# No body to be proportional to, so its hardware is three quarters of its own lane gap.
-	if belt != null:
+	for belt: Node in belts:
 		var br: Array = []
 		for lane: Dictionary in (belt.get("_infra") as Array):
 			br.append(float(lane["r_vis"]))
 		br.sort()
 		var bsize: float = belt._infra_size()
-		check(bsize > 0.0, "the belt's structures have a size: %.3f" % bsize)
+		check(bsize > 0.0, "%s's structures have a size: %.3f" % [str(belt.name), bsize])
 		# What is DRAWN, not what was intended: the lane's own model scale against the mesh it
 		# carries. The gap check below is satisfied by the intention alone, and the belt builds
 		# its instance transforms by hand rather than through a planet's draw loop.
@@ -188,11 +190,11 @@ func _run() -> void:
 			var a2: AABB = P._model_mesh(mesh_kind).get_aabb()
 			var drawn: float = maxf(a2.size.x, maxf(a2.size.y, a2.size.z)) * float(lane["mscale"])
 			check(is_equal_approx(drawn, bsize),
-				"the belt draws %s at its own size: %.4f vs %.4f" % [str(lane["type"]), drawn, bsize])
+				"%s draws %s at its own size: %.4f vs %.4f" % [str(belt.name), str(lane["type"]), drawn, bsize])
 		for i in range(br.size() - 1):
 			check(float(br[i + 1]) - float(br[i]) >= bsize,
-				"belt lanes %.3f and %.3f are %.4f apart, structures %.4f across" % [
-					br[i], br[i + 1], float(br[i + 1]) - float(br[i]), bsize])
+				"%s lanes %.3f and %.3f are %.4f apart, structures %.4f across" % [
+					str(belt.name), br[i], br[i + 1], float(br[i + 1]) - float(br[i]), bsize])
 		# And the belt's own band clears the planets either side of it.
 		for b: Node in bodies:
 			if str(b.name) == "sun":
@@ -200,8 +202,8 @@ func _run() -> void:
 			var e: float = float(envelope[str(b.name)])
 			check(_apo(b) + e < float(br[0]) - bsize * 0.5 \
 					or _peri(b) - e > float(br[br.size() - 1]) + bsize * 0.5,
-				"%s clears the belt's lanes: %.3f..%.3f vs belt %.3f..%.3f" % [
-					str(b.name), _peri(b) - e, _apo(b) + e, br[0], br[br.size() - 1]])
+				"%s clears %s's lanes: %.3f..%.3f vs belt %.3f..%.3f" % [
+					str(b.name), str(belt.name), _peri(b) - e, _apo(b) + e, br[0], br[br.size() - 1]])
 
 	print("FAILS: %d" % fails)
 	quit()

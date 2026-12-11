@@ -4,8 +4,8 @@ extends Node3D
 ## parents every planet — so it shares the planets' orbit-centered local space and
 ## their log-scaled distance convention (r_vis = ln(a_AU + 1) · ORBIT_RADIUS_MULT).
 ##
-## It creates the asteroid belt (an AsteroidBelt — a selectable, buildable world with
-## its own class, see asteroid_belt.gd) and draws the Dyson swarm: solar collectors
+## It creates the asteroid belt and the Kuiper belt (an AsteroidBelt and a KuiperBelt — selectable,
+## buildable worlds with their own classes, see asteroid_belt.gd and kuiper_belt.gd) and draws the Dyson swarm: solar collectors
 ## hugging the Sun across several tilted orbital lanes, one MultiMesh, advanced on
 ## Keplerian-rate orbits and mirroring Planet visibility/pause.  Each collector is one
 ## Solar Satellite the player has manufactured and launched to the Sun — so the swarm
@@ -68,8 +68,9 @@ var _swarm_poll_accum: float = 0.0
 
 func _ready() -> void:
 	_build_sunlight()
-	# The belt is a world of its own; it sits alongside the planets under this node.
+	# The belts are worlds of their own; they sit alongside the planets under this node.
 	add_child(AsteroidBelt.new())
+	add_child(KuiperBelt.new())
 	_build_swarm()
 	SolarSystem.active_changed.connect(_sync_visibility)
 	SolarSystem.paused_changed.connect(_sync_visibility)

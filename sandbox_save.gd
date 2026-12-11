@@ -16,6 +16,7 @@ const SLOT_NAME: String = "sandbox_1945"
 ## still gets a 1945 lineage epoch like the rest.
 const WORLDS: Array = [
 	"earth", "mercury", "venus", "mars", "asteroid_belt", "jupiter", "saturn", "uranus", "neptune",
+	"kuiper_belt",
 ]
 
 ## Per-planet stock of every compound (uncapped).  Raised from 1e12 once the swarm became a
@@ -169,10 +170,10 @@ static func _buildings() -> Dictionary:
 			r["Ranch"] = 1_300
 		else:
 			r["Hydroponics Bay"] = 20
-		# The belt gets only what can stand there (no Space Elevator, no Biomass Burner): unlike the
-		# planets' loadout, the build panel hides everything else on it, so it could never be
+		# The belts get only what can stand there (no Space Elevator, no Biomass Burner): unlike the
+		# planets' loadout, the build panel hides everything else on them, so it could never be
 		# managed or demolished.
-		if w == "asteroid_belt":
+		if w == AsteroidBelt.BODY_NAME or w == KuiperBelt.BODY_ID:
 			for bname: String in r.keys():
 				if not _allowed_in_belt(bname):
 					r.erase(bname)

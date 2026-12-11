@@ -33,6 +33,9 @@ func _run() -> void:
 	for _i in range(40): await process_frame
 	var g: Node = current_scene
 	var sm = g.sidebar.star_map
+	# Loaded, not named: faction_intel.gd reaches the UISound autoload, and naming its class here
+	# compiled it before autoloads existed — broken for the whole run, timeline and all.
+	var FI: GDScript = load("res://faction_intel.gd")
 	var P = load("res://polities.gd")
 	var seed_a := 4242
 
@@ -263,11 +266,11 @@ func _run() -> void:
 	diplo.erase(S)
 	g.star_factions[S] = "unfriendly"
 	check(str(g._displayed_factions().get(S, "")) == "unfriendly", "a confirmed unfriendly system shows so")
-	check(FactionIntel.shown_alignment(2, {"allied": 1}, "neutral") == "allied",
+	check(FI.shown_alignment(2, {"allied": 1}, "neutral") == "allied",
 		"a government with an ally is listed allied")
-	check(FactionIntel.shown_alignment(2, {"trading": 2}, "neutral") == "neutral",
+	check(FI.shown_alignment(2, {"trading": 2}, "neutral") == "neutral",
 		"a trading one by its temperament")
-	check(FactionIntel.shown_alignment(2, {"trading": 2}, "unknown") == "peaceful",
+	check(FI.shown_alignment(2, {"trading": 2}, "unknown") == "peaceful",
 		"or peaceful if that was never confirmed")
 	for st: String in ["allied", "peaceful", "neutral", "unfriendly", "aggressive"]:
 		check(_close(load("res://factions_page.gd").alignment_color(st), sm._status_color_of(false, st)),

@@ -17,6 +17,11 @@ extends Planet
 ## Its orbital structures also differ from a planet's: they circle the Sun among the rocks, not
 ## the hub (see _create_infra_lanes).  Which structures can be built here is decided by the
 ## "belt" body type in BuildingData.
+##
+## The Kuiper belt is the same kind of world further out (kuiper_belt.gd).  What differs between
+## the two — the band, how many rocks, what they look like and how their orbits are rolled — is
+## held in the instance fields below, which this class sets to the main belt's constants and the
+## subclass to its own, and in the _sample_* / _rock_tint hooks.
 
 const BODY_NAME: String = "asteroid_belt"
 
@@ -44,6 +49,18 @@ const KIRKWOOD_GAPS: Array = [
 	[3.27, 0.050],   # 2:1 resonance (outer edge)
 ]
 
+## What this belt is, set in _init: the main belt's constants here, a subclass's own there.
+var body_id: String = BODY_NAME
+var inner_au: float = BELT_INNER_AU
+var outer_au: float = BELT_OUTER_AU
+var rock_count: int = ASTEROID_COUNT
+var lane_margin_au: float = INFRA_LANE_MARGIN_AU
+## Fixed seed → an identical belt every run (deterministic saves).
+var rock_seed: int = 0xA57E401D
+## Half-extents (radial, vertical) of the box every rock stays inside, in game units: an explicit
+## AABB stops the whole belt from being frustum-culled when the orbit centre leaves the view.
+var rocks_extent: Vector2 = Vector2(56.0, 14.0)
+
 ## Points per edge when the band's outline is projected for the hover highlight.
 const OUTLINE_SEGMENTS: int = 96
 
@@ -67,11 +84,14 @@ var _spin_rate:   PackedFloat32Array = PackedFloat32Array()  # tumble speed (rad
 var _spin_angle:  PackedFloat32Array = PackedFloat32Array()  # current tumble angle (rad)
 var _variant:     PackedInt32Array   = PackedInt32Array()    # which mesh / MultiMesh
 var _local_idx:   PackedInt32Array   = PackedInt32Array()    # instance index within that MultiMesh
+## Each rock's colour, as handed to its MultiMesh — kept because a headless run has no renderer and
+## the MultiMesh keeps none, so this is the only place the colours can be read back.
+var _tints:       PackedColorArray   = PackedColorArray()
 
 ## One MultiMesh per mesh variant, all under _rocks.
 var _multimeshes: Array[MultiMesh] = []
-## How many of the rocks are drawn: the belt's share of its mass that is left, of ASTEROID_COUNT.
-var _shown_rocks: int = ASTEROID_COUNT
+## How many of the rocks are drawn: the belt's share of its mass that is left, of rock_count.
+var _shown_rocks: int = -1
 var _rock_poll: float = 0.0
 ## How often the drawn count is brought up to date with the mining, in real seconds.
 const ROCK_POLL_SEC: float = 0.5
@@ -89,7 +109,8 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	super._ready()                        # Ceres's Kepler orbit, visibility hooks, sizing
+	super._ready()                        # the hub's Kepler orbit, visibility hooks, sizing
+	_shown_rocks = rock_count
 	_rocks = Node3D.new()
 	_rocks.name = "BeltRocks"
 	_rocks.top_level = true
@@ -115,7 +136,7 @@ func _process(delta: float) -> void:
 	if SolarSystem.seconds_per_day <= 0.0:
 		return
 	var delta_days: float = delta / SolarSystem.seconds_per_day
-	for i in range(ASTEROID_COUNT):
+	for i in range(rock_count):
 		_mean_anom[i]  = fposmod(_mean_anom[i] + _mean_motion[i] * delta_days, TAU)
 		_spin_angle[i] = fposmod(_spin_angle[i] + _spin_rate[i] * delta_days, TAU)
 	_update_transforms()
@@ -134,8 +155,8 @@ func _sync_rock_count() -> void:
 	var game: Node = get_tree().current_scene
 	if game == null or not game.has_method("belt_remaining_fraction"):
 		return
-	var shown: int = clampi(int(ceil(float(ASTEROID_COUNT) * float(game.belt_remaining_fraction()))),
-		0, ASTEROID_COUNT)
+	var shown: int = clampi(int(ceil(float(rock_count) * float(game.belt_remaining_fraction(body_id)))),
+		0, rock_count)
 	if shown == _shown_rocks:
 		return
 	_shown_rocks = shown
@@ -157,8 +178,8 @@ func _centre_xform() -> Transform3D:
 
 ## Visual radius (game units) of the belt's inner and outer edges.
 func band_radii() -> Vector2:
-	return Vector2(log(BELT_INNER_AU + 1.0) * ORBIT_RADIUS_MULT,
-		log(BELT_OUTER_AU + 1.0) * ORBIT_RADIUS_MULT)
+	return Vector2(log(inner_au + 1.0) * ORBIT_RADIUS_MULT,
+		log(outer_au + 1.0) * ORBIT_RADIUS_MULT)
 
 
 ## Distance along the camera ray under `screen_pos` at which it crosses the belt's band, or INF
@@ -221,27 +242,27 @@ func band_outline(cam: Camera3D) -> Array:
 ## rocks — so the gap is what there is to be proportional to.
 func _infra_size() -> float:
 	var n: int = INFRA_LANES.size()
-	var span: float = log(BELT_OUTER_AU - INFRA_LANE_MARGIN_AU + 1.0) * ORBIT_RADIUS_MULT \
-		- log(BELT_INNER_AU + INFRA_LANE_MARGIN_AU + 1.0) * ORBIT_RADIUS_MULT
+	var span: float = log(outer_au - lane_margin_au + 1.0) * ORBIT_RADIUS_MULT \
+		- log(inner_au + lane_margin_au + 1.0) * ORBIT_RADIUS_MULT
 	return 0.75 * span / float(maxi(n, 1))
 
 
 func _create_infra_lanes() -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(BODY_NAME + "_infra")
+	rng.seed = hash(body_id + "_infra")
 	var n: int = INFRA_LANES.size()
-	var ext: float = log(BELT_OUTER_AU + 1.0) * ORBIT_RADIUS_MULT + 2.0
+	var ext: float = log(outer_au + 1.0) * ORBIT_RADIUS_MULT + 2.0
 	for i in range(n):
 		var spec: Dictionary = INFRA_LANES[i]
-		var a_au: float = lerpf(BELT_INNER_AU + INFRA_LANE_MARGIN_AU,
-			BELT_OUTER_AU - INFRA_LANE_MARGIN_AU, (float(i) + 0.5) / float(n))
+		var a_au: float = lerpf(inner_au + lane_margin_au,
+			outer_au - lane_margin_au, (float(i) + 0.5) / float(n))
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = _infra_mesh(str(spec["mesh"]))
 		mm.instance_count = INFRA_MAX_PER_LANE
 		mm.visible_instance_count = 0
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "%s_infra_%s" % [BODY_NAME, str(spec["type"]).replace(" ", "_")]
+		mmi.name = "%s_infra_%s" % [body_id, str(spec["type"]).replace(" ", "_")]
 		mmi.multimesh = mm
 		# The texture too, which this never passed: the belt's structures were falling back to
 		# the shared checker and reading only as their lane colour. They are the same hardware
@@ -288,7 +309,7 @@ func _update_infra(delta: float) -> void:
 		lane["phase"] = fposmod(float(lane["phase"]) + float(lane["motion"]) * delta_days, TAU)
 		if repoll and game and game.has_method("_count_building"):
 			mm.visible_instance_count = mini(
-				Planet.lane_count(game, BODY_NAME, str(lane["type"])), INFRA_MAX_PER_LANE)
+				Planet.lane_count(game, body_id, str(lane["type"])), INFRA_MAX_PER_LANE)
 		var count: int = mm.visible_instance_count
 		for i in range(count):
 			mm.set_instance_transform(i, infra_transform(lane, i, count))
@@ -358,7 +379,7 @@ static func infra_plane_normal(lane: Dictionary) -> Vector3:
 
 func _build_belt() -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 0xA57E401D   # fixed seed → identical belt every run (deterministic saves)
+	rng.seed = rock_seed
 
 	# 1. Generate the distinct procedural rock meshes and their MultiMesh holders.
 	var shared_mat := _make_asteroid_material()
@@ -374,40 +395,38 @@ func _build_belt() -> void:
 		_multimeshes.append(mm)
 
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name             = "AsteroidBelt_%d" % v
+		mmi.name             = "%s_%d" % [body_id.to_pascal_case(), v]
 		mmi.multimesh        = mm
 		mmi.material_override = shared_mat
 		mmi.cast_shadow      = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# Instances are placed up to ~51 units out (incl. eccentricity) and ~7 units
-		# above/below the plane.  An explicit AABB stops the whole belt from being
-		# frustum-culled when the orbit centre leaves the view.
-		mmi.custom_aabb      = AABB(Vector3(-56, -14, -56), Vector3(112, 28, 112))
+		# The main belt's rocks are placed up to ~51 units out (incl. eccentricity) and ~7 units
+		# above/below the plane; rocks_extent holds each belt's box.
+		mmi.custom_aabb      = AABB(Vector3(-rocks_extent.x, -rocks_extent.y, -rocks_extent.x),
+			Vector3(rocks_extent.x * 2.0, rocks_extent.y * 2.0, rocks_extent.x * 2.0))
 		_rocks.add_child(mmi)
 
 	# 2. Reserve space in all per-asteroid arrays.
-	_a_au.resize(ASTEROID_COUNT)
-	_ecc.resize(ASTEROID_COUNT)
-	_peri.resize(ASTEROID_COUNT)
-	_mean_anom.resize(ASTEROID_COUNT)
-	_mean_motion.resize(ASTEROID_COUNT)
-	_incl_amp.resize(ASTEROID_COUNT)
-	_node_phase.resize(ASTEROID_COUNT)
-	_size.resize(ASTEROID_COUNT)
-	_spin_axis.resize(ASTEROID_COUNT)
-	_spin_rate.resize(ASTEROID_COUNT)
-	_spin_angle.resize(ASTEROID_COUNT)
-	_variant.resize(ASTEROID_COUNT)
-	_local_idx.resize(ASTEROID_COUNT)
+	_a_au.resize(rock_count)
+	_ecc.resize(rock_count)
+	_peri.resize(rock_count)
+	_mean_anom.resize(rock_count)
+	_mean_motion.resize(rock_count)
+	_incl_amp.resize(rock_count)
+	_node_phase.resize(rock_count)
+	_size.resize(rock_count)
+	_spin_axis.resize(rock_count)
+	_spin_rate.resize(rock_count)
+	_spin_angle.resize(rock_count)
+	_variant.resize(rock_count)
+	_local_idx.resize(rock_count)
 
-	# 3. Roll orbital parameters for every asteroid.
-	for i in range(ASTEROID_COUNT):
-		# Semi-major axis: triangular distribution biases toward the dense mid-belt,
-		# then reject samples that fall inside a Kirkwood resonance gap.
+	# 3. Roll orbital parameters for every asteroid.  Each draw is a hook a subclass rolls its own
+	#    way, called in the same order so the main belt's sequence — and so its rocks — never move.
+	for i in range(rock_count):
 		var a_au: float = _sample_semi_major(rng)
 		_a_au[i] = a_au
 
-		# Low eccentricity (mean ~0.07), skewed small.
-		_ecc[i] = pow(rng.randf(), 1.6) * 0.18
+		_ecc[i] = _sample_eccentricity(rng)
 		_peri[i] = rng.randf() * TAU
 		_mean_anom[i] = rng.randf() * TAU
 
@@ -415,14 +434,13 @@ func _build_belt() -> void:
 		var period_days: float = EARTH_ORBIT_DAYS * pow(a_au, 1.5)
 		_mean_motion[i] = TAU / period_days
 
-		# Inclination → vertical bob amplitude.  Bias toward the ecliptic plane.
-		var incl: float = pow(rng.randf(), 2.2) * deg_to_rad(9.0)
+		# Inclination → vertical bob amplitude.
+		var incl: float = _sample_inclination(rng)
 		var a_vis: float = log(a_au + 1.0) * ORBIT_RADIUS_MULT
 		_incl_amp[i] = a_vis * sin(incl)
 		_node_phase[i] = rng.randf() * TAU
 
-		# Size: mostly tiny rubble, a few large (Vesta/Pallas-class) bodies.
-		_size[i] = lerpf(0.05, 0.32, pow(rng.randf(), 3.0))
+		_size[i] = _sample_size(rng)
 
 		# Random tumble.
 		_spin_axis[i]  = _random_unit_vector(rng)
@@ -439,8 +457,10 @@ func _build_belt() -> void:
 	for v in range(MESH_VARIANTS):
 		_multimeshes[v].instance_count = per_variant_count[v]
 
-	for i in range(ASTEROID_COUNT):
-		var tint: Color = _asteroid_tint(rng)
+	_tints.resize(rock_count)
+	for i in range(rock_count):
+		var tint: Color = _asteroid_tint(rng, i)
+		_tints[i] = tint
 		_multimeshes[_variant[i]].set_instance_color(_local_idx[i], tint)
 
 	# 5. Place every asteroid once so the belt is correct on the very first frame
@@ -448,7 +468,8 @@ func _build_belt() -> void:
 	_update_transforms()
 
 
-## Triangular semi-major-axis sample that avoids the Kirkwood gaps.
+## Triangular semi-major-axis sample that avoids the Kirkwood gaps: biased toward the dense
+## mid-belt, rejecting samples that fall inside a resonance gap.
 func _sample_semi_major(rng: RandomNumberGenerator) -> float:
 	for _attempt in range(8):
 		# Average of two uniforms → triangular peak at mid-belt.
@@ -464,6 +485,22 @@ func _sample_semi_major(rng: RandomNumberGenerator) -> float:
 	# Fallback after repeated gap hits — accept the last roll.
 	return (rng.randf_range(BELT_INNER_AU, BELT_OUTER_AU)
 		+ rng.randf_range(BELT_INNER_AU, BELT_OUTER_AU)) * 0.5
+
+
+## Low eccentricity (mean ~0.07), skewed small.  Called right after _sample_semi_major for the
+## same rock, so a subclass can make it depend on what that drew.
+func _sample_eccentricity(rng: RandomNumberGenerator) -> float:
+	return pow(rng.randf(), 1.6) * 0.18
+
+
+## Inclination (rad), biased toward the ecliptic plane.
+func _sample_inclination(rng: RandomNumberGenerator) -> float:
+	return pow(rng.randf(), 2.2) * deg_to_rad(9.0)
+
+
+## Drawn size: mostly tiny rubble, a few large (Vesta/Pallas-class) bodies.
+func _sample_size(rng: RandomNumberGenerator) -> float:
+	return lerpf(0.05, 0.32, pow(rng.randf(), 3.0))
 
 
 # ── Procedural mesh + material ─────────────────────────────────────────────────
@@ -568,8 +605,9 @@ func _random_unit_vector(rng: RandomNumberGenerator) -> Vector3:
 	return Vector3(r * cos(t), r * sin(t), z)
 
 
-## Weathered rock tints: mostly grey-brown C-type, some lighter S-type, rare bright.
-func _asteroid_tint(rng: RandomNumberGenerator) -> Color:
+## Weathered rock tints: mostly grey-brown C-type, some lighter S-type, rare bright.  `i` is the
+## rock's index, for a belt whose colours follow what each rock is (kuiper_belt.gd).
+func _asteroid_tint(rng: RandomNumberGenerator, _i: int = -1) -> Color:
 	var roll: float = rng.randf()
 	var base: Color
 	if roll < 0.70:

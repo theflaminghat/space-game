@@ -35,6 +35,8 @@ const DATA: Array = [
 	"events.gd", "init_planets.gd", "planet.gd", "politics_data.gd", "satellite.gd",
 	# A species' colour on the map's species view: which people it is, not window chrome.
 	"polities.gd",
+	# A Kuiper belt body's colour is what its surface is made of.
+	"kuiper_belt.gd",
 	"star_model.gd", "star_sky.gd", "stellar_evolution.gd", "stock_data.gd",
 	"timeline_events.gd",
 	# A view that is mostly a drawn sky: the stars, nebulae, galaxies and diplomatic states it

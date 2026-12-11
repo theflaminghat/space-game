@@ -61,6 +61,9 @@ func _run() -> void:
 	for _i in range(45): await process_frame
 	var g: Node = current_scene
 	g.set_process(false)
+	# Loaded, not named: faction_intel.gd reaches the UISound autoload, and naming its class here
+	# compiled it before autoloads existed — broken for the whole run, timeline and all.
+	var FI: GDScript = load("res://faction_intel.gd")
 	var rt: Node = root.get_node("ResearchTree")
 	rt.resources["energy"] = 1.0e15
 
@@ -142,7 +145,7 @@ func _run() -> void:
 	list = (g.faction_report() as Dictionary)["list"]
 	check(list.size() == 2, "both governments are still listed")
 	for row: Dictionary in list:
-		check(FactionIntel.shown_alignment(int(row["n"]), row["standing"], str(row["alignment"])) == "gone",
+		check(FI.shown_alignment(int(row["n"]), row["standing"], str(row["alignment"])) == "gone",
 			"%s is drawn as gone" % str(row["name"]))
 
 	# ── Kept across a save, and filled in for an older one ──
@@ -185,16 +188,16 @@ func _run() -> void:
 	check(texts.has("Lost %s to The Raiders." % S2), "with its record")
 
 	# ── The readout and the cap ──
-	var half: Dictionary = FactionIntel.readout({"detail": 0.6, "dyson": 0.5, "telescopes": 3, "lasers": 2})
+	var half: Dictionary = FI.readout({"detail": 0.6, "dyson": 0.5, "telescopes": 3, "lasers": 2})
 	check(str(half["dyson"]) == "50%" and str(half["telescopes"]) == "3" and str(half["lasers"]) == "unknown",
 		"a figure is stated only once the view resolves it: %s" % str(half))
-	var probed: Dictionary = FactionIntel.readout({"detail": 0.0, "probed": true, "berserkers": 4})
+	var probed: Dictionary = FI.readout({"detail": 0.0, "probed": true, "berserkers": 4})
 	check(str(probed["berserkers"]) == "4", "and a probe states everything")
-	for i in range(FactionIntel.LOG_CAP + 10):
+	for i in range(FI.LOG_CAP + 10):
 		g._chronicle("B", "line %d" % i)
 	var kept: Array = g._faction_log["B"]
-	check(kept.size() == FactionIntel.LOG_CAP and str(kept[kept.size() - 1]["text"]) == "line %d" % (FactionIntel.LOG_CAP + 9),
-		"the record keeps the newest %d" % FactionIntel.LOG_CAP)
+	check(kept.size() == FI.LOG_CAP and str(kept[kept.size() - 1]["text"]) == "line %d" % (FI.LOG_CAP + 9),
+		"the record keeps the newest %d" % FI.LOG_CAP)
 
 	print("FAILS: %d" % fails)
 	quit()

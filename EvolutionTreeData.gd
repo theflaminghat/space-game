@@ -28,6 +28,7 @@ const PLANET_EPITHET: Dictionary = {
 	"uranus":  "uranian",
 	"neptune": "neptunian",
 	"asteroid_belt": "belter",
+	"kuiper_belt": "kuiperian",
 	# Solar orbit: the habitats that ring the Sun itself.
 	"sun":     "helian",
 	# The named moons, by id (PlanetData.MOON_NAMES).

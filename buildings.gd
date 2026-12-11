@@ -391,10 +391,10 @@ const CATEGORY_COLORS: Dictionary = {
 ##   rocky      planets and moons with a surface
 ##   gas_giant  built in the envelope or in orbit; no ground
 ##   star       solar orbit (opened by Space Power Infrastructure)
-##   belt       the main asteroid belt: microgravity rubble with no air, weather, water cycle or
-##              gravity well.  So nothing that burns fuel in air, farms open ground, runs water
-##              downhill, condenses an atmosphere, climbs a tether, catches a beam through air, or
-##              shelters a population from events that never reach the belt.
+##   belt       the main asteroid belt and the Kuiper belt: microgravity rubble with no air,
+##              weather, water cycle or gravity well.  So nothing that burns fuel in air, farms
+##              open ground, runs water downhill, condenses an atmosphere, climbs a tether, catches
+##              a beam through air, or shelters a population from events that never reach a belt.
 
 ## Encyclopedia text, by base name: what the structure is and any behaviour its stats don't show.
 ## Numbers live in BUILDINGS (the encyclopedia prints them from there), so none are repeated here.

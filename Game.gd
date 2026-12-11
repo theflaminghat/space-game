@@ -36,6 +36,9 @@ const PLANET_TYPES: Dictionary = {
 	# to speak of.  Its own body type decides what can be built there (BuildingData).
 	"asteroid_belt": "belt",
 	"jupiter": "gas_giant", "saturn": "gas_giant", "uranus": "gas_giant", "neptune": "gas_giant",
+	# The Kuiper belt: the same kind of world past Neptune, rock and ice (kuiper_belt.gd).  Last,
+	# as this table is in order outward from the Sun and the launch lists are built from it.
+	"kuiper_belt": "belt",
 }
 
 ## Cosmetic moons (spawned in planet.gd as "<planet>_moon_<n>") are also buildable, rocky
@@ -65,6 +68,7 @@ const PLANET_ORBIT_AU: Dictionary = {
 	"asteroid_belt": 2.10,   # the belt's INNER edge: the photosphere takes it from there out
 
 	"jupiter": 5.203, "saturn":  9.537, "uranus": 19.191, "neptune": 30.069,
+	"kuiper_belt": 30.0,     # the belt's inner edge, as for the main belt
 }
 ## Physical radius of the present-day Sun in AU (kept with the rest of its physics).
 const SUN_RADIUS_BASE_AU: float = StarModel.SUN_RADIUS_BASE_AU
@@ -976,10 +980,14 @@ var _pending_event_notifications: Array = []
 const IMPACT_GAP_MIN: int = 60_000
 const IMPACT_GAP_MAX: int = 400_000
 const IMPACT_REAL_COOLDOWN_MS: int = 5_000   # never more than one per 5 real seconds
-## Share of major impactors that mining cannot reach: comets, falling in from the Kuiper belt and
-## the Oort cloud.  The rest are asteroids Jupiter's resonances shake out of the main belt, whose
-## supply is the belt itself, so mining it out makes them rarer down to this.
+## Share of major impactors that are comets rather than asteroids.  The rest are asteroids
+## Jupiter's resonances shake out of the main belt, whose supply is the belt itself, so mining it
+## out makes them rarer down to this.
 const IMPACT_COMET_SHARE: float = 0.1
+## The part of the comets' share that is short-period comets, fed in from the Kuiper belt as
+## Neptune perturbs its bodies inward; mining that belt makes them rarer in turn.  The rest are
+## long-period comets from the Oort cloud, which nothing here reaches.
+const IMPACT_KUIPER_SHARE: float = 0.05
 var _next_impact_year: int = 0
 ## Whatever is inbound and waiting on the player's answer — an asteroid, or a relativistic
 ## projectile someone fired — plus the pause it borrowed.  One at a time, because answering it is
@@ -3803,7 +3811,8 @@ func _compute_storage_caps(counts: Dictionary = {}) -> Dictionary:
 ## reusing a record for a roster that has moved on.
 ## Sunlight at a world as a fraction of what reaches Earth: the inverse square of its distance
 ## from the Sun.  A Solar Farm is rated at 1 AU, so this is what it collects anywhere else —
-## Mercury 6.7×, Mars 0.43×, the belt 0.13×, Jupiter 0.037×, Neptune a nine-hundredth.
+## Mercury 6.7×, Mars 0.43×, the belt 0.13×, Jupiter 0.037×, Neptune a nine-hundredth, the Kuiper
+## belt (at Pluto) a fifteen-hundredth.
 ##
 ## A moon is lit as its planet is.  A body with no orbit on record (the Sun itself, a name a test
 ## made up) is lit as Earth, which is what every collector was before distance counted.
@@ -5448,7 +5457,7 @@ func _check_extinction_events() -> void:
 
 ## Planets (and their moons/infrastructure) whose orbit the Sun's photosphere has swallowed.
 const _PLANET_NAMES: Array = ["mercury", "venus", "earth", "mars", "asteroid_belt",
-	"jupiter", "saturn", "uranus", "neptune"]
+	"jupiter", "saturn", "uranus", "neptune", "kuiper_belt"]
 var _engulfed_planets: Dictionary = {}   # planet name → true once destroyed by the Sun
 ## The year _check_extinction_events last ran for, so the next one can take the photosphere's peak
 ## over the span between them.  -1 until the first check.
@@ -7323,7 +7332,7 @@ func _get_catalog_for_display() -> Array:
 func _building_type_label(allowed_types: Array) -> String:
 	# "star" is solar orbit rather than a kind of planet, so it is named separately instead of
 	# reading as "star planet".
-	# The same goes for the asteroid belt, which is not a kind of planet either.
+	# The same goes for the belts, which are not a kind of planet either.
 	var orbit: bool = allowed_types.has("star")
 	var belt: bool = allowed_types.has("belt")
 	var names: Array = []
@@ -7332,7 +7341,7 @@ func _building_type_label(allowed_types: Array) -> String:
 			names.append(str(t).replace("_", " "))
 	var extra: Array = []
 	if belt:
-		extra.append("the asteroid belt")
+		extra.append("the asteroid and Kuiper belts")
 	if orbit:
 		extra.append("solar orbit")
 	if names.is_empty():
@@ -7365,7 +7374,7 @@ func select_planet(planet_name: String) -> void:
 
 ## Whether a building can stand on this kind of body (its "allowed_types").  The build panel
 ## hides what can't, but automation rules call try_build directly, so the rule is enforced here
-## too — otherwise a standing order could raise a coal plant in the asteroid belt.
+## too — otherwise a standing order could raise a coal plant in a belt.
 func _fits_body(building: Dictionary, planet_name: String) -> bool:
 	var allowed: Array = building.get("allowed_types", [])
 	return allowed.is_empty() or allowed.has(str(PLANET_TYPES.get(planet_name, "rocky")))   # moons → rocky
@@ -12851,7 +12860,7 @@ func _on_timeline_star_focus(star_name: String) -> void:
 ## LaunchPanel can compute the actual-path (launch-window) energy cost.
 func _build_orbital_state() -> Dictionary:
 	const NAMES := ["mercury", "venus", "earth", "mars", "asteroid_belt",
-		"jupiter", "saturn", "uranus", "neptune"]
+		"jupiter", "saturn", "uranus", "neptune", "kuiper_belt"]
 	var out: Dictionary = {}
 	for pname: String in NAMES:
 		var p := get_node_or_null("WorldRoot/Planets/" + pname) as Planet
@@ -14042,22 +14051,26 @@ func _next_on_schedule(due: int, tag: String, gap_min: int, gap_max: int) -> int
 		nxt += _roll_int(tag, gap_min, gap_max, nxt)
 	return nxt
 
-## What is left of the asteroid belt by mass, 0 to 1.  The whole belt is one mineable layer.
-func belt_remaining_fraction() -> float:
-	var base: Dictionary = (_body_composition(AsteroidBelt.BODY_NAME) as Dictionary).get("crust", {})
+## What is left of a belt by mass, 0 to 1 — the main belt unless another is named.  The whole
+## belt is one mineable layer.
+func belt_remaining_fraction(body: String = AsteroidBelt.BODY_NAME) -> float:
+	var base: Dictionary = (_body_composition(body) as Dictionary).get("crust", {})
 	var total: float = 0.0
 	for compound: String in base:
 		total += float(base[compound])
 	if total <= 0.0:
 		return 0.0
-	return clampf(_layer_mass_left(AsteroidBelt.BODY_NAME, "crust") / total, 0.0, 1.0)
+	return clampf(_layer_mass_left(body, "crust") / total, 0.0, 1.0)
 
 
-## How often major impacts come against an untouched belt: the comets' share, and the belt's share
-## scaled by what is left of it.  1.0 until the belt is mined, so a run that never mines it keeps
-## the schedule it always had.
+## How often major impacts come against untouched belts: the Oort cloud's comets at their full
+## share, the Kuiper belt's scaled by what is left of it, and the asteroids' by what is left of
+## the main belt.  1.0 until either is mined, so a run that never mines them keeps the schedule it
+## always had.
 func impact_rate_mult() -> float:
-	return IMPACT_COMET_SHARE + (1.0 - IMPACT_COMET_SHARE) * belt_remaining_fraction()
+	return (IMPACT_COMET_SHARE - IMPACT_KUIPER_SHARE) \
+		+ IMPACT_KUIPER_SHARE * belt_remaining_fraction(KuiperBelt.BODY_ID) \
+		+ (1.0 - IMPACT_COMET_SHARE) * belt_remaining_fraction()
 
 
 ## The span the gap to the next impact is rolled in, lengthened as the belt is mined.  Every roll of
