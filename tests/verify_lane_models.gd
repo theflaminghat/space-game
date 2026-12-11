@@ -61,8 +61,8 @@ const MODELS := [
 	{
 		"type": "Orbital Battery", "kind": "battery",
 		"model": "res://orbital_battery.glb", "texture": "", "own": true,
-		# Two banks of upright cells either side of a truss, a dish at one end: a platform.
-		"y_is": "shallow",
+		# Eight long cells in two layers stacked up the radial axis, the dish underneath: a tower.
+		"y_is": "long",
 	},
 	{
 		"type": "Core Mixing Array", "kind": "core_mixer",
@@ -96,8 +96,8 @@ const MODELS := [
 		"model": "res://orbital_laser.glb", "texture": "", "own": true,
 		# A gun aimed outward: its barrel runs along the radial axis, its arrays across it.
 		"y_is": "upright",
-		# The red emitter is at the muzzle.
-		"glow_at": 1,
+		# No red emitter now (the beam is dropped): the dark muzzle, lens and prongs mark the gun end.
+		"tip": ["Dark", 1, "its dark muzzle is the outer end, the barrel aimed outward"],
 	},
 	{
 		"type": "Orbital Power Grid", "kind": "grid",

@@ -2064,8 +2064,8 @@ It was wrong for **every** lane and visible on exactly one, because a mirrored b
 Orbital Vault is the only lane that draws a modelled hull. The Dyson swarm's collectors
 (`init_planets.gd`) had the same sign error, invisible for the same reason — a flat panel
 mirrored about its own plane is the same quad in the same place. They are a model now
-(`dyson_swarm_panel.glb`: solar tiles on a frame, a gold blanket behind), merged and turned by
-the same `Planet._merge_model()` as the lane models so its tiles face the star, and scaled
+(`dyson_swarm_panel.glb`: one solar sheet with a grid on its face, a plain gold blanket behind),
+merged and turned by the same `Planet._merge_model()` as the lane models so its cells face the star, and scaled
 evenly to the old box's width — the box stays as the fallback for a checkout that has not
 imported the model.
 
