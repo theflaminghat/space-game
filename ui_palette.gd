@@ -297,6 +297,18 @@ static func theme() -> Theme:
 			var own := line.duplicate() as StyleBoxLine
 			own.color = RULE
 			t.set_stylebox("separator", type, own)
+	# A slider's knob. The default theme draws it white at three-quarters opacity at rest, and at
+	# a third when the slider is disabled, so the track and its filled part showed through the
+	# circle. Repainted from the default's fully opaque disc (its hover image, which is the same
+	# shape): solid in the UI's own ink at rest, brighter under the cursor, and greyed rather
+	# than see-through when disabled.
+	for type: String in ["HSlider", "VSlider"]:
+		var disc: Texture2D = base.get_icon("grabber_highlight", type)
+		if disc == null:
+			continue
+		t.set_icon("grabber", type, _knob(disc, TEXT))
+		t.set_icon("grabber_highlight", type, _knob(disc, TITLE))
+		t.set_icon("grabber_disabled", type, _knob(disc, DISABLED))
 	t.default_font = font()
 	return t
 
@@ -343,6 +355,18 @@ static func font() -> Font:
 
 
 ## A recoloured copy of one of the default theme's boxes, keeping everything that positions it.
+## `disc` repainted in `ink`, keeping its shape: each pixel takes the colour and keeps its own
+## coverage, so the body is as opaque as the disc is (fully) and only the anti-aliased rim fades.
+static func _knob(disc: Texture2D, ink: Color) -> ImageTexture:
+	var img: Image = disc.get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	for y in range(img.get_height()):
+		for x in range(img.get_width()):
+			img.set_pixel(x, y, Color(ink.r, ink.g, ink.b, img.get_pixel(x, y).a))
+	return ImageTexture.create_from_image(img)
+
 static func _skin(src: StyleBoxFlat, bg: Color, border: Color, width: int) -> StyleBoxFlat:
 	var own := src.duplicate() as StyleBoxFlat
 	var margins: Array[float] = []

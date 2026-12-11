@@ -14,7 +14,7 @@ extends SceneTree
 ##  1. The source. No menu script carries a chrome colour of its own any more. A count per file
 ##     rather than a list, so a new literal fails even if it is a plausible-looking blue.
 ##  2. The panels. What each menu actually draws, measured off the live control.
-##  3. The theme reaching the controls. A theme flows down the CONTROL tree and the whole UI
+##  3. The theme reaching the controls, a slider's knob solid among them. A theme flows down the CONTROL tree and the whole UI
 ##     hangs off CanvasLayers, which are not Controls — so a theme set on the root window alone
 ##     reached almost nothing. That was a real bug on the way here, and it looked like success:
 ##     the Theme existed, it had the right styleboxes in it, and no control was using it.
@@ -208,6 +208,31 @@ func _check_panels() -> void:
 		var track := deep.get_theme_stylebox("slider") as StyleBoxFlat
 		check(track != null and track.bg_color.is_equal_approx(surface),
 			"a slider five levels down is too: %s" % (str(track.bg_color) if track else "none"))
+		# Its knob is solid. The default theme's was white at three-quarters opacity at rest and
+		# a third when disabled, so the track showed through the circle.
+		var inks: Dictionary = {"grabber": pal.TEXT, "grabber_highlight": pal.TITLE,
+			"grabber_disabled": pal.DISABLED}
+		for nm: String in inks:
+			var knob: Texture2D = deep.get_theme_icon(nm)
+			var img: Image = knob.get_image() if knob != null else null
+			var centre: Color = img.get_pixel(img.get_width() / 2, img.get_height() / 2) \
+				if img != null else Color(0, 0, 0, 0)
+			var solid: int = 0
+			var rim: int = 0
+			if img != null:
+				for y in range(img.get_height()):
+					for x in range(img.get_width()):
+						var px: Color = img.get_pixel(x, y)
+						if px.a >= 0.999:
+							solid += 1
+						elif px.a > 0.0:
+							rim += 1
+			check(centre.a >= 0.999 and absf(centre.r - inks[nm].r) < 0.01 \
+					and absf(centre.g - inks[nm].g) < 0.01 and absf(centre.b - inks[nm].b) < 0.01,
+				"its %s knob is solid, in the palette's ink: %s" % [nm, str(centre)])
+			# Only the anti-aliased rim may fall short of opaque; the default's resting knob had
+			# no fully opaque pixel at all.
+			check(solid > rim, "a disc, not a faded one: %d solid, %d rim pixels" % [solid, rim])
 
 	# A dialog is a Window, which the CanvasLayer cuts off the same way. The impact warning hangs
 	# off main_ui and drew in Godot's grey with the palette's dialog styles unused in the theme.

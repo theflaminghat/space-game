@@ -2719,7 +2719,9 @@ Three things had to happen, and the third is the one that looked like success wh
   default theme's, so the margins, border widths and sizes that lay the controls out are exactly
   what they were. Two surfaces do nearly all of it: `RAISED` for a thing you press, `SURFACE` for
   a thing you type in or read a list out of, with a faint edge so it is visible on a page of the
-  same colour.
+  same colour. A slider's knob is an icon, not a box, and the default draws it white at 75%
+  opacity at rest (37% disabled), so the track showed through it; `_knob` repaints the default's
+  fully opaque hover disc in `TEXT` at rest, `TITLE` under the cursor and `DISABLED` when disabled.
 - **Getting the theme to them.** A theme flows down the **Control** tree. The whole game UI hangs
   off `CanvasLayer`s, and a `CanvasLayer` is not a Control, so it cuts that chain: a theme set on
   the root `Window` reaches a Control parented straight to the window and nothing else — measured,
