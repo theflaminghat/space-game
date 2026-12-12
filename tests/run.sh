@@ -11,6 +11,9 @@
 #   tests/run.sh              all tests
 #   tests/run.sh regression   just the ones whose name contains "regression"
 #
+# audit_monkey is a randomized soak that runs for many minutes, so it is left out: run it alone with
+#   $GODOT --headless --path . --script tests/audit_monkey.gd
+#
 # GODOT may be set to point at a different binary.
 
 set -uo pipefail
@@ -26,10 +29,14 @@ fi
 # The timeout is what turns that into a reportable result.
 TIMEOUT="${TIMEOUT:-240}"
 
+# Run by hand, never by the suite (see the header).
+SKIP=" audit_monkey "
+
 filter="${1:-}"
 total=0; passed=0; broken=0
 for t in tests/*.gd; do
 	name=$(basename "$t" .gd)
+	[[ "$SKIP" == *" $name "* ]] && continue
 	[ -n "$filter" ] && [[ "$name" != *"$filter"* ]] && continue
 	total=$((total + 1))
 	printf '%-22s ' "$name"
@@ -56,5 +63,6 @@ for t in tests/*.gd; do
 	fi
 done
 
-echo "── $passed/$total ok${broken:+, $broken did not report}"
+note=""; [ "$broken" -gt 0 ] && note=", $broken did not report"
+echo "── $passed/$total ok$note"
 [ "$passed" = "$total" ]
