@@ -19,8 +19,9 @@ const TIMESCALE_BASE: float = 0.25
 ## and never restored the bodies when the run slowed back down.
 const ORBIT_BLUR_ABOVE_MULT: float = 100.0
 
-## The quickest a gas giant's year may go by, in real seconds, and the giant still be drawn past
-## ORBIT_BLUR_ABOVE_MULT.
+## The quickest an orbit may go round, in real seconds, and what is on it still be drawn rather
+## than smeared into a ring: a gas giant past ORBIT_BLUR_ABOVE_MULT, and below it every moon and
+## every lane of orbital hardware (orbit_followable).
 ##
 ## One cutoff for the whole system blurred the giants with the inner planets, though their years
 ## are twelve to a hundred and sixty-five times Earth's: at 1 000x Jupiter goes round in a second
@@ -28,8 +29,16 @@ const ORBIT_BLUR_ABOVE_MULT: float = 100.0
 ## frames an orbit, twelve degrees a frame — still a planet going round rather than a strobe.  So
 ## at 1 000x all four giants are drawn, at 10 000x Jupiter (0.11 s) and Saturn (0.27 s) blur while
 ## Uranus (0.77 s) and Neptune (1.5 s) hold, and past that every one of them is a ring.  The rocky
-## worlds never pass it on the ladder (Mars at 1 000x is 0.17 s), so they blur with the cutoff.
-const GIANT_ORBIT_MIN_SECONDS: float = 0.5
+## worlds go by the system's cutoff.
+##
+## The moons and the lanes are the other way about: their orbits are weeks, not years, and they
+## were drawn at every speed up to the cutoff — a moon at 100x going round twenty times a second,
+## a dot at a random place each frame.
+const ORBIT_MIN_SECONDS: float = 0.5
+
+## How many distinct pictures the screen shows a second: its refresh rate, or the frame cap if that
+## is lower.  What orbit_followable measures a lane's step against.  60 where there is no screen.
+var frame_hz: float = 60.0
 
 ## Real seconds per game-day.  Assigning it re-derives whether orbits are still worth drawing,
 ## so no caller has to remember to — including one that sets it directly rather than through the
@@ -470,9 +479,46 @@ func orbits_resolvable() -> bool:
 
 
 ## Whether a giant whose year is `period_days` game-days long is still drawn: whenever the system
-## is, and past the cutoff for as long as its own year takes GIANT_ORBIT_MIN_SECONDS.
+## is, and past the cutoff for as long as its own year takes ORBIT_MIN_SECONDS.
 func giant_orbit_resolvable(period_days: float) -> bool:
-	return solar_system_active or period_days * seconds_per_day >= GIANT_ORBIT_MIN_SECONDS
+	return solar_system_active or orbit_followable(period_days)
+
+
+## Whether an orbit `period_days` game-days long, carrying `count` identical things evenly spaced
+## round it, can be followed at the current speed — and so whether to draw what is on it, or the
+## ring it would smear into.  Two limits, both the orbit's own:
+##
+## - **The eye's.**  One lap has to take ORBIT_MIN_SECONDS, the rule the giants keep.
+## - **The frame's.**  `count` identical things evenly spaced look the same every 1/count of a
+##   lap, so once a frame carries them past half that spacing, the eye pairs each with the one
+##   behind it rather than with itself: the wagon wheel, a lane that crawls backward, stands
+##   still or shivers while it is actually going round.  That is a lap in 2·count frames.  A full
+##   lane of 64 needs 2.1 s a lap at 60 Hz, four times the eye's limit; a lone moon needs 1/30 s,
+##   which the eye's limit long since covers.
+func orbit_followable(period_days: float, count: int = 1) -> bool:
+	return absf(period_days) * seconds_per_day >= orbit_min_seconds(count)
+
+
+## How long a lap of an orbit carrying `count` identical things has to take, in real seconds, to be
+## followed (orbit_followable).
+func orbit_min_seconds(count: int = 1) -> float:
+	return maxf(ORBIT_MIN_SECONDS, 2.0 * float(maxi(count, 1)) / maxf(frame_hz, 1.0))
+
+
+## The fastest speed, as a multiple of the base rate, at which that orbit can still be followed:
+## where it turns into its ring.
+func orbit_blur_mult(period_days: float, count: int = 1) -> float:
+	return absf(period_days) * TIMESCALE_BASE / orbit_min_seconds(count)
+
+
+func _ready() -> void:
+	# The rate pictures reach the screen.  A frame cap below it is the rate instead; with no screen
+	# (headless) the refresh rate reads as nothing, and 60 stands.
+	var hz: float = DisplayServer.screen_get_refresh_rate()
+	if hz >= 20.0:
+		frame_hz = hz
+	if Engine.max_fps > 0:
+		frame_hz = minf(frame_hz, float(Engine.max_fps))
 
 
 ## Re-derive the orbit rendering state from the current speed.  Fires active_changed when it

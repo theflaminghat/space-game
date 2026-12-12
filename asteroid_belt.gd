@@ -282,6 +282,9 @@ func _create_infra_lanes() -> void:
 			# were drawn here at whatever size each was authored at, 0.18 to 0.45 units across,
 			# which is most of the way to the next lane for the largest of them.
 			"mscale": Planet.infra_model_norm(str(spec["mesh"])) * _infra_size(),
+			# What its blur ring is made of, as a planet's lanes have (Planet._lane_blur_ring).
+			"size":   _infra_size(),
+			"color":  spec.get("color", Color(0.70, 0.70, 0.75)),
 			"motion": TAU / (EARTH_ORBIT_DAYS * pow(a_au, 1.5)),   # rad per game-day
 			"phase":  rng.randf() * TAU,
 			"incl":   rng.randf_range(-INFRA_LANE_MAX_INCL, INFRA_LANE_MAX_INCL),
@@ -311,8 +314,23 @@ func _update_infra(delta: float) -> void:
 			mm.visible_instance_count = mini(
 				Planet.lane_count(game, body_id, str(lane["type"])), INFRA_MAX_PER_LANE)
 		var count: int = mm.visible_instance_count
+		# A lane drawn as its ring is not laid out (Planet._sync_infra_visibility).
+		if not Planet.lane_structures_drawn(lane):
+			continue
 		for i in range(count):
 			mm.set_instance_transform(i, infra_transform(lane, i, count))
+
+
+## How long a belt lane takes to go round, in game-days: its "motion" is per game-day already, a
+## heliocentric orbit's, three and a half years in the main belt and two to three centuries in the
+## Kuiper belt — so its structures are drawn as long as the belt is.
+func _lane_period_days(lane: Dictionary) -> float:
+	return TAU / maxf(absf(float(lane["motion"])), 1.0e-12)
+
+
+## The plane a belt lane runs in, tilted about its own node.
+func _lane_plane_normal(lane: Dictionary) -> Vector3:
+	return infra_plane_normal(lane)
 
 
 ## A belt lane's node, kept under its own key (see _create_infra_lanes).

@@ -533,27 +533,48 @@ const BLUR_DEPTH_PRIORITY: int = 100
 ## ring surface first, and the coloured pass after it is drawn there alone.
 func _create_blur_torus() -> void:
 	const PATH_SEGS: int = 128
-	const RING_SEGS: int = 8
 	var pts := _orbit_path_points(PATH_SEGS)
 	# Tube cross-section diameter == planet diameter, so the smeared band is exactly
 	# as thick as the body it represents.  tube_r is the cross-section *radius*,
 	# which therefore equals the planet's visual radius.
 	var tube_r: float = maxf(_body_visual_radius, 0.01)
-	var up := Vector3(0.0, 1.0, 0.0)
+	var r_max: float = 0.0
+	for p: Vector3 in pts:
+		r_max = maxf(r_max, Vector2(p.x, p.z).length())
+	var tmesh: ArrayMesh = blur_tube_mesh(pts, Vector3.UP, tube_r)
+	tmesh.surface_set_material(0, blur_ring_material(
+		PLANET_BLUR_COLORS.get(name.to_lower(), Color(0.70, 0.70, 0.75))))
 
+	_blur_torus = MeshInstance3D.new()
+	_blur_torus.mesh        = tmesh
+	_blur_torus.name        = name + "_blur_torus"
+	_blur_torus.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ext: float = r_max + tube_r
+	_blur_torus.custom_aabb = AABB(
+		Vector3(-ext, -tube_r, -ext),
+		Vector3(ext * 2.0, tube_r * 2.0, ext * 2.0))
+	_blur_torus.visible = false
+	get_parent().add_child(_blur_torus)
+
+## A blur ring's tube: `tube_r` round the closed path `pts` (its last point the first again), its
+## cross-section spanning `normal` and the direction out from the centre, so it hugs the plane the
+## orbit lies in.  Outward normals, every face wound front-outward — see _create_blur_torus.
+##
+## Shared by every ring there is: a planet's, a moon's, a lane of orbital hardware's and a lane of
+## the Dyson swarm's.  The planet's is the ecliptic case, `normal` straight up.
+static func blur_tube_mesh(pts: PackedVector3Array, normal: Vector3, tube_r: float) -> ArrayMesh:
+	const RING_SEGS: int = 8
+	var up: Vector3 = normal.normalized()
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
-	var r_max: float = 0.0
-	for i in range(PATH_SEGS):
+	for i in range(pts.size() - 1):
 		var p0: Vector3 = pts[i]
 		var p1: Vector3 = pts[i + 1]
-		# Cross-section spans the radial + vertical directions, so the tube hugs the
-		# orbit plane.  Radial dir ≈ the point's own XZ direction from the centre.
-		var s0: Vector3 = Vector3(p0.x, 0.0, p0.z)
-		s0 = s0.normalized() if s0.length_squared() > 1e-9 else Vector3(1, 0, 0)
-		var s1: Vector3 = Vector3(p1.x, 0.0, p1.z)
-		s1 = s1.normalized() if s1.length_squared() > 1e-9 else Vector3(1, 0, 0)
-		r_max = maxf(r_max, Vector2(p0.x, p0.z).length())
+		# The point's own direction out from the centre, in the orbit's plane.
+		var s0: Vector3 = p0 - up * p0.dot(up)
+		s0 = s0.normalized() if s0.length_squared() > 1e-9 else up.cross(Vector3.FORWARD).normalized()
+		var s1: Vector3 = p1 - up * p1.dot(up)
+		s1 = s1.normalized() if s1.length_squared() > 1e-9 else up.cross(Vector3.FORWARD).normalized()
 		for j in range(RING_SEGS):
 			var a0 := TAU * float(j)       / float(RING_SEGS)
 			var a1 := TAU * float(j + 1)   / float(RING_SEGS)
@@ -567,34 +588,32 @@ func _create_blur_torus() -> void:
 			var o11 := p1 + n11 * tube_r
 			_blur_tri(verts, norms, o00, n00, o10, n10, o11, n11)
 			_blur_tri(verts, norms, o00, n00, o11, n11, o01, n01)
-
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	var tmesh := ArrayMesh.new()
 	tmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return tmesh
 
-	# Very muted, low-saturation tint at low alpha so the ring reads as a faint,
-	# dull smear rather than a solid coloured band.
-	var base: Color = PLANET_BLUR_COLORS.get(name.to_lower(), Color(0.70, 0.70, 0.75))
+## The blur rings' materials, by the colour asked for: one pair per colour rather than per ring,
+## as there can be a ring for every lane on every body.
+static var _blur_mats: Dictionary = {}
+
+## The materials for the ring something of colour `base` smears into: muted — mostly grey, a fifth
+## darker — so it reads as a dull smear rather than a solid band, BLUR_ALPHA of it, and the depth
+## pass ahead of the colour.
+static func blur_ring_material(base: Color) -> Material:
+	if _blur_mats.has(base):
+		return _blur_mats[base]
 	var grey: float = base.get_luminance()
 	var col := base.lerp(Color(grey, grey, grey), 0.75)   # heavily desaturated → duller
 	col = col.darkened(0.20)                               # dimmer
 	col = Color(col.r, col.g, col.b, 1.0) * (BLUR_GLOW / BLUR_ALPHA)
 	col.a = BLUR_ALPHA
-	tmesh.surface_set_material(0, _blur_depth_material(_blur_color_material(col)))
-
-	_blur_torus = MeshInstance3D.new()
-	_blur_torus.mesh        = tmesh
-	_blur_torus.name        = name + "_blur_torus"
-	_blur_torus.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ext: float = r_max + tube_r
-	_blur_torus.custom_aabb = AABB(
-		Vector3(-ext, -tube_r, -ext),
-		Vector3(ext * 2.0, tube_r * 2.0, ext * 2.0))
-	_blur_torus.visible = false
-	get_parent().add_child(_blur_torus)
+	var mat: Material = _blur_depth_material(_blur_color_material(col))
+	_blur_mats[base] = mat
+	return mat
 
 ## One triangle of the blur tube, wound so its front is the side its normals point to.  Godot's
 ## front faces run clockwise as seen from the front, which makes the winding's cross product point
@@ -757,6 +776,8 @@ func _hold_satellites() -> void:
 	for m in _moons:
 		var sz: float = float(m["size"]) * inv
 		(m["node"] as Node3D).scale = Vector3(sz, sz, sz)
+		if m.get("blur") != null:
+			(m["blur"] as Node3D).scale = Vector3.ONE * inv
 	_update_moons(0.0)
 
 
@@ -797,9 +818,14 @@ func orbit_drawn() -> bool:
 var _orbit_drawn_state: bool = true
 
 func _sync_visibility() -> void:
-	# Before the early returns below: the STAR takes one, and solar orbit is where most of this
-	# infrastructure actually is.
+	_sync_body_visibility()
+	# After the body, as the lanes and moons go by whether it is drawn — and on every path, the
+	# STAR's included: solar orbit is where most of this infrastructure actually is.
 	_sync_infra_visibility()
+	if visible and not _moons.is_empty():
+		_sync_moons()
+
+func _sync_body_visibility() -> void:
 	if _engulfed:                        # a swallowed planet stays gone
 		visible = false
 		if _orbit_line: _orbit_line.visible = false
@@ -911,11 +937,15 @@ func _process(delta: float) -> void:
 	# Orbital infrastructure: refresh counts + orbit them every frame (even while paused, so
 	# newly-built structures appear immediately).  Cheap — small counts, polled on a throttle.
 	if not _infra.is_empty():
-		# Hidden lanes are not laid out: past 100x nothing is drawn, so positioning a few
-		# hundred structures every frame would be work with nothing to show for it.
+		# Every frame, as a lane crosses its own limit when the speed moves between two rungs or a
+		# structure is built, neither of which is announced.  A body that is not drawn has its
+		# lanes counted and laid out by nobody: they are hidden with it.
 		_sync_infra_visibility()
 		if _infra_visible:
 			_update_infra(delta)
+	# The moons, for the same reason.
+	if visible and not _moons.is_empty():
+		_sync_moons()
 
 	# Stellar evolution — update once per year so it has zero per-frame cost.  The surface moves
 	# every frame, which costs one shader parameter.
@@ -1116,10 +1146,93 @@ func _create_moons() -> void:
 			"speed":  rng.randf_range(0.5, 1.3) * (1.0 if i % 2 == 0 else -1.0),
 			"angle":  rng.randf_range(0.0, TAU),
 			"incl":   rng.randf_range(-0.35, 0.35),
+			# What its blur ring is tinted (_moon_blur_ring): the grey a plain moon is drawn in.  A
+			# mapped one's is read off the map when the ring is first wanted.
+			"color":  Color(g, g, g * 0.96),
 		})
 	# Through _hold_satellites rather than straight to _update_moons: a save can put the body part
 	# eaten before its moons exist, and they must come into being at their own size.
 	_hold_satellites()
+
+## Where a moon on an orbit of radius `r` and inclination `incl` is at angle `a`, in the planet's
+## frame — the curve _update_moons moves it along.
+static func moon_orbit_point(r: float, incl: float, a: float) -> Vector3:
+	var z: float = r * sin(a)
+	return Vector3(r * cos(a), z * sin(incl), z * cos(incl))
+
+## How long a moon takes to go round, in game-days.  Its rate is per second of game time at the base
+## speed (_update_moons), and a base-speed second is 1 / TIMESCALE_BASE days.
+static func moon_period_days(m: Dictionary) -> float:
+	return TAU / maxf(absf(float(m["speed"])) * SolarSystem.TIMESCALE_BASE, 1.0e-12)
+
+## Draw each moon, or the ring it smears into once its own orbit goes round too fast to follow
+## (SolarSystem.orbit_followable).  Stopped, every moon is drawn, as the bodies are.
+##
+## The moons were drawn at every speed up to the system's cutoff, and they go round in three to
+## thirteen seconds at the base rate: at 100x that is twenty laps a second, a dot in a different
+## place every frame.  Each now goes by its own orbit — a moon gives way between 10x and 25x —
+## and past the cutoff a gas giant still drawn carries its moons as rings.
+##
+## Every frame, while the body is drawn (_process): the speed moving between two rungs under the
+## cutoff announces nothing.  A body that is not drawn hides its moons and their rings with it,
+## being their parent.
+func _sync_moons() -> void:
+	var stopped: bool = SolarSystem.paused or SolarSystem.ui_paused
+	for m: Dictionary in _moons:
+		var drawn: bool = stopped or SolarSystem.orbit_followable(moon_period_days(m))
+		(m["node"] as Node3D).visible = drawn
+		var ring: MeshInstance3D = m.get("blur")
+		if not drawn and ring == null:
+			ring = _moon_blur_ring(m)
+		if ring != null:
+			ring.visible = not drawn
+
+## A moon's blur ring: a tube round its orbit as thick as the moon is across, in the planet's
+## frame as the moon is, and held against the body's shrinking as the moon is (_hold_satellites).
+func _moon_blur_ring(m: Dictionary) -> MeshInstance3D:
+	var r: float = float(m["radius"])
+	var incl: float = float(m["incl"])
+	var pts := PackedVector3Array()
+	for k in range(SATELLITE_RING_SEGS + 1):
+		pts.append(moon_orbit_point(r, incl, TAU * float(k) / float(SATELLITE_RING_SEGS)))
+	var moon: MeshInstance3D = m["node"]
+	var ring := MeshInstance3D.new()
+	ring.name = "%s_blur" % moon.name
+	ring.mesh = blur_tube_mesh(pts, infra_orbit_normal(incl), 0.5 * float(m["size"]))
+	var tex: Texture2D = MOON_TEXTURES.get(str(moon.name).to_lower(), null)
+	ring.material_override = blur_ring_material(
+		map_mean_color(tex, m["color"]) if tex != null else m["color"])
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.scale = Vector3.ONE / maxf(_shrink, 0.0001)
+	add_child(ring)
+	m["blur"] = ring
+	return ring
+
+## Segments round a moon's or a lane's blur ring.
+const SATELLITE_RING_SEGS: int = 96
+
+## The average colour of a surface map, what a moon smeared round its orbit is the colour of:
+## sampled on a grid rather than resized, so it is the map's mean and not a few texels of it.
+## `fallback` where the map cannot be read, as with no renderer.
+static func map_mean_color(tex: Texture2D, fallback: Color) -> Color:
+	var img: Image = tex.get_image() if tex != null else null
+	if img == null or img.is_empty():
+		return fallback
+	if img.is_compressed():
+		img.decompress()
+	const NX: int = 32
+	const NY: int = 16
+	var sum := Color(0.0, 0.0, 0.0, 0.0)
+	var w: float = 0.0
+	for y in range(NY):
+		for x in range(NX):
+			var c: Color = img.get_pixel(
+				int((float(x) + 0.5) * img.get_width() / NX), int((float(y) + 0.5) * img.get_height() / NY))
+			sum += Color(c.r * c.a, c.g * c.a, c.b * c.a, 0.0)
+			w += c.a
+	if w <= 0.0:
+		return fallback
+	return Color(sum.r / w, sum.g / w, sum.b / w)
 
 ## Advance each moon along its tilted circular orbit in the planet's local frame.
 ## `delta` here is GAME time, not wall-clock: the caller has already scaled it by the speed
@@ -1130,14 +1243,8 @@ func _update_moons(delta: float) -> void:
 		m["angle"] = a
 		# In the planet's local frame, which shrinks with it while it is taken apart: divided back
 		# out, so the moon keeps the orbit it had (see _hold_satellites).
-		var r: float = float(m["radius"]) / _shrink
-		var incl: float = float(m["incl"])
-		var z: float = r * sin(a)
-		(m["node"] as Node3D).position = Vector3(
-			r * cos(a),
-			z * sin(incl),
-			z * cos(incl)
-		)
+		(m["node"] as Node3D).position = moon_orbit_point(
+			float(m["radius"]) / _shrink, float(m["incl"]), a)
 
 # ── Orbital infrastructure lanes ───────────────────────────────────────────────
 
@@ -1535,6 +1642,10 @@ func _create_infra_lanes() -> void:
 			# scaled body, so an instance basis of this size draws a structure INFRA_SIZE_FRAC
 			# of the body across, on every body, with nothing to cancel.
 			"mscale": infra_model_scale(str(spec["mesh"]), body_scale),
+			# One structure's length and the lane's tint, in the same units: what its blur ring
+			# is made of (_lane_blur_ring).
+			"size":   infra_structure_size(body_scale) / maxf(body_scale, 0.0001),
+			"color":  spec.get("color", Color(0.70, 0.70, 0.75)),
 			"phase":  rng.randf() * TAU,
 			"motion": rng.randf_range(0.15, 0.5) * (1.0 if rng.randf() < 0.5 else -1.0),
 			# Orbital planes spread over the WHOLE sphere, by the golden angle so consecutive
@@ -1648,21 +1759,73 @@ static func infra_highlight_ring_material() -> StandardMaterial3D:
 	return _highlight_ring_mat
 
 
-## Show or hide every orbital-infrastructure lane on this body.
+## Draw each orbital-infrastructure lane on this body as its structures, or as the ring they smear
+## into once its orbit is too fast to follow (SolarSystem.orbit_followable): by the lane's own
+## period and by how many structures it carries, as the more identical structures share a lane
+## the sooner the wagon wheel sets in.  A lane round a planet goes round in fifty to a hundred and
+## seventy days, so a full one gives way between 6x and 20x, and one with a single structure on it
+## between 25x and 84x.  Stopped, every lane is drawn, as the bodies are: pausing is how the player
+## inspects a system the clock has blurred.
 ##
-## Past ORBIT_BLUR_ABOVE_MULT (100x) individual orbital positions are not worth drawing — the
-## bodies themselves are already replaced by motion-blur rings there — and a few hundred
-## structures smeared round the Sun at a thousand times real time is a bright knot that says
-## nothing about where anything is.  The paused exception is the same one the bodies and the
-## Dyson swarm take: pausing is how the player inspects a system the clock has blurred.
+## Past ORBIT_BLUR_ABOVE_MULT this hid the lanes outright, as a few hundred structures smeared round
+## the Sun at a thousand times real time were a bright knot that said nothing about where anything
+## was.  The rings say it, so the Sun and a giant still drawn past the cutoff show them; a body that
+## is a ring itself hides its lanes with it, being their parent.
+##
+## The structures are taken off the screen by their node's LAYERS, not its visibility: the ring
+## rides the lane's node, as the line round a highlighted lane does (highlight_infra), so both are
+## where the lane is and scaled as it is, and hiding the node would hide them with it.
 func _sync_infra_visibility() -> void:
-	var lanes_on: bool = not _engulfed and (SolarSystem.solar_system_active
-		or SolarSystem.paused or SolarSystem.ui_paused)
-	_infra_visible = lanes_on
+	_infra_visible = not _engulfed and visible
+	var stopped: bool = SolarSystem.paused or SolarSystem.ui_paused
 	for lane: Dictionary in _infra:
-		var mmi: MultiMeshInstance3D = lane.get("mmi")
-		if mmi != null:
-			mmi.visible = lanes_on
+		var node: GeometryInstance3D = _lane_node(lane)
+		if node == null:
+			continue
+		var count: int = (lane["mm"] as MultiMesh).visible_instance_count
+		var drawn: bool = stopped or count <= 0 \
+			or SolarSystem.orbit_followable(_lane_period_days(lane), count)
+		lane["drawn"] = drawn
+		node.layers = 1 if drawn else 0
+		var smeared: bool = _infra_visible and not drawn
+		var ring: MeshInstance3D = lane.get("blur")
+		if smeared and ring == null:
+			ring = _lane_blur_ring(lane)
+		if ring != null:
+			ring.visible = smeared
+
+
+## Whether lane `lane`'s structures are drawn one by one rather than as its ring
+## (_sync_infra_visibility).
+static func lane_structures_drawn(lane: Dictionary) -> bool:
+	return bool(lane.get("drawn", true))
+
+
+## How long a lane takes to go round, in game-days.  A planet's lanes turn by "motion" a second of
+## game time at the base speed (_update_infra), and a base-speed second is 1 / TIMESCALE_BASE days.
+func _lane_period_days(lane: Dictionary) -> float:
+	return TAU / maxf(absf(float(lane["motion"])) * SolarSystem.TIMESCALE_BASE, 1.0e-12)
+
+
+## The normal of the plane a lane runs in.
+func _lane_plane_normal(lane: Dictionary) -> Vector3:
+	return infra_orbit_normal(float(lane["incl"]))
+
+
+## A lane's blur ring: a tube round the lane as thick as one of its structures is long, in the
+## lane's tint, riding the lane's own node.
+func _lane_blur_ring(lane: Dictionary) -> MeshInstance3D:
+	var pts := PackedVector3Array()
+	for k in range(SATELLITE_RING_SEGS + 1):
+		pts.append(_lane_point(lane, TAU * float(k) / float(SATELLITE_RING_SEGS)))
+	var ring := MeshInstance3D.new()
+	ring.name = "blur_lane"
+	ring.mesh = blur_tube_mesh(pts, _lane_plane_normal(lane), 0.5 * float(lane["size"]))
+	ring.material_override = blur_ring_material(lane["color"])
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_lane_node(lane).add_child(ring)
+	lane["blur"] = ring
+	return ring
 
 
 ## How one orbital structure sits at `pos` in its body's local frame: up-axis outward, like a
@@ -1755,8 +1918,8 @@ func _update_infra(delta: float) -> void:
 	# Station-keeping on the GAME clock, for the same reason the moons are: a structure in orbit
 	# that holds its pace while the years tear past is the one thing on screen ignoring the speed
 	# control.  speed_multiplier() is 1.0 on the base rung, so this is unchanged at 1x and runs
-	# proportionally faster above it — and the lanes stop being drawn past 100x anyway, which is
-	# what bounds it.
+	# proportionally faster above it — and a lane too fast to follow is drawn as its ring rather
+	# than its structures (_sync_infra_visibility), which is what bounds it.
 	var sim_delta: float = delta * SolarSystem.speed_multiplier()
 	# NOTHING cancels the body's scale here any more. The lanes are children of the scaled body,
 	# so an instance basis of lane["mscale"] draws a structure INFRA_SIZE_FRAC of the body across
@@ -1776,7 +1939,7 @@ func _update_infra(delta: float) -> void:
 			mm.visible_instance_count = mini(
 				lane_count(game, pname, str(lane["type"])), INFRA_MAX_PER_LANE)
 		var count: int = mm.visible_instance_count
-		if count <= 0:
+		if count <= 0 or not lane_structures_drawn(lane):
 			continue
 		var r: float = float(lane["radius"])
 		var incl: float = float(lane["incl"])

@@ -63,6 +63,16 @@ var _lane_motion: PackedFloat32Array = PackedFloat32Array()  # mean motion (rad/
 var _lane_angle:  PackedFloat32Array = PackedFloat32Array()
 var _lane_basis:  Array[Basis] = []                          # incl+node rotation per lane
 var _panel_scale: float = 1.0   # takes the panel mesh to PANEL_W across (see _panel_mesh)
+## Per lane: whether its collectors are drawn one by one (1) or as its blur ring (0), how many
+## identical panels its pattern repeats as for the wagon-wheel test (_lane_pattern_count), its ring
+## once built, and the Sun's size it was built at.  See _sync_lanes.
+var _lane_drawn:   PackedByteArray = PackedByteArray()
+var _lane_pattern: PackedInt32Array = PackedInt32Array()
+var _lane_rings:   Array = []
+var _ring_sun_f:   PackedFloat32Array = PackedFloat32Array()
+## What a lane of collectors smeared round the Sun is the colour of: their photovoltaic blue, the
+## face the star lights.
+const SWARM_BLUR_COLOR: Color = Color(0.16, 0.22, 0.42)
 var _swarm_poll_accum: float = 0.0
 
 
@@ -157,13 +167,17 @@ func _process(delta: float) -> void:
 	if _swarm_poll_accum >= SWARM_POLL_SEC:
 		_swarm_poll_accum = 0.0
 		recounted = _refresh_swarm_count()
+	# Every frame, as a lane crosses its own limit when the speed moves between two rungs, which
+	# announces nothing.
+	var resmeared: bool = _sync_lanes()
 
 	if not SolarSystem.solar_system_active \
 			or SolarSystem.ui_paused or SolarSystem.paused \
 			or SolarSystem.seconds_per_day <= 0.0:
 		# Nothing turns while stopped, but a panel that has just been revealed has never been
-		# placed and would sit at the swarm's centre until it was.
-		if recounted:
+		# placed and would sit at the swarm's centre until it was, and a lane that has just
+		# turned into its ring, or back, has to be taken off the screen or put on it.
+		if recounted or resmeared:
 			_update_swarm_transforms()
 		return
 
@@ -178,17 +192,102 @@ func _process(delta: float) -> void:
 
 # ── Visibility (mirrors Planet._sync_visibility) ───────────────────────────────
 
-## Show the swarm whenever the solar system is active or the game is paused, so it
-## stays visible for inspection even after the orbit-freeze cutoff year.
+## Draw each lane of the swarm as its collectors or as its ring (_sync_lanes), when the speed
+## crosses the system's cutoff or the clock stops or starts.
 func _sync_visibility() -> void:
-	var swarm_on: bool = SolarSystem.solar_system_active \
-		or SolarSystem.paused or SolarSystem.ui_paused
 	if _swarm_mmi:
-		_swarm_mmi.visible = swarm_on
 		# Make sure a freshly-paused (or just-loaded) swarm shows the right count
 		# and is positioned, even though _process is suspended while paused.
 		_refresh_swarm_count()
+		_sync_lanes()
 		_update_swarm_transforms()
+
+
+## Draw each lane of collectors one by one, or as the ring they smear into once its orbit is too
+## fast to follow (SolarSystem.orbit_followable).  True when a lane changed over.
+##
+## The swarm's lanes are the densest hardware in the system and go round fastest: eleven to
+## twenty-one days, three to five seconds at the base rate, with up to sixty-five identical panels
+## on one.  A full lane's panels are a fifteenth of a turn apart, and a frame carries them half of
+## that by 2x — past which the eye pairs each panel with the one behind it, and the shell crawls
+## backward, stands still or shivers while it is going round.  So a full lane gives way at 2x (the
+## outermost at 5x), a lane only a few panels into its fill at 20x, and past that every lane is a
+## ring.  Stopped, every lane is drawn.
+##
+## Past ORBIT_BLUR_ABOVE_MULT the whole swarm used to be hidden.  The Sun is drawn at every speed,
+## and so are the rings round it now, the swarm's with its lanes'.
+func _sync_lanes() -> bool:
+	if _swarm_mm == null:
+		return false
+	var stopped: bool = SolarSystem.paused or SolarSystem.ui_paused
+	var vis: int = _swarm_mm.visible_instance_count
+	var sun_f: float = -1.0
+	var changed: bool = false
+	var any_drawn: bool = false
+	for lane in range(SWARM_LANES):
+		var n: int = clampi(vis - _lane_start[lane], 0, _lane_cap[lane])
+		var drawn: bool = stopped or n <= 0 or SolarSystem.orbit_followable(
+			TAU / maxf(_lane_motion[lane], 1.0e-12), _lane_pattern[lane])
+		if drawn != (_lane_drawn[lane] == 1):
+			_lane_drawn[lane] = 1 if drawn else 0
+			changed = true
+		any_drawn = any_drawn or (drawn and n > 0)
+		var ring: MeshInstance3D = _lane_rings[lane]
+		if not drawn:
+			if sun_f < 0.0:
+				sun_f = _sun_visual_mult()
+			ring = _swarm_lane_ring(lane, sun_f)
+		if ring != null:
+			ring.visible = not drawn
+	_swarm_mmi.visible = any_drawn
+	return changed
+
+
+## Lane `lane`'s blur ring, sized for a Sun drawn `sun_f` times its base size: a tube round the lane
+## as thick as a collector is wide, in the collectors' blue.  Built the first time it is wanted and
+## scaled with the star from there, uniformly about its centre, which thickens the tube with the
+## radius; rebuilt once that is five per cent out, as the Sun swells toward a red giant.
+func _swarm_lane_ring(lane: int, sun_f: float) -> MeshInstance3D:
+	var ring: MeshInstance3D = _lane_rings[lane]
+	if ring != null and absf(sun_f / _ring_sun_f[lane] - 1.0) <= 0.05:
+		ring.scale = Vector3.ONE * (sun_f / _ring_sun_f[lane])
+		return ring
+	var lb: Basis = _lane_basis[lane]
+	var rv: float = _lane_rvis[lane] * sun_f
+	var pts := PackedVector3Array()
+	for k in range(Planet.SATELLITE_RING_SEGS + 1):
+		var th: float = TAU * float(k) / float(Planet.SATELLITE_RING_SEGS)
+		pts.append(lb * Vector3(rv * cos(th), 0.0, rv * sin(th)))
+	if ring == null:
+		ring = MeshInstance3D.new()
+		ring.name = "SwarmLaneBlur%d" % lane
+		ring.material_override = Planet.blur_ring_material(SWARM_BLUR_COLOR)
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ring)
+		_lane_rings[lane] = ring
+	ring.mesh = Planet.blur_tube_mesh(pts, lb.y, PANEL_W * 0.5)
+	ring.scale = Vector3.ONE
+	_ring_sun_f[lane] = sun_f
+	return ring
+
+
+## How many identical panels lane `lane` repeats as with its first `n` slots filled, for the
+## wagon-wheel test: its slot count over the narrowest gap between two of them, as that is where
+## the eye first pairs a panel with its neighbour.  A full lane repeats at every slot; a part-filled
+## one is spread as evenly as its fill order allows (_even_order), which leaves some gaps half the
+## others.
+func _lane_pattern_count(lane: int, n: int) -> int:
+	if n <= 1:
+		return 1
+	var cap: int = _lane_cap[lane]
+	var slots := PackedInt32Array()
+	for f in range(n):
+		slots.append(_slot_seq[_lane_start[lane] + f])
+	slots.sort()
+	var gap: int = cap - slots[n - 1] + slots[0]
+	for k in range(1, n):
+		gap = mini(gap, slots[k] - slots[k - 1])
+	return ceili(float(cap) / float(maxi(gap, 1)))
 
 
 # ── Dyson swarm ────────────────────────────────────────────────────────────────
@@ -219,6 +318,10 @@ func _build_swarm() -> void:
 		_lane_basis.append(Basis(u, normal, w))
 		var cap: int = maxi(1, int(TAU * rv / SWARM_PANEL_ARC))   # collectors that fit
 		_lane_cap.append(cap)
+		_lane_drawn.append(1)
+		_lane_pattern.append(1)
+		_lane_rings.append(null)
+		_ring_sun_f.append(1.0)
 		_lane_start.append(_swarm_max)
 		_swarm_max += cap
 
@@ -362,6 +465,11 @@ func _update_swarm_transforms() -> void:
 	var vis: int = _swarm_mm.visible_instance_count
 	for i in range(vis):
 		var lane: int = _sw_lane[i]
+		# A lane drawn as its ring holds its panels at nothing (_sync_lanes): one MultiMesh draws
+		# every lane, so they are hidden one by one rather than by the node.
+		if _lane_drawn[lane] == 0:
+			_swarm_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+			continue
 		var rv: float = _lane_rvis[lane] * sun_f
 		var th: float = _sw_phase[i] + _lane_angle[lane]   # fixed slot + shared lane rotation
 		var lb: Basis = _lane_basis[lane]
@@ -403,6 +511,9 @@ func _refresh_swarm_count() -> bool:
 	if n == _swarm_mm.visible_instance_count:
 		return false
 	_swarm_mm.visible_instance_count = n
+	for lane in range(SWARM_LANES):
+		_lane_pattern[lane] = _lane_pattern_count(lane,
+			clampi(n - _lane_start[lane], 0, _lane_cap[lane]))
 	return true
 
 ## Total collector slots across all lanes (queried by Game for the swarm cap).

@@ -156,33 +156,43 @@ func _run() -> void:
 	check(adjacent_min > 0.2,
 		"and no two CONSECUTIVE lanes share a plane: closest %.3f rad" % adjacent_min)
 
-	# ── Past 100x the lanes stop being drawn ──
-	# The bodies are already replaced by motion-blur rings there; a few hundred structures
-	# smeared round the Sun says nothing about where anything is.
+	# ── Past 100x the lanes are rings ──
+	# They used to be hidden there: the bodies were rings already, and a few hundred structures
+	# smeared round the Sun said nothing about where anything was.  Each lane now goes by its own
+	# orbit and its count (verify_satellite_blur); past the cutoff every one of them is too fast,
+	# and the Sun, drawn at every speed, shows them as rings on the band rather than nothing.
 	var ss: Node = root.get_node("SolarSystem")
+	var built: Dictionary = sun._infra[0]
+	var roster: Array = g.planet_buildings.get("sun", [])
+	for _k in range(4):
+		roster.append(str(built["type"]))
+	g.planet_buildings["sun"] = roster
+	g._mark_prod_dirty("sun")
+	g._recompute_production_cache()
+	sun._infra_poll = 1.0
+	sun._update_infra(0.0)
+	check((built["mm"] as MultiMesh).visible_instance_count == 4, "four built on the Sun's first lane")
 	ss.paused = false
 	ss.ui_paused = false
 	ss.seconds_per_day = ss.TIMESCALE_BASE / 1.0          # 1x
 	for _i in range(4): await process_frame
 	check(ss.orbits_resolvable(), "1x resolves orbits")
-	check(_lanes_drawn(sun), "so the lanes are drawn")
+	check(_lanes_drawn(sun) and not _ring_shown(built), "so the lanes are drawn")
 
-	ss.seconds_per_day = ss.TIMESCALE_BASE / 100.0        # exactly 100x still draws
+	g._user_speed_mult = 1000.0                           # past the cutoff, and Game keeps it there
+	ss.seconds_per_day = ss.TIMESCALE_BASE / 1000.0
 	for _i in range(4): await process_frame
-	check(ss.orbits_resolvable(), "100x itself still resolves")
-	check(_lanes_drawn(sun), "and still draws them")
-
-	ss.seconds_per_day = ss.TIMESCALE_BASE / 1000.0       # past the cutoff
-	for _i in range(4): await process_frame
-	check(not ss.orbits_resolvable(), "1000x does not resolve")
-	check(not _lanes_drawn(sun), "so the lanes are not drawn")
+	if not (ss.paused or ss.ui_paused):
+		check(not ss.orbits_resolvable(), "1000x does not resolve")
+		check(not _lanes_drawn(sun) and _ring_shown(built), "so the lane is its ring")
 
 	# Pausing is how the player inspects a blurred system, and the lanes come back for it —
 	# the same exception the bodies and the swarm take.
 	ss.paused = true
 	for _i in range(4): await process_frame
-	check(_lanes_drawn(sun), "pausing brings them back to be looked at")
+	check(_lanes_drawn(sun) and not _ring_shown(built), "pausing brings them back to be looked at")
 	ss.paused = false
+	g._user_speed_mult = 1.0
 	ss.seconds_per_day = ss.TIMESCALE_BASE
 
 	# ── No orbital structure is drawn MIRRORED ──
@@ -351,10 +361,18 @@ func _run() -> void:
 	quit()
 
 
-## Whether any of a body's orbital-infrastructure lanes is currently being rendered.
+## Whether any of a body's orbital structures are being rendered one by one: on a lane that is
+## shown, holds some, and is not drawn as its ring (Planet._sync_infra_visibility).
 func _lanes_drawn(body: Node3D) -> bool:
 	for lane: Dictionary in body._infra:
 		var mmi = lane.get("mmi")
-		if mmi != null and mmi.visible:
+		if mmi != null and mmi.visible and mmi.layers != 0 \
+				and (lane["mm"] as MultiMesh).visible_instance_count > 0:
 			return true
 	return false
+
+
+## Whether a lane's blur ring is up.
+func _ring_shown(lane: Dictionary) -> bool:
+	var ring: Node3D = lane.get("blur")
+	return ring != null and ring.is_visible_in_tree()

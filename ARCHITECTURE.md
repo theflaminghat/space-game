@@ -258,12 +258,53 @@ inner planets, though their years are 12 to 165 of Earth's: at 1 000× Jupiter g
 second and Neptune in fifteen. `Planet.orbit_drawn()` keeps a giant drawn past the system's cutoff
 for as long as its own year takes `SolarSystem.GIANT_ORBIT_MIN_SECONDS` (0.5 s, about thirty
 frames an orbit) of real time — all four at 1 000×, Uranus and Neptune at 10 000×, none past that.
-Only the body and its moons and rings: its lanes and satellites still go by `solar_system_active`.
 Moving between two rungs past 100× flips nothing global, so each giant compares `orbit_drawn()`
 with what it last applied every frame, and one that comes back while the system is still a blur
 takes up today's date (`_date_now`, Game's `year_continuous`), as every body does when the system
 comes back. The rocky worlds never pass it on the ladder (Mars at 1 000× is 0.17 s), and the
 belt's hub keeps its own rules, so the cutoff is for giants only.
+
+**Moons and orbital hardware go by their own orbits, at every speed.** They were drawn at every
+speed up to the system's cutoff and hidden past it, but their orbits are days and weeks: a moon
+goes round in three to thirteen seconds at 1×, so at 100× it was twenty laps a second, and a full
+lane of identical structures was a wagon wheel from 6×. `SolarSystem.orbit_followable(period_days,
+count)` asks two things of an orbit, both its own:
+
+- **The eye's limit:** a lap takes `ORBIT_MIN_SECONDS` (0.5 s), the giants' rule.
+- **The frame's limit:** `count` identical things evenly spaced look the same every 1/count of a
+  lap, so once a frame moves them half a spacing the eye pairs each with the one behind it, and
+  the lane crawls backward or stands still. That is a lap in 2·count frames at `frame_hz`, the
+  screen's refresh rate (or the frame cap, or 60 with no screen). For more than fifteen things it
+  is the stricter limit.
+
+`orbit_blur_mult` gives the rung each orbit turns over at. On a fresh game:
+
+| Orbit | Gives way at |
+|---|---|
+| A moon | 9.7× to 23× |
+| A lane round a body, one structure | 26× to 81× |
+| The same lane full (64) | 6× to 19× |
+| A Dyson swarm lane, full (45 to 65) | 1.9× to 2.4× |
+| A swarm lane a few panels in | 6× to 10× |
+| The asteroid belt's lanes, full | 147× (the belt hides at 100×) |
+| The Kuiper belt's lanes, full | 9 751× |
+
+Past the threshold, each smears into a blur ring: the planets' tube and materials
+(`Planet.blur_tube_mesh`, `blur_ring_material`), swept along the orbit, in the orbit's plane, as
+thick as what it smears.
+
+- **A moon:** its ring is the body's child, held through disassembly as the moon is.
+- **A lane:** its ring rides the lane's node, as the build panel's highlight line does. So the
+  structures leave the screen by the node's **layers** (0), not its visibility, which would take
+  the ring and the line with them. A lane drawn as its ring is not laid out each frame, but its
+  phase still turns, so craft still find their slots.
+- **The swarm:** it is one MultiMesh, so a lane's panels are held at a zero transform. Its rings
+  scale with the Sun and are rebuilt once that is 5% out.
+
+Paused, everything is drawn. Each body re-checks every frame, as a change between two rungs under
+the cutoff is announced to nobody. A body that is not drawn hides its rings with it. The Sun is
+always drawn, so past the cutoff its lanes and the swarm show as rings where they used to vanish,
+and a giant drawn past the cutoff carries its moons as rings. `verify_satellite_blur`.
 
 **The ring is lit like the planet it smears, and only its near surface is seen.** It was an
 unlit tube drawn from both sides at 0.06 each: one flat tint all round, with the far wall of the

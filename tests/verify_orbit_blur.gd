@@ -2,7 +2,7 @@ extends SceneTree
 
 ## Above SolarSystem.ORBIT_BLUR_ABOVE_MULT the bodies stop being drawn individually and each
 ## orbit shows a blurred ring instead — except a gas giant, which holds on until its own year takes
-## under SolarSystem.GIANT_ORBIT_MIN_SECONDS of real time, and comes back at today's date.
+## under SolarSystem.ORBIT_MIN_SECONDS of real time, and comes back at today's date.
 ##
 ## The cutoff used to be a YEAR (ORBIT_FREEZE_YEAR, 1 000 000), from when the timescale was a
 ## fixed super-linear function of the date so "late" and "fast" meant the same thing. They do not
@@ -69,7 +69,7 @@ func _run() -> void:
 
 	# ── The giants hold on longer ──
 	# Their years are long enough to follow well past the cutoff: each blurs only once its own
-	# orbit takes under GIANT_ORBIT_MIN_SECONDS.  At 1 000x all four are drawn and Mars is not;
+	# orbit takes under ORBIT_MIN_SECONDS.  At 1 000x all four are drawn and Mars is not;
 	# at 10 000x Jupiter and Saturn blur and Uranus and Neptune hold; past that, all are rings.
 	var want: Dictionary = {
 		1000.0: {"mars": false, "jupiter": true, "saturn": true, "uranus": true, "neptune": true},
