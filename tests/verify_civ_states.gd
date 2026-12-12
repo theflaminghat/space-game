@@ -92,7 +92,7 @@ func _run() -> void:
 			kept_name = kept_name and str(free["name"]) == str(off["name"]) \
 				and str(free["alignment"]) == str(off["alignment"])
 	check(not forced_calm.has("aggressive"), "forced calm is never hostile")
-	check(forced_calm.size() == 3, "and still any of the other three: %s" % forced_calm.keys())
+	check(forced_calm.size() == 3, "and still any of the other three: %s" % str(forced_calm.keys()))
 	check(all_armed, "forced hostile is hostile, and named so")
 	check(kept_name, "forcing a calm polity calm changes nothing about it")
 	var none_hostile: bool = true
@@ -109,7 +109,7 @@ func _run() -> void:
 		sp_counts[str(sp["alignment"])] = true
 		if not P.name_matches_alignment(sp):
 			sp_misnamed += 1
-	check(sp_counts.size() == 4, "breakaway states come in all four: %s" % sp_counts.keys())
+	check(sp_counts.size() == 4, "breakaway states come in all four: %s" % str(sp_counts.keys()))
 	check(sp_misnamed == 0, "and are named for theirs")
 
 	# ── A species' colour ──

@@ -4,6 +4,10 @@
 # Each test is a SceneTree script that loads the game, pokes it, and prints "FAILS: n".
 # There is no test framework: Godot's own --script runner is the harness.
 #
+# A test also fails if anything it ran raised a SCRIPT ERROR.  Godot abandons the function and
+# carries on, so a test can reach "FAILS: 0" past an error none of its checks looked at: one load
+# raised 700,000 of them and passed.
+#
 #   tests/run.sh              all tests
 #   tests/run.sh regression   just the ones whose name contains "regression"
 #
@@ -32,6 +36,7 @@ for t in tests/*.gd; do
 	out=$(timeout "$TIMEOUT" "$GODOT" --headless --path . --script "$t" 2>&1)
 	rc=$?
 	fails=$(printf '%s\n' "$out" | grep -oE 'FAILS: [0-9]+' | tail -1 | grep -oE '[0-9]+')
+	serrs=$(printf '%s\n' "$out" | grep -c '^SCRIPT ERROR')
 	if [ "$rc" = "124" ]; then
 		echo "TIMEOUT (a script error aborts _run before quit — check the method names)"
 		broken=$((broken + 1))
@@ -39,9 +44,12 @@ for t in tests/*.gd; do
 		echo "NO RESULT"
 		printf '%s\n' "$out" | grep -E 'SCRIPT ERROR|Nonexistent|Invalid' | head -3 | sed 's/^/    /'
 		broken=$((broken + 1))
-	elif [ "$fails" = "0" ]; then
+	elif [ "$fails" = "0" ] && [ "$serrs" = "0" ]; then
 		echo "ok"
 		passed=$((passed + 1))
+	elif [ "$fails" = "0" ]; then
+		echo "$serrs SCRIPT ERROR(S)"
+		printf '%s\n' "$out" | grep -A1 '^SCRIPT ERROR' | head -6 | sed 's/^/    /'
 	else
 		echo "$fails FAILED"
 		printf '%s\n' "$out" | grep -E '^FAIL:' | head -8 | sed 's/^/    /'

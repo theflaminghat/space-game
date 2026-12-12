@@ -166,7 +166,7 @@ func _run() -> void:
 		total += float(crust[c])
 		if top == "" or float(crust[c]) > float(crust[top]):
 			top = c
-	check(absf(total / (float(pd["mass_kg"]) * 1000.0) - 1.0) < 0.01, "the whole belt's mass: %.3e g" % total)
+	check(absf(total / (float(pd["mass_kg"]) * 1000.0) - 1.0) < 0.01, "the whole belt's mass: %s g" % String.num_scientific(total))
 	check(top == "H2O", "water ice first: %s" % top)
 	for c: String in ["CO2", "CO", "CH4", "N2", "NH3", "C", "SiO2", "Fe"]:
 		check(crust.has(c), "%s is there" % c)

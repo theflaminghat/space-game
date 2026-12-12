@@ -89,8 +89,8 @@ func _run() -> void:
 	for c: Array in CEILINGS:
 		var below: float = _per_gram(str(c[0]), str(c[2]))
 		var above: float = _per_gram(str(c[1]), str(c[2]))
-		check(below < above, "%s stays under %s per gram on %s: %.3g vs %.3g"
-			% [c[0], c[1], c[2], below, above])
+		check(below < above, "%s stays under %s per gram on %s: %s vs %s"
+			% [c[0], c[1], c[2], String.num_scientific(below), String.num_scientific(above)])
 
 	# The habitat may lose to the dome on ground, but not by a hundred to one.
 	var hab: float = _per_gram("Orbital Habitat", "habitat")
