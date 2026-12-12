@@ -64,9 +64,11 @@ const VERSION: int = 1
 ##   custom  true when Game.gd handles it by hand; listed here for the inventory only
 const FIELDS: Array[Dictionary] = [
 	# ── The clock.  First, because several defaults below are "the loaded year". ──
+	# Month and day carry a `sample` (see achievements below): load_game puts a date off the
+	# calendar back on it, so a generic probe of 700 002 would come back as December.
 	{"key": "year",  "kind": INT, "default": 2026},
-	{"key": "month", "kind": INT, "default": 0},
-	{"key": "day",   "kind": INT, "default": 0},
+	{"key": "month", "kind": INT, "default": 0, "sample": 7},
+	{"key": "day",   "kind": INT, "default": 0, "sample": 13},
 
 	# ── The star ──
 	# Mass and the lifted running total are custom: mass goes through set_star_mass(), and the

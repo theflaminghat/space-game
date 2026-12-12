@@ -7753,6 +7753,14 @@ func _days_in_month(m: int, y: int) -> int:
 		return 29
 	return base[m]
 
+## A date as a save gave it, put back on the calendar: month 0..11, day 0 to its month's last.
+## Only a damaged or hand-edited file is ever off it, but _days_in_month indexes a twelve-entry
+## table with the month and _to_abs_day does that for every month up to it, so one month of
+## 700 002 was seven hundred thousand script errors on a single load.
+func _calendar_date(y: int, m: int, d: int) -> Array:
+	var cm: int = clampi(m, 0, 11)
+	return [y, cm, clampi(d, 0, _days_in_month(cm, y) - 1)]
+
 ## Absolute day index relative to 2026-01-01.  Computed in closed form so it
 ## stays O(1) even at the billions-of-years timescales the late game reaches —
 ## a per-year loop here would hang the game once `year` grows large.
@@ -12960,6 +12968,10 @@ func save_game(path: String = "") -> bool:
 ## of it, for a name with no entry — added together.
 func _rename_saved_buildings() -> void:
 	for pname: String in active_buildings:
+		# Only a { building -> count } is a switched-on record; anything else a damaged file
+		# holds here is left as it is rather than read as one.
+		if active_buildings[pname] is not Dictionary:
+			continue
 		var was: Dictionary = active_buildings[pname]
 		var roster: Array = planet_buildings.get(pname, [])
 		var now: Dictionary = {}
@@ -12984,6 +12996,8 @@ func _rename_saved_buildings() -> void:
 		for i in range(roster.size()):
 			roster[i] = BuildingData.renamed_building(str(roster[i]))
 	for pname: String in build_queue:
+		if build_queue[pname] is not Array:
+			continue
 		for job_v in (build_queue[pname] as Array):
 			if job_v is Dictionary and (job_v as Dictionary).has("building"):
 				job_v["building"] = BuildingData.renamed_building(str(job_v["building"]))
@@ -13042,6 +13056,11 @@ func load_game(path: String = "") -> bool:
 	# The clock comes first in that table, because the frontier and alien clocks below default
 	# to "the year we have just loaded" when an older save has no entry for them.
 	SaveSchema.decode(data, self, SolarSystem)
+	# The calendar's range is not a codec's to know.  The first thing a load does with the date
+	# is walk it into an absolute day (_respawn_launch_craft), and every tick after does again.
+	var today: Array = _calendar_date(year, month, day)
+	month = today[1]
+	day = today[2]
 	_invalidate_pop_parts()   # world_pop has just been replaced wholesale
 	# The setup screen's choices go back to GameSession with the run, because a restart after it
 	# ends begins on them (_on_restart_requested).  Left alone, they were whatever the setup screen
@@ -13223,10 +13242,26 @@ func load_game(path: String = "") -> bool:
 	_laser_charge = 0.0       # saved inside the reserve; the first frame charges the array again
 	_laser_charged_year = INF
 
-	if data.has("active_launches") and data["active_launches"] is Array:
-		active_launches = data["active_launches"]
-	else:
-		active_launches = []
+	# Each flight's dates go back on the calendar as the clock's did: arrivals, the craft and the
+	# launch board all turn them into absolute days.  A record that is not a record is dropped.
+	active_launches = []
+	if data.get("active_launches") is Array:
+		for l: Variant in data["active_launches"]:
+			if l is not Dictionary:
+				continue
+			var rec: Dictionary = l
+			for side: String in ["start", "end"]:
+				var mk: String = side + "_month"
+				var dk: String = side + "_day"
+				if not (rec.has(mk) or rec.has(dk)):
+					continue
+				var cal: Array = _calendar_date(int(rec.get(side + "_year", year)),
+					int(rec.get(mk, 0)), int(rec.get(dk, 0)))
+				if rec.has(mk):
+					rec[mk] = cal[1]
+				if rec.has(dk):
+					rec[dk] = cal[2]
+			active_launches.append(rec)
 	# Reserved swarm slots = Solar Deployment crafts still in flight.
 	_pending_swarm = 0
 	for _l in active_launches:

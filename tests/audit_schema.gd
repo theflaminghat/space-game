@@ -12,6 +12,22 @@ func check(ok: bool, msg: String) -> void:
 		fails += 1
 		print("FAIL: ", msg)
 
+## Counts the script errors raised while it is installed.  A script error only abandons the
+## function it is in and the load goes on, so a field the loader cannot take says nothing else:
+## the round trip below once printed seven hundred thousand of them and still passed.
+class ScriptErrorLog extends Logger:
+	var count: int = 0
+	var first: String = ""
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, _script_backtrace: Array[ScriptBacktrace]) -> void:
+		if error_type != Logger.ERROR_TYPE_SCRIPT:
+			return
+		if count == 0:
+			first = "%s at %s (%s:%d)" % [rationale if rationale != "" else code, function, file, line]
+		count += 1
+	func _log_message(_message: String, _error: bool) -> void:
+		pass
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -83,7 +99,9 @@ func _run() -> void:
 		if expect.has(str(f["key"])):
 			target.set(SS_.prop_of(f), _wrecked(int(f["kind"])))
 
-	g.load_game(path)
+	var errs: ScriptErrorLog = _load_counting(g, path)
+	check(errs.count == 0, "loading the probed save raises no script error: %d, first %s"
+		% [errs.count, errs.first])
 
 	var lost: Array = []
 	for f: Dictionary in plain:
@@ -107,12 +125,51 @@ func _run() -> void:
 	var f2 := FileAccess.open("user://saves/schema_empty.json", FileAccess.WRITE)
 	f2.store_string(JSON.stringify({"year": 3000}))
 	f2.close()
-	g.load_game("user://saves/schema_empty.json")
+	errs = _load_counting(g, "user://saves/schema_empty.json")
 	check(g.year == 3000, "a nearly empty save still loads: year %d" % g.year)
 	check(ss.star_drift_ly == Vector3.ZERO, "and missing fields take their defaults")
+	check(errs.count == 0, "and raises no script error: %d, first %s" % [errs.count, errs.first])
+
+	# ── 4. A damaged save loads, and loads quietly ──
+	# What a hand-edited or damaged file can hold: a date off the calendar, which _to_abs_day used
+	# to walk a month at a time into a twelve-entry table, and records of the wrong shape where the
+	# loader expects a planet's switched-on counts, its build queue, or a flight.
+	var broken: Dictionary = data.duplicate(true)   # the real save from section 1
+	var by: int = int(broken.get("year", 2026))
+	broken["month"] = 700002
+	broken["day"] = 700003
+	broken["active_buildings"] = {"probe_on": 3, "probe_off": "on"}
+	broken["build_queue"] = {"probe_queue": 5}
+	broken["active_launches"] = [7, {"id": 1, "origin": "earth", "target": "mars",
+		"status": "active", "start_year": by, "start_month": 40, "start_day": -5,
+		"end_year": by + 1, "end_month": 99, "end_day": 400}]
+	var f3 := FileAccess.open("user://saves/schema_broken.json", FileAccess.WRITE)
+	f3.store_string(JSON.stringify(broken))
+	f3.close()
+	errs = _load_counting(g, "user://saves/schema_broken.json")
+	check(errs.count == 0, "a damaged save raises no script error: %d, first %s"
+		% [errs.count, errs.first])
+	check(g.year == by and g.month == 11 and g.day == 30,
+		"a date off the calendar goes back on it: %d-%d-%d" % [g.year, g.month, g.day])
+	check(g.active_launches.size() == 1,
+		"a flight that is not a record is dropped: %d left" % g.active_launches.size())
+	if g.active_launches.size() == 1:
+		var fl: Dictionary = g.active_launches[0]
+		check(int(fl["start_month"]) == 11 and int(fl["start_day"]) == 0
+			and int(fl["end_month"]) == 11 and int(fl["end_day"]) == 30,
+			"and a flight's dates go back on it: %s" % str(fl))
 
 	print("FAILS: %d" % fails)
 	quit()
+
+
+## Load `path` into the game, counting the script errors the load raises.
+func _load_counting(g: Node, path: String) -> ScriptErrorLog:
+	var errs := ScriptErrorLog.new()
+	OS.add_logger(errs)
+	g.load_game(path)
+	OS.remove_logger(errs)
+	return errs
 
 
 ## Whether every entry the save carried is present in what came back, for a field load_game
