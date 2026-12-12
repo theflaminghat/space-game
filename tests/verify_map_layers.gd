@@ -44,8 +44,8 @@ func _run() -> void:
 	# Every class names a colour, and it is the SAME colour the map paints that star — the two
 	# used to be one match statement and are now one table, which is the whole point.
 	check(sm.STAR_CLASSES.size() == 8, "eight classes: %d" % sm.STAR_CLASSES.size())
-	check(sm._status_color_of(true, "") == sm._class_color(sm.STAR_CLASS_HUMAN),
-		"a colonised star is drawn in the Human colour")
+	check(sm._status_color_of(true, "") == sm._class_color(sm.STAR_CLASS_OURS),
+		"a colonised star is drawn in the Ours colour")
 	check(sm._status_color_of(false, "aggressive") == sm._class_color(sm.STAR_CLASS_HOSTILE),
 		"and an aggressive one in the Aggressive colour")
 	check(sm._status_color_of(false, "peaceful") == sm._class_color(sm.STAR_CLASS_FRIENDLY),
@@ -61,7 +61,7 @@ func _run() -> void:
 	check(sm._status_color_of(false, "") == sm._class_color(sm.STAR_CLASS_EMPTY),
 		"and an empty system Uninhabited")
 	# Colonised beats whoever else is claimed to be there, in both.
-	check(sm.star_class(true, "aggressive") == sm.STAR_CLASS_HUMAN,
+	check(sm.star_class(true, "aggressive") == sm.STAR_CLASS_OURS,
 		"ours is ours even where somebody hostile is also recorded")
 	var seen: Dictionary = {}
 	for c2: Dictionary in sm.STAR_CLASSES:

@@ -2037,7 +2037,8 @@ room left for an exemption to hide in.
 ### The star map's layer filter
 
 Checkboxes in the map's top-right corner decide what is drawn: **Stars** (with a class each for
-Human, Allied, Friendly, Neutral, Unfriendly, Aggressive, Unknown and Uninhabited), **Clusters**,
+Ours, Allied, Friendly, Neutral, Unfriendly, Aggressive, Unknown and Uninhabited, or in the species
+view a box per species), **Clusters**,
 **Galaxies**, **Our regions** and **Rival front**. All on by default, so a filter nobody touches
 changes nothing.
 
@@ -2080,11 +2081,16 @@ opacity), and draw an inhabited star too small to be a body as a 4 px dot (`VIEW
 batch of its own over the background: a two-pixel point says nothing in a view whose subject is
 who lives where.
 
-The species view lists the species seen above the filter, most systems first, each in its colour;
-Game pushes `star → race id` (`_displayed_species`) and the names with the faction map. A view
-only colours — the filter still decides what is drawn, so its checkboxes keep their alignment
-swatches — and, like the filter, it is not saved. Switching bumps `_filter_version`, and a species
-push bumps `_marked_version`, so the cached star pass rebuilds for either.
+The filter under Stars follows the view. Stars and Alignment list the alignment classes, with our
+own systems as **Ours**: "Human" is a species, not where a system stands with us, and a human state
+that broke away is listed by its alignment like anyone else. Species lists the species instead
+(`_refresh_species_boxes`): **Human** first (our systems and every human state), then each species
+seen, most systems first, each in its colour, the ones past `SPECIES_BOX_MAX` sharing one
+`SPECIES_OTHER` box. Each is a filter as well as the legend: in the species view an inhabited star
+answers to its species' box (`species_shown`), in the others to its class. **Uninhabited** is one
+box all three views share. Game pushes `star → race id` (`_displayed_species`) and the names with
+the faction map. Like the filter, the view is not saved. Switching bumps `_filter_version`, and a
+species push bumps `_marked_version`, so the cached star pass rebuilds for either.
 
 ### The band: one size of hardware, and a gap wider than it
 

@@ -2464,7 +2464,8 @@ func _ensure_star_view_cache(star_list: Array, tol: float) -> void:
 		# Read from the holder arrays, so the exemption costs two indexed reads per star.
 		if d0 > STAR_RENDER_MAX_LY and not (selected or col0 or fac0 != ""):
 			continue
-		if not _star_shown(col0, fac0):
+		if not _star_shown(col0, fac0,
+				str(s0["name"]) if (fac0 != "" and not col0 and _view == VIEW_SPECIES) else ""):
 			continue
 		_sv_idx.append(si)
 		_sv_lp.append(_rel(s0["pos"]))
@@ -2603,9 +2604,10 @@ var _class_boxes: Dictionary = {}        # star class id → CheckBox
 ## alike, in the colour of where it stands with us or of the species that lives there, and grey
 ## out the uninhabited, so the political shape of the neighbourhood reads at a glance.
 ##
-## A view only colours.  The filter below it still decides what is drawn, in every view — which is
-## why its checkboxes keep their alignment colours in the species view, where the species list
-## above them is the legend.  Like the filter, the view is not saved.
+## The filter below follows the view, and is its legend.  Stars and Alignment list the alignment
+## classes: Ours, then everyone else by where they stand with us.  Species lists the species
+## instead, Human first, and each box shows or hides that species' systems.  Uninhabited is one
+## box shared by all three.  Like the filter, the view is not saved.
 const VIEW_STARS: String = "stars"
 const VIEW_ALIGNMENT: String = "alignment"
 const VIEW_SPECIES: String = "species"
@@ -2615,7 +2617,7 @@ const VIEWS: Array[Dictionary] = [
 	{"id": VIEW_ALIGNMENT, "label": "Alignment",
 		"tip": "Every inhabited system in the colour of where it stands with us, uninhabited ones greyed. The classes below are the legend."},
 	{"id": VIEW_SPECIES, "label": "Species",
-		"tip": "Every inhabited system in the colour of the species living there, uninhabited ones greyed. Humanity is green, whichever government holds the system."},
+		"tip": "Every inhabited system in the colour of the species living there, uninhabited ones greyed. Humanity is green, whichever government holds the system. The species below are the legend."},
 ]
 var _view: String = VIEW_STARS
 var _view_buttons: Dictionary = {}       # view id → Button
@@ -2631,9 +2633,18 @@ const VIEW_DOT_PX: float = 4.0
 ## (_displayed_species / _species_names): star → race id, race id → name.
 var _star_race: Dictionary = {}
 var _race_names: Dictionary = {}
-## The species view's legend: one line per species seen, most systems first.
-var _species_legend: VBoxContainer = null
-const SPECIES_LEGEND_MAX: int = 10
+## The species view's filter: race id → shown.  Every species starts shown, so one never seen
+## before is drawn.  SPECIES_OTHER answers for every species without a box of its own.
+var _species_shown: Dictionary = {}
+## Its boxes, in the indented list under Stars where the alignment classes are in the other views:
+## Human first, then one per species seen, most systems first.  race id → CheckBox.
+var _species_box_list: VBoxContainer = null
+var _species_boxes: Dictionary = {}
+## The species that have a box of their own right now; any other answers to SPECIES_OTHER.
+var _species_boxed: Dictionary = {}
+const SPECIES_BOX_MAX: int = 10
+## The box for every species past SPECIES_BOX_MAX, and any system whose species is not on record.
+const SPECIES_OTHER: String = "_other"
 
 ## Which view the map is in: one of VIEWS' ids.
 func view_mode() -> String:
@@ -2650,7 +2661,7 @@ func set_view(id: String) -> void:
 	_view = id
 	for vid: String in _view_buttons:
 		(_view_buttons[vid] as Button).set_pressed_no_signal(vid == id)
-	_refresh_species_legend()
+	_refresh_species_boxes()
 	_on_filter_changed()
 
 ## Push who lives where by species.  Pushed with everything else four times a second, so only a
@@ -2661,7 +2672,7 @@ func set_star_species(star_race: Dictionary, race_names: Dictionary) -> void:
 	_star_race = star_race
 	_race_names = race_names
 	_marked_version += 1
-	_refresh_species_legend()
+	_refresh_species_boxes()
 	queue_redraw()
 
 ## The colour a species is painted in the species view.
@@ -2683,46 +2694,93 @@ func _view_color(colonised: bool, faction: String, star_name: String) -> Color:
 		return species_color(rid) if rid != "" else STATUS_COL_UNKNOWN
 	return _status_color_of(colonised, faction)
 
-## Rebuild the species legend: shown only in the species view, one line per species with a
-## detected system, most systems first, in the colour the map paints it.
-func _refresh_species_legend() -> void:
-	if _species_legend == null:
-		return
-	_species_legend.visible = _view == VIEW_SPECIES
-	if not _species_legend.visible:
-		return
-	for c in _species_legend.get_children():
-		_species_legend.remove_child(c)
-		c.queue_free()
+## The species view's rows: [race id, name, systems], Human first and always, then every other
+## species by how many systems it holds, the ones past SPECIES_BOX_MAX folded into SPECIES_OTHER
+## with any system whose species is not on record.
+func _species_rows() -> Array:
 	var counts: Dictionary = {}
 	for star: String in _star_race:
 		var rid: String = str(_star_race[star])
 		counts[rid] = int(counts.get(rid, 0)) + 1
-	var rows: Array = []
+	var human: int = _colonized.size() + int(counts.get(SPECIES_HUMAN, 0))
+	counts.erase(SPECIES_HUMAN)
+	var others: Array = []
 	for rid: String in counts:
-		rows.append([-int(counts[rid]), str(_race_names.get(rid, "?")), rid])
-	rows.sort()
-	var head := Label.new()
-	head.text = "Species seen" if not rows.is_empty() else "No other species seen"
-	head.add_theme_font_size_override("font_size", 11)
-	head.add_theme_color_override("font_color", UIPalette.DIM)
-	_species_legend.add_child(head)
-	for k in range(mini(rows.size(), SPECIES_LEGEND_MAX)):
-		var r: Array = rows[k]
-		var n: int = -int(r[0])
-		var l := Label.new()
-		l.text = "■ %s · %d" % [str(r[1]), n]
-		l.tooltip_text = "%s: %d detected system%s." % [str(r[1]), n, "" if n == 1 else "s"]
-		l.mouse_filter = Control.MOUSE_FILTER_PASS
-		l.add_theme_font_size_override("font_size", 11)
-		l.add_theme_color_override("font_color", species_color(str(r[2])))
-		_species_legend.add_child(l)
-	if rows.size() > SPECIES_LEGEND_MAX:
-		var more := Label.new()
-		more.text = "and %d more" % (rows.size() - SPECIES_LEGEND_MAX)
-		more.add_theme_font_size_override("font_size", 11)
-		more.add_theme_color_override("font_color", UIPalette.DIM)
-		_species_legend.add_child(more)
+		others.append([-int(counts[rid]), str(_race_names.get(rid, "?")), rid])
+	others.sort()
+	var rows: Array = [[SPECIES_HUMAN, "Human", human]]
+	var rest: int = 0
+	var rest_kinds: int = 0
+	for k in range(others.size()):
+		var o: Array = others[k]
+		if k < SPECIES_BOX_MAX and str(o[2]) != "":
+			rows.append([str(o[2]), str(o[1]), -int(o[0])])
+		else:
+			rest += -int(o[0])
+			rest_kinds += 1 if str(o[2]) != "" else 0
+	if rest > 0:
+		rows.append([SPECIES_OTHER, "%d other species" % rest_kinds if rest_kinds > 0 else "Unknown species", rest])
+	return rows
+
+## Fit the filter list to the view: the alignment classes in Stars and Alignment, the species in
+## Species, with Uninhabited in all three.  The species boxes are kept and relabelled rather than
+## rebuilt, since this runs whenever a system is detected or settled, and a box rebuilt under the
+## pointer drops the click.
+func _refresh_species_boxes() -> void:
+	if _species_box_list == null:
+		return
+	var in_species: bool = _view == VIEW_SPECIES
+	for cls: String in _class_boxes:
+		(_class_boxes[cls] as CheckBox).visible = cls == STAR_CLASS_EMPTY or not in_species
+	_species_box_list.visible = in_species
+	if not in_species:
+		return
+	var rows: Array = _species_rows()
+	var want: Dictionary = {}
+	var stars_on: bool = bool(_layers.get("stars", true))
+	for i in range(rows.size()):
+		var rid: String = str(rows[i][0])
+		var n: int = int(rows[i][2])
+		want[rid] = true
+		var cb: CheckBox = _species_boxes.get(rid)
+		if cb == null:
+			var col: Color = UIPalette.DIM if rid == SPECIES_OTHER else species_color(rid)
+			cb = _filter_box(col, func(on: bool) -> void: set_species_shown(rid, on))
+			cb.button_pressed = bool(_species_shown.get(rid, true))
+			_species_box_list.add_child(cb)
+			_species_boxes[rid] = cb
+		cb.text = "%s · %d" % [str(rows[i][1]), n]
+		cb.disabled = not stars_on
+		if rid == SPECIES_HUMAN:
+			cb.tooltip_text = "Humanity: your own systems, and any human state that broke away (%d)." % n
+		elif rid == SPECIES_OTHER:
+			cb.tooltip_text = "Every species without a box of its own above: %d system%s." % [n, "" if n == 1 else "s"]
+		else:
+			cb.tooltip_text = "%s: %d detected system%s." % [str(rows[i][1]), n, "" if n == 1 else "s"]
+		_species_box_list.move_child(cb, i)
+	for rid: String in _species_boxes.keys():
+		if not want.has(rid):
+			var gone: CheckBox = _species_boxes[rid]
+			_species_boxes.erase(rid)
+			_species_box_list.remove_child(gone)
+			gone.queue_free()
+	want.erase(SPECIES_OTHER)
+	if want != _species_boxed:
+		_species_boxed = want
+		_filter_version += 1      # a species moving into or out of the catch-all may change its state
+
+## Whether a species' systems are drawn in the species view.  One without a box of its own answers
+## to the catch-all's.
+func species_shown(race_id: String) -> bool:
+	var own: bool = race_id == SPECIES_HUMAN or _species_boxed.has(race_id)
+	return bool(_species_shown.get(race_id if own else SPECIES_OTHER, true))
+
+## Show or hide one species (or SPECIES_OTHER) in the species view.
+func set_species_shown(race_id: String, on: bool) -> void:
+	_species_shown[race_id] = on
+	if _species_boxes.has(race_id):
+		(_species_boxes[race_id] as CheckBox).set_pressed_no_signal(on)
+	_on_filter_changed()
 
 ## Whether a layer is drawn.
 func layer_shown(id: String) -> bool:
@@ -2735,9 +2793,15 @@ func star_class_shown(cls: String) -> bool:
 		return false
 	return bool(_star_classes.get(cls, true))
 
-## Whether a star is drawn, from the two facts the culling pass already has.
-func _star_shown(colonised: bool, faction: String) -> bool:
-	return star_class_shown(star_class(colonised, faction))
+## Whether a star is drawn, from the two facts the culling pass already has, and in the species
+## view the name of an inhabited one, for its species.  Uninhabited answers to its own box in
+## every view.
+func _star_shown(colonised: bool, faction: String, star_name: String = "") -> bool:
+	if _view != VIEW_SPECIES or (not colonised and faction == ""):
+		return star_class_shown(star_class(colonised, faction))
+	if not bool(_layers.get("stars", true)):
+		return false
+	return species_shown(SPECIES_HUMAN if colonised else str(_star_race.get(star_name, "")))
 
 ## Turn a layer on or off from outside the panel (the console, a test, a future hotkey).
 func set_layer_shown(id: String, on: bool) -> void:
@@ -2765,6 +2829,8 @@ func _on_filter_changed() -> void:
 	var stars_on: bool = bool(_layers.get("stars", true))
 	for cls: String in _class_boxes:
 		(_class_boxes[cls] as CheckBox).disabled = not stars_on
+	for rid: String in _species_boxes:
+		(_species_boxes[rid] as CheckBox).disabled = not stars_on
 	# A selection that is no longer drawn is dropped rather than left pointing at nothing: the
 	# launch panel and the info box both read it, and a ring around a hidden star is a ghost.
 	_resolve_selection()
@@ -2772,7 +2838,7 @@ func _on_filter_changed() -> void:
 		var stars: Array = all_stars()
 		if _selected < stars.size():
 			var nm: String = str((stars[_selected] as Dictionary)["name"])
-			if not _star_shown(_colonized.has(nm), str(_factions.get(nm, ""))):
+			if not _star_shown(_colonized.has(nm), str(_factions.get(nm, "")), nm):
 				_selected = -1
 				_update_launch_ui()
 				star_selected.emit(selected_star())
@@ -2831,10 +2897,6 @@ func _build_layer_ui() -> void:
 		vrow.add_child(vbtn)
 		_view_buttons[vid] = vbtn
 	vb.add_child(vrow)
-	_species_legend = VBoxContainer.new()
-	_species_legend.add_theme_constant_override("separation", 0)
-	_species_legend.visible = false
-	vb.add_child(_species_legend)
 	vb.add_child(HSeparator.new())
 
 	_layer_boxes["stars"] = _layer_box(vb, "Stars", "stars",
@@ -2847,20 +2909,23 @@ func _build_layer_ui() -> void:
 	cvb.add_theme_constant_override("separation", 1)
 	indent.add_child(cvb)
 	vb.add_child(indent)
+	_species_box_list = VBoxContainer.new()
+	_species_box_list.add_theme_constant_override("separation", 1)
+	_species_box_list.visible = false
 	for c: Dictionary in STAR_CLASSES:
 		var cls: String = str(c["id"])
 		_star_classes[cls] = true
-		var cb := CheckBox.new()
+		# The species view's list stands where the alignment classes do, above the one box all
+		# the views share.
+		if cls == STAR_CLASS_EMPTY:
+			cvb.add_child(_species_box_list)
+		var cb := _filter_box(c["color"], func(on: bool) -> void: set_star_class_shown(cls, on))
 		cb.text = str(c["label"])
 		cb.button_pressed = true
-		cb.add_theme_font_size_override("font_size", 11)
-		# The swatch is the point: this list is the only place the map says what its colours mean.
-		cb.add_theme_color_override("font_color", c["color"])
-		cb.add_theme_color_override("font_hover_color", c["color"])
-		cb.add_theme_color_override("font_pressed_color", c["color"])
-		cb.toggled.connect(func(on: bool) -> void: set_star_class_shown(cls, on))
+		cb.tooltip_text = str(c.get("tip", ""))
 		cvb.add_child(cb)
 		_class_boxes[cls] = cb
+	_refresh_species_boxes()
 
 	_layer_boxes["clusters"] = _layer_box(vb, "Clusters", "clusters",
 		"The generated cluster shell — everything too far to resolve star by star.")
@@ -2871,6 +2936,17 @@ func _build_layer_ui() -> void:
 	_layer_boxes["front"] = _layer_box(vb, "Rival front", "front",
 		"Volumes taken by somebody else's self-replicating probes. Solid where they hold it outright and your swarm will not fly there; faint where it is still contested and still yours to race for.")
 
+
+## One box of the star list, in the colour it stands for: the swatch is the point, since this list
+## is the only place the map says what its colours mean.
+func _filter_box(col: Color, on_toggled: Callable) -> CheckBox:
+	var cb := CheckBox.new()
+	cb.add_theme_font_size_override("font_size", 11)
+	cb.add_theme_color_override("font_color", col)
+	cb.add_theme_color_override("font_hover_color", col)
+	cb.add_theme_color_override("font_pressed_color", col)
+	cb.toggled.connect(on_toggled)
+	return cb
 
 ## One top-level layer checkbox.
 func _layer_box(parent: Control, label: String, id: String, tip: String) -> CheckBox:
@@ -3708,9 +3784,11 @@ func set_interstellar_state(colonized: Dictionary, missions: Array, energy: floa
 	# A value compare of the whole dictionary is exactly what the cache's own comment says it is
 	# avoiding — but it is avoiding it against the wrong alternative. The compare costs a
 	# fraction of a millisecond; the rebuild it prevents costs forty.
-	if colonized != _colonized:
-		_marked_version += 1
+	var moved: bool = colonized != _colonized
 	_colonized = colonized
+	if moved:
+		_marked_version += 1
+		_refresh_species_boxes()       # the Human box counts them
 	_marked_stars = not _colonized.is_empty() or not _factions.is_empty()
 	_missions = missions
 	_avail_energy = energy
@@ -4180,7 +4258,7 @@ func focus_star(star_name: String) -> bool:
 	if idx >= 0:
 		# A star the filter hides is refused, as a hidden cluster is below and as a click on one
 		# is: selecting it would leave the info box describing something not on the map.
-		if not _star_shown(_colonized.has(star_name), str(_factions.get(star_name, ""))):
+		if not _star_shown(_colonized.has(star_name), str(_factions.get(star_name, "")), star_name):
 			return false
 		_selected = idx
 		_selected_cluster = -1
@@ -4435,7 +4513,10 @@ const STATUS_COL_HOSTILE:  Color = Color(1.00, 0.35, 0.35)   # inhabited, hostil
 # The filter and the palette ask the same question and must never disagree about the answer, so
 # they both go through star_class().  "peaceful" is the word the simulation uses and "friendly"
 # is the word on the checkbox; this is where the two meet.
-const STAR_CLASS_HUMAN:    String = "human"
+## Our own systems.  A class of ALIGNMENT, where they stand with us, so it is not called Human:
+## the species view is where humanity is named, and a human state that broke away is listed here
+## by how it stands with us, like anyone else.
+const STAR_CLASS_OURS:     String = "ours"
 const STAR_CLASS_ALLIED:   String = "allied"
 const STAR_CLASS_HOSTILE:  String = "aggressive"
 const STAR_CLASS_UNFRIENDLY: String = "unfriendly"
@@ -4452,7 +4533,8 @@ const STAR_CLASS_EMPTY:    String = "empty"
 ## run friendliest first: Allied is a standing (an alliance accepted), the four after it are the
 ## temperaments of Polities.TEMPERAMENTS.
 const STAR_CLASSES: Array[Dictionary] = [
-	{"id": STAR_CLASS_HUMAN,      "label": "Human",       "color": STATUS_COL_HUMAN},
+	{"id": STAR_CLASS_OURS,       "label": "Ours",        "color": STATUS_COL_HUMAN,
+		"tip": "Systems your civilisation holds."},
 	{"id": STAR_CLASS_ALLIED,     "label": "Allied",      "color": STATUS_COL_ALLIED},
 	{"id": STAR_CLASS_FRIENDLY,   "label": "Friendly",    "color": STATUS_COL_PEACEFUL},
 	{"id": STAR_CLASS_NEUTRAL,    "label": "Neutral",     "color": STATUS_COL_NEUTRAL},
@@ -4467,7 +4549,7 @@ const STAR_CLASSES: Array[Dictionary] = [
 ## "" for nobody there.
 static func star_class(colonised: bool, faction: String) -> String:
 	if colonised:
-		return STAR_CLASS_HUMAN
+		return STAR_CLASS_OURS
 	match faction:
 		"allied":
 			return STAR_CLASS_ALLIED

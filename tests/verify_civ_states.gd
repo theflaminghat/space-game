@@ -343,7 +343,20 @@ func _run() -> void:
 	check(_close(colour_of.call(B), sm.STATUS_COL_NEUTRAL), "the neutral in its")
 	var ce: Color = colour_of.call(E)
 	check(_close(ce, sm.VIEW_EMPTY_COL) and ce.a < 0.5, "and an empty star greyed out: %s" % ce)
-	check(not sm._species_legend.visible, "no species legend outside the species view")
+	# Its filter lists alignments: our own systems are Ours, and nothing is listed as Human.
+	var shown_labels = func(boxes: Dictionary) -> Array:
+		var out: Array = []
+		for k in boxes:
+			# Its own flag and its list's: the map itself is hidden while it is staged.
+			var b: CheckBox = boxes[k]
+			if b.visible and (b.get_parent() as Control).visible:
+				out.append(b.text)
+		return out
+	var align_labels: Array = shown_labels.call(sm._class_boxes)
+	check(align_labels.has("Ours") and align_labels.has("Allied") and align_labels.has("Uninhabited"),
+		"Alignment view: the filter lists the alignments, Ours among them: %s" % [align_labels])
+	check(not align_labels.has("Human") and shown_labels.call(sm._species_boxes).is_empty(),
+		"and no Human box, nor any species: %s" % [align_labels])
 	# Species: painted by species.
 	(sm._view_buttons[sm.VIEW_SPECIES] as Button).button_pressed = true
 	check(sm.view_mode() == sm.VIEW_SPECIES, "the Species button switches the view")
@@ -356,26 +369,46 @@ func _run() -> void:
 	sm.set_star_species({A: rid_a, B: sm.SPECIES_HUMAN}, {rid_a: "Thessi", sm.SPECIES_HUMAN: "Humanity"})
 	check(_close(colour_of.call(B), sm.STATUS_COL_HUMAN), "and so is a human state's")
 	sm.set_star_species({A: rid_a, B: rid_b}, {rid_a: "Thessi", rid_b: "Korvani"})
-	# The legend.
-	check(sm._species_legend.visible, "the species view shows a legend")
-	var lines: Array = []
-	for ch in sm._species_legend.get_children():
-		if ch is Label:
-			lines.append(ch)
-	check(lines.size() == 3, "a heading and one line per species: %d" % lines.size())
-	var named_t: bool = false
-	for l: Label in lines:
-		if l.text.contains("Thessi"):
-			named_t = _close(l.get_theme_color("font_color"), P.race_color(rid_a))
-	check(named_t, "each line in its species' colour")
-	# Many systems of one species list it first.
+	# Its filter lists species instead: Human first, then each species seen, in its colour, with
+	# Uninhabited still there; the alignment classes give way.
+	var sp_labels: Array = shown_labels.call(sm._species_boxes)
+	var cls_labels: Array = shown_labels.call(sm._class_boxes)
+	check(cls_labels == ["Uninhabited"], "Species view: of the alignment boxes only Uninhabited stays: %s" % [cls_labels])
+	check(sp_labels.size() == 3, "a box for Human and one per species seen: %s" % [sp_labels])
+	var human_box: CheckBox = sm._species_boxes.get(sm.SPECIES_HUMAN)
+	check(human_box != null and human_box.get_index() == 0 and human_box.text.begins_with("Human"),
+		"Human first: %s" % (human_box.text if human_box else "none"))
+	var thessi: CheckBox = sm._species_boxes.get(rid_a)
+	check(thessi != null and thessi.text.contains("Thessi")
+		and _close(thessi.get_theme_color("font_color"), P.race_color(rid_a)),
+		"each species in its own colour")
+	# Many systems of one species list it first, after Human.
 	sm.set_star_species({A: rid_a, B: rid_b, E: rid_b}, {rid_a: "Thessi", rid_b: "Korvani"})
-	var first: String = (sm._species_legend.get_child(1) as Label).text
-	check(first.contains("Korvani") and first.contains("2"), "most systems first: '%s'" % first)
+	var second: CheckBox = sm._species_box_list.get_child(1)
+	check(second.text.contains("Korvani") and second.text.contains("2"), "most systems first: '%s'" % second.text)
+	sm.set_star_species({A: rid_a, B: rid_b}, {rid_a: "Thessi", rid_b: "Korvani"})
+	# A box is a filter: Korvani off hides its system and nobody else's.
+	var in_cache = func(nm: String) -> bool:
+		sm._ensure_star_view_cache(sm._drawn_star_list(), 1.0)
+		for i3 in range(stars.size()):
+			if str(stars[i3]["name"]) == nm:
+				return Array(sm._sv_idx).has(i3)
+		return false
+	(sm._species_boxes[rid_b] as CheckBox).button_pressed = false
+	check(not in_cache.call(B) and in_cache.call(A) and in_cache.call(E),
+		"unticking Korvani hides its system alone")
+	# The species filter is the species view's: in Alignment that system is back, as neutral.
+	(sm._view_buttons[sm.VIEW_ALIGNMENT] as Button).button_pressed = true
+	check(in_cache.call(B), "the Alignment view still draws it")
+	(sm._view_buttons[sm.VIEW_SPECIES] as Button).button_pressed = true
+	check(not in_cache.call(B), "and the Species view still hides it")
+	(sm._species_boxes[rid_b] as CheckBox).button_pressed = true
+	check(in_cache.call(B), "until it is ticked again")
 	# Back to stars.
 	(sm._view_buttons[sm.VIEW_STARS] as Button).button_pressed = true
 	check(_close(colour_of.call(E), sm.STATUS_COL_EMPTY), "the Stars view puts the empty star back")
-	check(not sm._species_legend.visible, "and hides the legend")
+	check(shown_labels.call(sm._species_boxes).is_empty() and shown_labels.call(sm._class_boxes).has("Ours"),
+		"and the alignment list with it")
 
 	print("FAILS: %d" % fails)
 	quit()
