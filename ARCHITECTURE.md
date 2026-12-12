@@ -261,8 +261,16 @@ frames an orbit) of real time — all four at 1 000×, Uranus and Neptune at 10 
 Moving between two rungs past 100× flips nothing global, so each giant compares `orbit_drawn()`
 with what it last applied every frame, and one that comes back while the system is still a blur
 takes up today's date (`_date_now`, Game's `year_continuous`), as every body does when the system
-comes back. The rocky worlds never pass it on the ladder (Mars at 1 000× is 0.17 s), and the
-belt's hub keeps its own rules, so the cutoff is for giants only.
+comes back. The belt's hub keeps its own rules.
+
+**Under the system's cutoff every body goes by its own year too, which in practice is Mercury.**
+Its 88 days are 0.22 s at 100×, a lap every thirteen frames, so `orbit_drawn()` makes it a ring at
+100× while Venus (0.56 s) and everything further out is drawn. Unlike a body past the cutoff, it
+does not freeze: its mean anomaly and `orbit_angle` keep running, because the launch windows read
+`orbit_angle` (`_build_orbital_state`) and the clock has not stopped. Only the node is held where
+it was (`_update_kepler_position(false)`), so a camera following it is not whirled round the Sun
+looking at a ring. The frame it is drawn again it takes up the place its orbit has reached. The
+per-frame `orbit_drawn()` check covers every body now, not only the giants.
 
 **Moons and orbital hardware go by their own orbits, at every speed.** They were drawn at every
 speed up to the system's cutoff and hidden past it, but their orbits are days and weeks: a moon

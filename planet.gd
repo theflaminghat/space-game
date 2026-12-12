@@ -801,20 +801,25 @@ func engulf() -> void:
 	if _rings:       _rings.visible        = false
 	set_process(false)                   # no more orbit / moon / infra updates for a dead world
 
-## Whether this body's own orbit is drawn at the current speed: whenever the system's is, and for
-## a gas giant past that for as long as its year is long enough to follow
-## (SolarSystem.giant_orbit_resolvable).  Only the body itself: its lanes, satellites and the
-## rest of the system still go by solar_system_active.
+## Whether this body's own orbit is drawn at the current speed: for as long as its year is long
+## enough to follow (SolarSystem.orbit_followable) — under the system's cutoff for every body, and
+## past it for a gas giant (SolarSystem.giant_orbit_resolvable).  Only the body itself: its lanes
+## and moons go by their own orbits, and the rest of the system by solar_system_active.
+##
+## Under the cutoff this is Mercury's alone.  Its year is 88 days, which at 100x is 0.22 s, a lap
+## every thirteen frames; Venus's at 100x is 0.56 s, and every other year is longer.
 func orbit_drawn() -> bool:
+	var own: bool = not _use_kepler or _mean_motion_rad_per_day <= 0.0 \
+		or SolarSystem.orbit_followable(TAU / _mean_motion_rad_per_day)
 	if SolarSystem.solar_system_active:
-		return true
+		return own
 	if type != Type.GAS_GIANT or not _use_kepler or _mean_motion_rad_per_day <= 0.0 or _engulfed:
 		return false
-	return SolarSystem.giant_orbit_resolvable(TAU / _mean_motion_rad_per_day)
+	return own
 
-## What _sync_visibility last applied, so _process can tell when a giant crosses its own cutoff:
-## the speed moving between two rungs past 100x does not flip solar_system_active, so nothing
-## else would announce it.
+## What _sync_visibility last applied, so _process can tell when a body crosses its own cutoff:
+## the speed moving between two rungs, on either side of 100x, does not flip solar_system_active,
+## so nothing else would announce it.
 var _orbit_drawn_state: bool = true
 
 func _sync_visibility() -> void:
@@ -957,10 +962,10 @@ func _process(delta: float) -> void:
 			_sun_last_year = cur_year
 			_update_sun_appearance(cur_year)
 
-	# A giant's own cutoff is crossed between two rungs past 100x, which flips nothing else.
+	# A body's own cutoff is crossed between two rungs, which flips nothing else.
+	if type != Type.STAR and orbit_drawn() != _orbit_drawn_state:
+		_sync_visibility()
 	if type == Type.GAS_GIANT:
-		if orbit_drawn() != _orbit_drawn_state:
-			_sync_visibility()
 		if not _orbit_drawn_state:
 			return
 	elif not SolarSystem.solar_system_active:
@@ -978,7 +983,12 @@ func _process(delta: float) -> void:
 		_mean_anomaly_rad = fmod(_mean_anomaly_rad, TAU)
 		if _mean_anomaly_rad < 0.0:
 			_mean_anomaly_rad += TAU
-		_update_kepler_position()
+		# A body that is its ring under the system's cutoff (Mercury from 100x) keeps its orbit
+		# running — the launch windows read orbit_angle, and the clock has not stopped — but holds
+		# the node where it was: nothing of it is drawn, and a camera following it would otherwise
+		# be whirled round the Sun four times a second looking at a ring.  It takes up its place
+		# the frame it is drawn again.
+		_update_kepler_position(_orbit_drawn_state)
 	else:
 		# Fallback: circular orbit with speed multiplier (sun, unknown bodies)
 		var angular_velocity: float = (TAU / (EARTH_ORBIT_DAYS * SolarSystem.seconds_per_day)) * speed
@@ -994,7 +1004,7 @@ func _process(delta: float) -> void:
 
 # ── Keplerian position update ─────────────────────────────────────────────────
 
-func _update_kepler_position() -> void:
+func _update_kepler_position(move: bool = true) -> void:
 	# 1. Eccentric anomaly E via Newton-Raphson on M = E − e·sin(E)
 	var E: float = _solve_kepler(_mean_anomaly_rad, _eccentricity)
 
@@ -1015,6 +1025,9 @@ func _update_kepler_position() -> void:
 	# 5. Ecliptic longitude in game plane:  λ = ν + ω̄
 	orbit_angle = nu + _long_periapsis_rad
 
+	# The angle without the move, for a body held where it was while it is a ring (_process).
+	if not move:
+		return
 	position = Vector3(
 		r_vis * sin(orbit_angle),
 		0.0,

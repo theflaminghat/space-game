@@ -2,7 +2,8 @@ extends SceneTree
 
 ## Above SolarSystem.ORBIT_BLUR_ABOVE_MULT the bodies stop being drawn individually and each
 ## orbit shows a blurred ring instead — except a gas giant, which holds on until its own year takes
-## under SolarSystem.ORBIT_MIN_SECONDS of real time, and comes back at today's date.
+## under SolarSystem.ORBIT_MIN_SECONDS of real time, and comes back at today's date.  Under it, a
+## body whose year is already that short is a ring by its own orbit: Mercury, at 100x.
 ##
 ## The cutoff used to be a YEAR (ORBIT_FREEZE_YEAR, 1 000 000), from when the timescale was a
 ## fixed super-linear function of the date so "late" and "fast" meant the same thing. They do not
@@ -139,6 +140,53 @@ func _run() -> void:
 	for _j in range(3): await process_frame
 	if not ss.ui_paused:
 		check(not jupiter.visible and uranus.visible, "and unpausing puts Jupiter back in its ring")
+
+	# ── Mercury goes by its own year under the cutoff ──
+	# Eighty-eight days is 0.22 s at 100x, a lap every thirteen frames: a ring at 100x, as the
+	# giants are past their own years, while every longer year is still drawn.
+	var mercury: Node3D = g.get_node("WorldRoot/Planets/mercury")
+	var venus: Node3D = g.get_node("WorldRoot/Planets/venus")
+	var mtorus: Node3D = g.get_node("WorldRoot/Planets/mercury_blur_torus")
+	var m_lap_1x: float = TAU / mercury._mean_motion_rad_per_day * ss.TIMESCALE_BASE
+	check(m_lap_1x / 100.0 < 0.5 and m_lap_1x / 20.0 >= 0.5,
+		"Mercury's year is under half a second at 100x and over it at 20x: %.3f s at 1x" % m_lap_1x)
+	var v_lap_1x: float = TAU / venus._mean_motion_rad_per_day * ss.TIMESCALE_BASE
+	check(v_lap_1x / 100.0 >= 0.5, "and Venus's is over it at 100x: %.3f s at 1x" % v_lap_1x)
+	for pair: Array in [[20.0, true], [100.0, false]]:
+		g.set_speed_tier(_tier(g, float(pair[0])))
+		for _k in range(2):
+			ss.paused = false
+			ss.ui_paused = false
+			for _j in range(3): await process_frame
+		if ss.paused or ss.ui_paused:
+			continue
+		var on: bool = bool(pair[1])
+		check(ss.solar_system_active, "%sx is under the system's cutoff" % str(pair[0]))
+		check(mercury.visible == on and mtorus.visible == (not on),
+			"%sx: Mercury %s (body %s, ring %s)" % [str(pair[0]), "drawn" if on else "a ring",
+				str(mercury.visible), str(mtorus.visible)])
+		check(venus.visible and earth.visible, "%sx: Venus and Earth are drawn" % str(pair[0]))
+	# At 100x its orbit runs on underneath, for the launch windows, while the body holds still.
+	var a0: float = mercury.orbit_angle
+	var p0: Vector3 = mercury.position
+	for _j in range(4): await process_frame
+	if not (ss.paused or ss.ui_paused) and not mercury.visible:
+		check(not is_equal_approx(mercury.orbit_angle, a0), "a ring, Mercury's orbit still runs")
+		check(mercury.position.is_equal_approx(p0), "and the body holds where it was")
+	ss.paused = true
+	for _j in range(3): await process_frame
+	check(mercury.visible and not mtorus.visible, "paused at 100x, Mercury is drawn")
+	ss.paused = false
+	# Back to 20x it takes up the place its orbit has reached.
+	g.set_speed_tier(_tier(g, 20.0))
+	for _k in range(2):
+		ss.paused = false
+		ss.ui_paused = false
+		for _j in range(3): await process_frame
+	if not (ss.paused or ss.ui_paused):
+		var dir: Vector3 = Vector3(sin(mercury.orbit_angle), 0.0, cos(mercury.orbit_angle))
+		check(mercury.visible and mercury.position.normalized().distance_to(dir) < 1.0e-3,
+			"back at 20x, Mercury is where its orbit has got to")
 
 	# ── It goes BOTH ways ──
 	# The old year trigger never restored anything; this is the half that was missing.
