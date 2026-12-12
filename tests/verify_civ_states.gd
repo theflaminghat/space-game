@@ -404,11 +404,38 @@ func _run() -> void:
 	check(not in_cache.call(B), "and the Species view still hides it")
 	(sm._species_boxes[rid_b] as CheckBox).button_pressed = true
 	check(in_cache.call(B), "until it is ticked again")
+	# Intel: painted by how much is known of each system.
+	check(sm.intel_class(true, 0.0) == sm.INTEL_PROBED and sm.intel_class(false, 0.95) == sm.INTEL_RESOLVED
+		and sm.intel_class(false, 0.5) == sm.INTEL_PARTIAL and sm.intel_class(false, 0.2) == sm.INTEL_DETECTED,
+		"the intel levels follow the readout's thresholds")
+	sm.set_alien_intel({A: {"probed": true, "detail": 1.0}, B: {"probed": false, "detail": 0.1}})
+	(sm._view_buttons[sm.VIEW_INTEL] as Button).button_pressed = true
+	check(sm.view_mode() == sm.VIEW_INTEL, "the Intel button switches the view")
+	check(_close(colour_of.call(A), sm._intel_color(sm.INTEL_PROBED)), "Intel view: a probed system in the probed colour")
+	check(_close(colour_of.call(B), sm._intel_color(sm.INTEL_DETECTED)), "one the telescopes cannot resolve as detected")
+	check(_close(colour_of.call(E), sm.VIEW_EMPTY_COL), "the empty star greyed")
+	var intel_labels: Array = shown_labels.call(sm._intel_boxes)
+	check(intel_labels.size() == sm.INTEL_CLASSES.size() and shown_labels.call(sm._class_boxes) == ["Uninhabited"]
+		and shown_labels.call(sm._species_boxes).is_empty(),
+		"its filter lists the intel levels, and Uninhabited: %s" % [intel_labels])
+	check((sm._intel_boxes[sm.INTEL_PROBED] as CheckBox).text == "Probed · 1"
+		and (sm._intel_boxes[sm.INTEL_DETECTED] as CheckBox).text == "Detected · 1",
+		"each level counts its systems: %s" % [intel_labels])
+	# Sharper telescopes move a system up a level, and the map with it.
+	sm.set_alien_intel({A: {"probed": true, "detail": 1.0}, B: {"probed": false, "detail": 0.95}})
+	check(_close(colour_of.call(B), sm._intel_color(sm.INTEL_RESOLVED)), "resolved once the telescopes reach it")
+	(sm._intel_boxes[sm.INTEL_RESOLVED] as CheckBox).button_pressed = false
+	check(not in_cache.call(B) and in_cache.call(A) and in_cache.call(E), "unticking Resolved hides that system alone")
+	(sm._view_buttons[sm.VIEW_ALIGNMENT] as Button).button_pressed = true
+	check(in_cache.call(B), "the Alignment view still draws it")
+	(sm._view_buttons[sm.VIEW_INTEL] as Button).button_pressed = true
+	(sm._intel_boxes[sm.INTEL_RESOLVED] as CheckBox).button_pressed = true
+	check(in_cache.call(B), "and ticked again it is back")
 	# Back to stars.
 	(sm._view_buttons[sm.VIEW_STARS] as Button).button_pressed = true
 	check(_close(colour_of.call(E), sm.STATUS_COL_EMPTY), "the Stars view puts the empty star back")
-	check(shown_labels.call(sm._species_boxes).is_empty() and shown_labels.call(sm._class_boxes).has("Ours"),
-		"and the alignment list with it")
+	check(shown_labels.call(sm._species_boxes).is_empty() and shown_labels.call(sm._intel_boxes).is_empty()
+		and shown_labels.call(sm._class_boxes).has("Ours"), "and the alignment list with it")
 
 	print("FAILS: %d" % fails)
 	quit()

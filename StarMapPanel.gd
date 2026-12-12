@@ -2450,6 +2450,7 @@ func _ensure_star_view_cache(star_list: Array, tol: float) -> void:
 	_ensure_star_holders(star_list)
 	_sv_idx.clear(); _sv_lp.clear(); _sv_d.clear(); _sv_dr.clear()
 	_sv_col.clear(); _sv_imp.clear(); _sv_far.clear()
+	var named_view: bool = _view == VIEW_SPECIES or _view == VIEW_INTEL
 	for si in range(n):
 		var s0: Dictionary = star_list[si]
 		var selected: bool = si == _selected
@@ -2465,16 +2466,16 @@ func _ensure_star_view_cache(star_list: Array, tol: float) -> void:
 		if d0 > STAR_RENDER_MAX_LY and not (selected or col0 or fac0 != ""):
 			continue
 		if not _star_shown(col0, fac0,
-				str(s0["name"]) if (fac0 != "" and not col0 and _view == VIEW_SPECIES) else ""):
+				str(s0["name"]) if (fac0 != "" and not col0 and named_view) else ""):
 			continue
 		_sv_idx.append(si)
 		_sv_lp.append(_rel(s0["pos"]))
 		_sv_d.append(d0)
 		_sv_dr.append(_display_radius(d0))
-		# The species view needs the star's name, and only for an inhabited one: the lookup is
-		# skipped for the thousands of empty stars and in the other views.
+		# The species and intel views need the star's name, and only for an inhabited one: the
+		# lookup is skipped for the thousands of empty stars and in the other views.
 		_sv_col.append(_view_color(col0, fac0,
-			str(s0["name"]) if (fac0 != "" and not col0 and _view == VIEW_SPECIES) else ""))
+			str(s0["name"]) if (fac0 != "" and not col0 and named_view) else ""))
 		_sv_imp.append(1 if (selected or col0 or fac0 != "") else 0)
 		_sv_far.append(1 if (not selected and d0 > STATUS_COLOR_LY) else 0)
 ## Bumped whenever who-holds-what is pushed in, so a colony lost and another gained between two
@@ -2598,19 +2599,23 @@ var _layer_boxes: Dictionary = {}        # layer id → CheckBox
 var _class_boxes: Dictionary = {}        # star class id → CheckBox
 
 # ── Views: what a star's colour says ─────────────────────────────────────────
-## The map can be read three ways, chosen at the top of the filter panel.  STARS is the map as it
+## The map can be read four ways, chosen at the top of the filter panel.  STARS is the map as it
 ## always was: a star near enough to be drawn as a body shows its own light, and its rings and
 ## every point say who holds it.  ALIGNMENT and SPECIES paint every inhabited star, body and point
 ## alike, in the colour of where it stands with us or of the species that lives there, and grey
-## out the uninhabited, so the political shape of the neighbourhood reads at a glance.
+## out the uninhabited, so the political shape of the neighbourhood reads at a glance.  INTEL paints
+## them by how much is known of each: detected, partly or fully resolved by the telescopes, or
+## probed.
 ##
 ## The filter below follows the view, and is its legend.  Stars and Alignment list the alignment
 ## classes: Ours, then everyone else by where they stand with us.  Species lists the species
-## instead, Human first, and each box shows or hides that species' systems.  Uninhabited is one
-## box shared by all three.  Like the filter, the view is not saved.
+## instead, Human first, and each box shows or hides that species' systems.  Intel lists what is
+## known, from a probe's report down to a bare detection.  Uninhabited is one box shared by all of
+## them.  Like the filter, the view is not saved.
 const VIEW_STARS: String = "stars"
 const VIEW_ALIGNMENT: String = "alignment"
 const VIEW_SPECIES: String = "species"
+const VIEW_INTEL: String = "intel"
 const VIEWS: Array[Dictionary] = [
 	{"id": VIEW_STARS, "label": "Stars",
 		"tip": "Stars in their own light; rings and far points show who holds each system."},
@@ -2618,6 +2623,8 @@ const VIEWS: Array[Dictionary] = [
 		"tip": "Every inhabited system in the colour of where it stands with us, uninhabited ones greyed. The classes below are the legend."},
 	{"id": VIEW_SPECIES, "label": "Species",
 		"tip": "Every inhabited system in the colour of the species living there, uninhabited ones greyed. Humanity is green, whichever government holds the system. The species below are the legend."},
+	{"id": VIEW_INTEL, "label": "Intel",
+		"tip": "Every inhabited system by how much is known of it: a probe's full report, what the telescopes resolve, or only that it is there. Uninhabited ones greyed. The levels below are the legend."},
 ]
 var _view: String = VIEW_STARS
 var _view_buttons: Dictionary = {}       # view id → Button
@@ -2646,6 +2653,63 @@ const SPECIES_BOX_MAX: int = 10
 ## The box for every species past SPECIES_BOX_MAX, and any system whose species is not on record.
 const SPECIES_OTHER: String = "_other"
 
+## The intel view's levels, most known first, after our own systems.  The thresholds are the ones
+## FactionIntel.readout states figures at, so a system's level here is how much of its readout in
+## the info box (and the Factions tab) is a figure rather than "unknown".
+const INTEL_PROBED: String = "probed"
+const INTEL_RESOLVED: String = "resolved"
+const INTEL_PARTIAL: String = "partial"
+const INTEL_DETECTED: String = "detected"
+const INTEL_CLASSES: Array[Dictionary] = [
+	{"id": STAR_CLASS_OURS, "label": "Ours", "color": STATUS_COL_HUMAN,
+		"tip": "Systems your civilisation holds. Their own reports come home at the speed of light."},
+	{"id": INTEL_PROBED, "label": "Probed", "color": Color(1.00, 0.86, 0.45),
+		"tip": "A recon probe has reached it: everything there is known, as it is now."},
+	{"id": INTEL_RESOLVED, "label": "Resolved", "color": Color(0.55, 0.92, 1.00),
+		"tip": "The telescopes resolve everything there, its arsenal included, as it was when the light left."},
+	{"id": INTEL_PARTIAL, "label": "Partly resolved", "color": Color(0.38, 0.62, 0.98),
+		"tip": "The telescopes resolve some of it, its Dyson swarm at least, but not its arsenal."},
+	{"id": INTEL_DETECTED, "label": "Detected", "color": Color(0.52, 0.48, 0.80),
+		"tip": "Found, and whose it is known, but too far for the telescopes to resolve anything there."},
+]
+## Each inhabited system's level, worked out from _intel when the intel view needs it: star → id.
+var _intel_level: Dictionary = {}
+## The intel view's filter, level id → shown, and its boxes, built once: id → CheckBox.
+var _intel_shown: Dictionary = {}
+var _intel_box_list: VBoxContainer = null
+var _intel_boxes: Dictionary = {}
+
+## How much is known of a detected system, from its entry in Game._alien_intel.
+static func intel_class(probed: bool, detail: float) -> String:
+	if probed:
+		return INTEL_PROBED
+	if detail > FactionIntel.RESOLVE_ARSENAL:
+		return INTEL_RESOLVED
+	if detail > FactionIntel.RESOLVE_DYSON:
+		return INTEL_PARTIAL
+	return INTEL_DETECTED
+
+## The colour an intel level is drawn in.
+static func _intel_color(id: String) -> Color:
+	for c: Dictionary in INTEL_CLASSES:
+		if str(c["id"]) == id:
+			return c["color"]
+	return STATUS_COL_UNKNOWN
+
+## Work out every system's intel level.  Only the levels enter the star pass, not the readouts
+## they come from, which change with every push as the years pass: the pass is rebuilt when a
+## system moves from one level to another, not four times a second.
+func _update_intel_levels() -> void:
+	var lv: Dictionary = {}
+	for star: String in _intel:
+		var d: Dictionary = _intel[star]
+		lv[star] = intel_class(bool(d.get("probed", false)), float(d.get("detail", 0.0)))
+	if lv != _intel_level:
+		_intel_level = lv
+		_marked_version += 1
+		_refresh_view_boxes()
+		queue_redraw()
+
 ## Which view the map is in: one of VIEWS' ids.
 func view_mode() -> String:
 	return _view
@@ -2661,7 +2725,9 @@ func set_view(id: String) -> void:
 	_view = id
 	for vid: String in _view_buttons:
 		(_view_buttons[vid] as Button).set_pressed_no_signal(vid == id)
-	_refresh_species_boxes()
+	if _view == VIEW_INTEL:
+		_update_intel_levels()
+	_refresh_view_boxes()
 	_on_filter_changed()
 
 ## Push who lives where by species.  Pushed with everything else four times a second, so only a
@@ -2672,7 +2738,7 @@ func set_star_species(star_race: Dictionary, race_names: Dictionary) -> void:
 	_star_race = star_race
 	_race_names = race_names
 	_marked_version += 1
-	_refresh_species_boxes()
+	_refresh_view_boxes()
 	queue_redraw()
 
 ## The colour a species is painted in the species view.
@@ -2682,8 +2748,8 @@ static func species_color(race_id: String) -> Color:
 	return Polities.race_color(race_id)
 
 ## The colour the current view paints a star, from the facts the culling pass has: whether it is
-## ours, what Game says of whoever else is there, and — only asked in the species view, and only
-## of an inhabited star — its name.  Alpha below 1 dims it (VIEW_EMPTY_COL).
+## ours, what Game says of whoever else is there, and — only asked in the species and intel views,
+## and only of an inhabited star — its name.  Alpha below 1 dims it (VIEW_EMPTY_COL).
 func _view_color(colonised: bool, faction: String, star_name: String) -> Color:
 	if _view == VIEW_STARS or colonised:
 		return _status_color_of(colonised, faction)
@@ -2692,6 +2758,8 @@ func _view_color(colonised: bool, faction: String, star_name: String) -> Color:
 	if _view == VIEW_SPECIES:
 		var rid: String = str(_star_race.get(star_name, ""))
 		return species_color(rid) if rid != "" else STATUS_COL_UNKNOWN
+	if _view == VIEW_INTEL:
+		return _intel_color(str(_intel_level.get(star_name, INTEL_DETECTED)))
 	return _status_color_of(colonised, faction)
 
 ## The species view's rows: [race id, name, systems], Human first and always, then every other
@@ -2723,18 +2791,33 @@ func _species_rows() -> Array:
 	return rows
 
 ## Fit the filter list to the view: the alignment classes in Stars and Alignment, the species in
-## Species, with Uninhabited in all three.  The species boxes are kept and relabelled rather than
-## rebuilt, since this runs whenever a system is detected or settled, and a box rebuilt under the
-## pointer drops the click.
-func _refresh_species_boxes() -> void:
+## Species, the intel levels in Intel, with Uninhabited in all of them.
+func _refresh_view_boxes() -> void:
 	if _species_box_list == null:
 		return
-	var in_species: bool = _view == VIEW_SPECIES
+	var own_list: bool = _view == VIEW_SPECIES or _view == VIEW_INTEL
 	for cls: String in _class_boxes:
-		(_class_boxes[cls] as CheckBox).visible = cls == STAR_CLASS_EMPTY or not in_species
-	_species_box_list.visible = in_species
-	if not in_species:
-		return
+		(_class_boxes[cls] as CheckBox).visible = cls == STAR_CLASS_EMPTY or not own_list
+	_species_box_list.visible = _view == VIEW_SPECIES
+	_intel_box_list.visible = _view == VIEW_INTEL
+	if _view == VIEW_SPECIES:
+		_refresh_species_boxes()
+	elif _view == VIEW_INTEL:
+		_refresh_intel_boxes()
+
+## The intel boxes' counts.  The boxes themselves are fixed, built with the panel.
+func _refresh_intel_boxes() -> void:
+	var counts: Dictionary = {STAR_CLASS_OURS: _colonized.size()}
+	for star: String in _intel_level:
+		var id: String = str(_intel_level[star])
+		counts[id] = int(counts.get(id, 0)) + 1
+	for c: Dictionary in INTEL_CLASSES:
+		var id: String = str(c["id"])
+		(_intel_boxes[id] as CheckBox).text = "%s · %d" % [str(c["label"]), int(counts.get(id, 0))]
+
+## The species boxes, kept and relabelled rather than rebuilt: this runs whenever a system is
+## detected or settled, and a box rebuilt under the pointer drops the click.
+func _refresh_species_boxes() -> void:
 	var rows: Array = _species_rows()
 	var want: Dictionary = {}
 	var stars_on: bool = bool(_layers.get("stars", true))
@@ -2794,14 +2877,28 @@ func star_class_shown(cls: String) -> bool:
 	return bool(_star_classes.get(cls, true))
 
 ## Whether a star is drawn, from the two facts the culling pass already has, and in the species
-## view the name of an inhabited one, for its species.  Uninhabited answers to its own box in
-## every view.
+## and intel views the name of an inhabited one, for its species or its intel level.  Uninhabited
+## answers to its own box in every view.
 func _star_shown(colonised: bool, faction: String, star_name: String = "") -> bool:
-	if _view != VIEW_SPECIES or (not colonised and faction == ""):
+	if (_view != VIEW_SPECIES and _view != VIEW_INTEL) or (not colonised and faction == ""):
 		return star_class_shown(star_class(colonised, faction))
 	if not bool(_layers.get("stars", true)):
 		return false
+	if _view == VIEW_INTEL:
+		return intel_shown(STAR_CLASS_OURS if colonised
+			else str(_intel_level.get(star_name, INTEL_DETECTED)))
 	return species_shown(SPECIES_HUMAN if colonised else str(_star_race.get(star_name, "")))
+
+## Whether systems at one intel level (or our own, STAR_CLASS_OURS) are drawn in the intel view.
+func intel_shown(id: String) -> bool:
+	return bool(_intel_shown.get(id, true))
+
+## Show or hide one intel level in the intel view.
+func set_intel_shown(id: String, on: bool) -> void:
+	_intel_shown[id] = on
+	if _intel_boxes.has(id):
+		(_intel_boxes[id] as CheckBox).set_pressed_no_signal(on)
+	_on_filter_changed()
 
 ## Turn a layer on or off from outside the panel (the console, a test, a future hotkey).
 func set_layer_shown(id: String, on: bool) -> void:
@@ -2831,6 +2928,8 @@ func _on_filter_changed() -> void:
 		(_class_boxes[cls] as CheckBox).disabled = not stars_on
 	for rid: String in _species_boxes:
 		(_species_boxes[rid] as CheckBox).disabled = not stars_on
+	for iid: String in _intel_boxes:
+		(_intel_boxes[iid] as CheckBox).disabled = not stars_on
 	# A selection that is no longer drawn is dropped rather than left pointing at nothing: the
 	# launch panel and the info box both read it, and a ring around a hidden star is a ghost.
 	_resolve_selection()
@@ -2912,6 +3011,17 @@ func _build_layer_ui() -> void:
 	_species_box_list = VBoxContainer.new()
 	_species_box_list.add_theme_constant_override("separation", 1)
 	_species_box_list.visible = false
+	_intel_box_list = VBoxContainer.new()
+	_intel_box_list.add_theme_constant_override("separation", 1)
+	_intel_box_list.visible = false
+	for ic: Dictionary in INTEL_CLASSES:
+		var iid: String = str(ic["id"])
+		var ib := _filter_box(ic["color"], func(on: bool) -> void: set_intel_shown(iid, on))
+		ib.text = str(ic["label"])
+		ib.button_pressed = true
+		ib.tooltip_text = str(ic["tip"])
+		_intel_box_list.add_child(ib)
+		_intel_boxes[iid] = ib
 	for c: Dictionary in STAR_CLASSES:
 		var cls: String = str(c["id"])
 		_star_classes[cls] = true
@@ -2919,13 +3029,14 @@ func _build_layer_ui() -> void:
 		# the views share.
 		if cls == STAR_CLASS_EMPTY:
 			cvb.add_child(_species_box_list)
+			cvb.add_child(_intel_box_list)
 		var cb := _filter_box(c["color"], func(on: bool) -> void: set_star_class_shown(cls, on))
 		cb.text = str(c["label"])
 		cb.button_pressed = true
 		cb.tooltip_text = str(c.get("tip", ""))
 		cvb.add_child(cb)
 		_class_boxes[cls] = cb
-	_refresh_species_boxes()
+	_refresh_view_boxes()
 
 	_layer_boxes["clusters"] = _layer_box(vb, "Clusters", "clusters",
 		"The generated cluster shell — everything too far to resolve star by star.")
@@ -3788,7 +3899,7 @@ func set_interstellar_state(colonized: Dictionary, missions: Array, energy: floa
 	_colonized = colonized
 	if moved:
 		_marked_version += 1
-		_refresh_species_boxes()       # the Human box counts them
+		_refresh_view_boxes()          # the Human and Ours boxes count them
 	_marked_stars = not _colonized.is_empty() or not _factions.is_empty()
 	_missions = missions
 	_avail_energy = energy
@@ -3890,6 +4001,8 @@ func set_arsenal(missiles: int, berserkers: int) -> void:
 ## Push per-system alien intel (light-delayed, telescope-limited) for the info readout.
 func set_alien_intel(intel: Dictionary) -> void:
 	_intel = intel
+	if _view == VIEW_INTEL:
+		_update_intel_levels()
 	_update_launch_ui()
 
 ## Push the rival front: the cells it holds, as Sol-relative positions in light-years with the
@@ -5754,13 +5867,13 @@ func _draw() -> void:
 		_draw_star_body(sp, rad, col)
 		# Alien presence highlight, in the class colour of STAR_CLASSES — red aggressive, orange
 		# unfriendly, violet neutral, blue friendly, cyan allied, yellow still unknown — or the
-		# species' colour in the species view.  The HIGHLIGHT is unconditional — it costs one
+		# view's own colour in the species and intel views.  The HIGHLIGHT is unconditional — it costs one
 		# ring and says somebody is there; the NAME is not, and goes by the same band every
 		# star's does.
 		var fac: String = str(_factions.get(str(s["name"]), ""))
 		var ring_col: Color = Color(0, 0, 0, 0)
 		if fac != "":
-			ring_col = (e[8] as Color) if _view == VIEW_SPECIES else _status_color_of(false, fac)
+			ring_col = _status_color_of(false, fac) if _view == VIEW_STARS else (e[8] as Color)
 			draw_circle(sp, rad + 3.0, Color(ring_col, 0.26))
 			draw_arc(sp, rad + 5.5, 0.0, TAU, 32, Color(ring_col, 0.95), 2.0, true)
 		# Colonised stars get a steady green ring (named regardless of zoom).

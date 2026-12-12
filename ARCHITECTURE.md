@@ -2038,7 +2038,7 @@ room left for an exemption to hide in.
 
 Checkboxes in the map's top-right corner decide what is drawn: **Stars** (with a class each for
 Ours, Allied, Friendly, Neutral, Unfriendly, Aggressive, Unknown and Uninhabited, or in the species
-view a box per species), **Clusters**,
+and intel views their own lists), **Clusters**,
 **Galaxies**, **Our regions** and **Rival front**. All on by default, so a filter nobody touches
 changes nothing.
 
@@ -2073,10 +2073,10 @@ Three things the filter has to be careful about:
 
 ### The star map's views
 
-Three buttons above the filter choose how stars are coloured: **Stars** (the map as it always
-was — a body in its own light, its rings and every far point in its class colour), **Alignment**
-and **Species**. The two political views paint every inhabited star, body and point alike, by its
-class or by its species (`_view_color`), grey out the uninhabited (`VIEW_EMPTY_COL`, at a quarter
+Four buttons above the filter choose how stars are coloured: **Stars** (the map as it always
+was — a body in its own light, its rings and every far point in its class colour), **Alignment**,
+**Species** and **Intel**. The other three paint every inhabited star, body and point alike, by its
+class, its species or how much is known of it (`_view_color`), grey out the uninhabited (`VIEW_EMPTY_COL`, at a quarter
 opacity), and draw an inhabited star too small to be a body as a 4 px dot (`VIEW_DOT_PX`) in a
 batch of its own over the background: a two-pixel point says nothing in a view whose subject is
 who lives where.
@@ -2088,7 +2088,16 @@ that broke away is listed by its alignment like anyone else. Species lists the s
 seen, most systems first, each in its colour, the ones past `SPECIES_BOX_MAX` sharing one
 `SPECIES_OTHER` box. Each is a filter as well as the legend: in the species view an inhabited star
 answers to its species' box (`species_shown`), in the others to its class. **Uninhabited** is one
-box all three views share. Game pushes `star → race id` (`_displayed_species`) and the names with
+box all four views share.
+
+Intel lists our systems as **Ours**, then four levels, most known first (`intel_class`):
+**Probed** (a recon probe has reported, so everything is known as it is now), **Resolved** (the
+telescopes resolve everything, arsenal included, as it was when the light left), **Partly
+resolved** and **Detected** (found, and whose it is, but nothing resolved). The thresholds are
+`FactionIntel.readout`'s, so a level is how much of the system's readout is a figure rather than
+"unknown". The levels are worked out from the pushed `_alien_intel` only while the intel view is
+up (`_update_intel_levels`), and the star pass is rebuilt only when a system changes level: the
+readouts themselves change with every push as the years pass. Game pushes `star → race id` (`_displayed_species`) and the names with
 the faction map. Like the filter, the view is not saved. Switching bumps `_filter_version`, and a
 species push bumps `_marked_version`, so the cached star pass rebuilds for either.
 
