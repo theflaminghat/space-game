@@ -17,8 +17,8 @@ const PLANET_ORBIT_AU := {
 	"Sun": 0.05,
 	# Traffic to the belt lands at Ceres, its hub (see asteroid_belt.gd).
 	"Asteroid Belt": 2.7675,
-	# And to the Kuiper belt at Pluto, at its mean distance (see kuiper_belt.gd).
-	"Kuiper Belt": 39.482,
+	# And to the Kuiper belt at Quaoar, its hub, at its mean distance (see kuiper_belt.gd).
+	"Kuiper Belt": 43.331,
 }
 
 ## Key a body's display name to its entry in the orbital-angle map Game supplies (which is keyed

@@ -666,30 +666,33 @@ const PLANETS: Dictionary = {
 	},
 
 	# ── Kuiper belt ───────────────────────────────────────────────────────────
-	# Played as the main belt is (see kuiper_belt.gd): the orbital elements are PLUTO's, its
-	# largest member and the hub its traffic lands at; the mass and composition are the WHOLE
+	# Played as the main belt is (see kuiper_belt.gd): the orbital elements are QUAOAR's, one of its
+	# largest members and the hub its traffic lands at; the mass and composition are the WHOLE
 	# belt's.
 	#
-	# Elements: JPL approximate elements, Table 1 (1800–2050 AD), J2000.  Pluto's eccentricity
-	# takes it inside Neptune's orbit at perihelion (29.7 AU, last in 1989); the 3:2 resonance with
-	# Neptune keeps the two apart.
+	# Not Pluto, the largest: its perihelion (29.7 AU) is inside Neptune's orbit, and the belt is
+	# drawn clear of Neptune.  Quaoar's orbit is nearly circular, 41.7–44.9 AU, inside the band.
+	# Elements: JPL Horizons, barycentric, ecliptic and equinox of J2000 (orbit solution JPL#52,
+	# DE441).  Mean values and rates per century are a straight-line fit to the osculating elements
+	# at 1950, 2000, 2050 and 2100, as JPL's approximate elements for the planets are fitted.
+	# Radius: 555 km, from the 2011 stellar occultation (Braga-Ribas et al. 2013, 1110 ± 5 km).
 	# Belt mass: 1.97e-2 Earth masses (Pitjeva & Pitjev 2018, from planetary ephemerides — the same
 	# study the main belt's mass is from).
 	"kuiper_belt": {
 		"mass_kg":                  1.18e23,
-		"radius_km":                1188.3,         # Pluto
-		"semi_major_axis_au":       39.48211675,
-		"eccentricity":             0.24882730,
-		"inclination_deg":          17.14001206,
-		"lan_deg":                  110.30393684,
-		"long_periapsis_deg":       224.06891629,
-		"mean_longitude_deg":       238.92903833,
-		"da_au_per_cy":            -0.00031596,
-		"de_per_cy":                0.00005170,
-		"di_deg_per_cy":            0.00004818,
-		"dlan_deg_per_cy":         -0.01183482,
-		"dlong_peri_deg_per_cy":   -0.04062942,
-		"dmL_deg_per_cy":           145.20780515,   # 360° per 248-year period
+		"radius_km":                555.0,          # Quaoar
+		"semi_major_axis_au":       43.33125915,
+		"eccentricity":             0.03696084,
+		"inclination_deg":          7.99121229,
+		"lan_deg":                  188.91431697,
+		"long_periapsis_deg":       346.59836029,
+		"mean_longitude_deg":       251.60808576,
+		"da_au_per_cy":             0.00188311,
+		"de_per_cy":               -0.00011453,
+		"di_deg_per_cy":           -0.00012144,
+		"dlan_deg_per_cy":         -0.00511454,
+		"dlong_peri_deg_per_cy":   -0.11703121,
+		"dmL_deg_per_cy":           126.29256861,   # 360° per 285-year period
 		# One mineable layer, as for the main belt, weighted by mass.  Kuiper belt objects are
 		# rock and ice in roughly equal parts — Pluto ~2/3 rock by its 1.85 g/cm³ density, the
 		# small ones far icier and more porous (Arrokoth, ~0.2–0.5 g/cm³):

@@ -3,12 +3,14 @@ extends SceneTree
 ## The Kuiper belt: a second belt world past Neptune, played as the main belt is.
 ##
 ##  - It is in the scene as a KuiperBelt (an AsteroidBelt), of the "belt" body type, and is the
-##    last launch endpoint, outward of Neptune and its moons.  Its band runs 30–50 AU.
+##    last launch endpoint, outward of Neptune and its moons.  Its band runs 36–50 AU, and
+##    nothing in it is drawn crossing Neptune's orbit: the band's inner edge is past Neptune's
+##    moons and structures, and every rock's perihelion is on or outside it.
 ##  - Its 480 rocks are its real populations: the cold classicals thin, near-circular and between
 ##    42.4 and 47 AU; the resonances crowded, the 3:2 far more than a spot between them.
 ##  - The main belt is untouched by the split: its 160 rocks — the same rocks — its band, its
 ##    constants.
-##  - Pluto is the hub: its orbit, and its perihelion inside Neptune's.  The launch planner flies
+##  - Quaoar is the hub: its orbit, inside the band all the way round.  The launch planner flies
 ##    there, and Game hands it an orbital angle.
 ##  - Its composition is the whole belt's mass, rock and ice: water first, the volatile ices there,
 ##    no helium-3.
@@ -65,10 +67,22 @@ func _run() -> void:
 	check(ids.find("kuiper_belt") > ids.find("neptune"), "outward of Neptune")
 	var band: Vector2 = kb.band_radii()
 	var M: float = float(AB.ORBIT_RADIUS_MULT)
-	check(is_equal_approx(band.x, log(31.0) * M) and is_equal_approx(band.y, log(51.0) * M),
-		"its band runs 30–50 AU: %s" % band)
-	var nep: Node = g.get_node("WorldRoot/Planets/neptune")
-	check(absf(band.x - float(nep.orbit_radius)) < 1.0, "from Neptune's orbit: %.2f vs %.2f" % [band.x, float(nep.orbit_radius)])
+	check(is_equal_approx(band.x, log(37.0) * M) and is_equal_approx(band.y, log(51.0) * M),
+		"its band runs 36–50 AU: %s" % band)
+	# Clear of Neptune as drawn: its orbit at aphelion, plus the furthest of its moons and its
+	# structures from it, all inside the band's inner edge.
+	var nep: Node3D = g.get_node("WorldRoot/Planets/neptune")
+	var nep_apo: float = log(float(nep._semi_major_axis_au) * (1.0 + float(nep._eccentricity)) + 1.0) * M
+	var reach: float = 0.0
+	for lane: Dictionary in (nep.get("_infra") as Array):
+		reach = maxf(reach, float(lane["radius"]) * nep.scale.x
+			+ load("res://planet.gd").infra_structure_size(nep.scale.x) * 0.5)
+	for c: Node in nep.get_children():
+		if c is Node3D and str(c.name).contains("_moon_"):
+			reach = maxf(reach, (c as Node3D).global_position.distance_to(nep.global_position))
+	check(reach > 3.0, "Neptune's moons and structures are measured: %.2f" % reach)
+	check(nep_apo + reach + 0.5 < band.x,
+		"the band starts clear of Neptune and all around it: %.2f + %.2f vs %.2f" % [nep_apo, reach, band.x])
 
 	# ── Its rocks ──
 	var n: int = int(kb.rock_count)
@@ -101,6 +115,19 @@ func _run() -> void:
 		if absf(a[i] - 41.0) < 0.35:
 			between += 1
 	check(a_lo >= 34.5 and a_hi <= 48.2, "every rock inside the belt: %.1f–%.1f AU" % [a_lo, a_hi])
+	# No rock comes in past the band's edge, so none crosses Neptune's orbit, and the plutinos are
+	# still the eccentric ones that cap allows.
+	var q_lo: float = INF
+	var e_plutino: float = 0.0
+	var n_plutino: int = 0
+	for i in range(n):
+		q_lo = minf(q_lo, a[i] * (1.0 - e[i]))
+		if pops[i] == "plutino":
+			e_plutino += e[i]
+			n_plutino += 1
+	check(q_lo >= float(KB.INNER_AU) - 1e-3, "no rock's perihelion inside the band: %.2f AU" % q_lo)
+	check(n_plutino > 0 and e_plutino / float(n_plutino) > 0.04,
+		"plutinos keep what eccentricity fits: mean %.3f" % (e_plutino / float(maxi(n_plutino, 1))))
 	check(cold_ok and n_cold > n / 5, "the cold classicals thin and near-circular at 42.4–47 AU (%d)" % n_cold)
 	check(in_3_2 > 4 * maxi(between, 1), "Neptune's 3:2 crowded, %d, against %d at 41 AU" % [in_3_2, between])
 	# Read from the belt's own record: a headless run has no renderer, and a MultiMesh keeps no
@@ -145,17 +172,24 @@ func _run() -> void:
 	check(absf(fp.x - 432.8660) < 1e-3 and absf(fp.y - 10.37148) < 1e-4 and absf(fp.z - 19.37089) < 1e-4,
 		"the main belt's rocks are the ones it always had: %s" % fp)
 
-	# ── Pluto, the hub ──
+	# ── Quaoar, the hub ──
 	var pd: Dictionary = PlanetData.PLANETS["kuiper_belt"]
 	var peri: float = float(pd["semi_major_axis_au"]) * (1.0 - float(pd["eccentricity"]))
-	check(absf(float(pd["semi_major_axis_au"]) - 39.48) < 0.01 and absf(peri - 29.66) < 0.05,
-		"Pluto's orbit: a %.2f, perihelion %.2f AU" % [float(pd["semi_major_axis_au"]), peri])
-	check(peri < float(PlanetData.PLANETS["neptune"]["semi_major_axis_au"]), "inside Neptune's at perihelion")
+	var apo: float = float(pd["semi_major_axis_au"]) * (1.0 + float(pd["eccentricity"]))
+	check(absf(float(pd["semi_major_axis_au"]) - 43.33) < 0.01 and absf(peri - 41.73) < 0.05,
+		"Quaoar's orbit: a %.2f, perihelion %.2f AU" % [float(pd["semi_major_axis_au"]), peri])
+	check(peri > float(KB.INNER_AU) and apo < float(KB.OUTER_AU),
+		"inside the band all the way round: %.1f–%.1f AU" % [peri, apo])
 	var r_hub: float = Vector2(kb.position.x, kb.position.z).length()
-	check(r_hub > log(peri + 1.0) * M - 0.1 and r_hub < log(float(pd["semi_major_axis_au"]) * 1.25 + 1.0) * M + 0.1,
+	check(r_hub > log(peri + 1.0) * M - 0.1 and r_hub < log(apo + 1.0) * M + 0.1,
 		"the hub is on that orbit: r %.1f" % r_hub)
-	check(absf(float(LaunchPlanner.PLANET_ORBIT_AU.get("Kuiper Belt", 0.0)) - 39.48) < 0.01,
-		"the launch planner flies to Pluto")
+	# Its drawn orbit line, every point of it, outside the band's inner edge.
+	var line_lo: float = INF
+	for pt: Vector3 in kb._orbit_path_points(160):
+		line_lo = minf(line_lo, Vector2(pt.x, pt.z).length())
+	check(line_lo >= band.x, "and its orbit line never comes in past the band: %.2f vs %.2f" % [line_lo, band.x])
+	check(absf(float(LaunchPlanner.PLANET_ORBIT_AU.get("Kuiper Belt", 0.0)) - 43.33) < 0.01,
+		"the launch planner flies to Quaoar")
 	check(g._build_orbital_state().has("kuiper_belt"), "and is given its orbital angle")
 
 	# ── What it is made of ──
@@ -195,7 +229,7 @@ func _run() -> void:
 	var cat: String = load("res://wiki_data.gd")._mechanics_page("catastrophes", g)
 	check(cat.contains("Kuiper belt") and cat.contains("Oort cloud"), "the encyclopedia says so")
 	var page: String = load("res://wiki_data.gd")._mechanics_page("kuiper", g)
-	check(page.contains("Pluto") and page.contains("0 % of its mass is left"), "and has its own page")
+	check(page.contains("Quaoar") and page.contains("0 % of its mass is left"), "and has its own page")
 
 	# ── A belt like the other ──
 	var mine: Dictionary = g._find_building_def("Mine")
@@ -217,7 +251,7 @@ func _run() -> void:
 	check(g._PLANET_NAMES.has("kuiper_belt") and is_equal_approx(float(g.PLANET_ORBIT_AU["kuiper_belt"]), float(KB.INNER_AU)),
 		"the Sun's growth is measured against its inner edge")
 	var sun: float = g._insolation_at("kuiper_belt")
-	check(absf(1.0 / sun - 39.48 * 39.48) < 20.0, "sunlight at Pluto's distance: 1/%.0f" % (1.0 / sun))
+	check(absf(1.0 / sun - 43.33 * 43.33) < 20.0, "sunlight at Quaoar's distance: 1/%.0f" % (1.0 / sun))
 	check(EvolutionTreeData.epithet_for("kuiper_belt") == "kuiperian", "its people are kuiperian")
 	check((SB.WORLDS as Array).has("kuiper_belt"), "the sandbox settles it")
 	var loadout: Dictionary = SB._buildings().get("kuiper_belt", {})

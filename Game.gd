@@ -68,7 +68,7 @@ const PLANET_ORBIT_AU: Dictionary = {
 	"asteroid_belt": 2.10,   # the belt's INNER edge: the photosphere takes it from there out
 
 	"jupiter": 5.203, "saturn":  9.537, "uranus": 19.191, "neptune": 30.069,
-	"kuiper_belt": 30.0,     # the belt's inner edge, as for the main belt
+	"kuiper_belt": 36.0,     # the belt's inner edge (KuiperBelt.INNER_AU), as for the main belt
 }
 ## Physical radius of the present-day Sun in AU (kept with the rest of its physics).
 const SUN_RADIUS_BASE_AU: float = StarModel.SUN_RADIUS_BASE_AU
@@ -3812,7 +3812,7 @@ func _compute_storage_caps(counts: Dictionary = {}) -> Dictionary:
 ## Sunlight at a world as a fraction of what reaches Earth: the inverse square of its distance
 ## from the Sun.  A Solar Farm is rated at 1 AU, so this is what it collects anywhere else —
 ## Mercury 6.7×, Mars 0.43×, the belt 0.13×, Jupiter 0.037×, Neptune a nine-hundredth, the Kuiper
-## belt (at Pluto) a fifteen-hundredth.
+## belt (at Quaoar) about a nineteen-hundredth.
 ##
 ## A moon is lit as its planet is.  A body with no orbit on record (the Sun itself, a name a test
 ## made up) is lit as Earth, which is what every collector was before distance counted.

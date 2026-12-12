@@ -855,14 +855,18 @@ are unchanged.
 population and records it in `_pops`, and the later hooks for the same rock read it:
 - Plutinos at Neptune's 3:2 resonance, 39.4 AU;
 - twotinos at the 2:1, 47.8 AU;
-- a few in the 5:4 and 4:3;
 - a thin, near-circular, very red cold classical disc from 42.4 to 47 AU;
 - a hot population at 40–48 AU tilted up to 25°.
 
 Unlike the main belt's Kirkwood gaps, the resonances here are where the bodies crowd. The band is
-30–50 AU and the hub is Pluto, on its real orbit (`PlanetData.PLANETS["kuiper_belt"]`). Its
-perihelion falls inside Neptune's orbit, and the orbit line shows it. As with Ceres, the hub is
-not drawn.
+36–50 AU and the hub is Quaoar, on its real orbit (`PlanetData.PLANETS["kuiper_belt"]`). As
+with Ceres, the hub is not drawn.
+
+The belt is drawn clear of Neptune. The band's inner edge, `INNER_AU`, is past Neptune's moons
+and structures on the log scale. Each rock's eccentricity is capped so its perihelion stays on
+or outside that edge, which holds plutinos to about e 0.08 where real ones reach 0.3. The 5:4
+and 4:3 resonances lie inside the edge and are left out. Pluto is not the hub because its
+perihelion is inside Neptune's orbit.
 
 **The belts thin as they are mined.** `Game.belt_remaining_fraction(body)` is what is left of a
 belt's one mineable layer, by mass (the main belt if none is named). Each belt draws that share of

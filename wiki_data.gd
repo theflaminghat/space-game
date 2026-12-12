@@ -932,13 +932,13 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _h2("Not buildable here (%d)" % no.size())
 			t += _p("Structures that need an atmosphere, weather, open ground, a water cycle or a gravity well: " + ", ".join(no) + ".")
 		"kuiper":
-			t += _p("The Kuiper belt, between %s and %s AU — from Neptune's orbit out to where the belt ends — is played as a world of its own, as the %s is. Its hub is Pluto, the largest body in it: launches arrive there and the camera focuses on it. Pluto's orbit is drawn; at perihelion it passes inside Neptune's. Orbital structures built here orbit the Sun among its bodies, each type on its own lane across the band. Hovering anywhere on the band outlines the belt; clicking selects it." % [
+			t += _p("The Kuiper belt, between %s and %s AU — from just past Neptune and its moons out to where the belt ends — is played as a world of its own, as the %s is. Its hub is Quaoar, one of the largest bodies in it, on a nearly circular orbit: launches arrive there and the camera focuses on it. Quaoar's orbit is drawn. Nothing in the belt is drawn crossing Neptune's orbit, though Pluto and many of its fellow plutinos really do. Orbital structures built here orbit the Sun among its bodies, each type on its own lane across the band. Hovering anywhere on the band outlines the belt; clicking selects it." % [
 				_n(KuiperBelt.INNER_AU), _n(KuiperBelt.OUTER_AU), _link("Mechanics", "belt", "asteroid belt")])
-			t += _li("Its bodies are drawn as its real populations: Plutinos crowding Neptune's 3:2 resonance at %s AU on eccentric, tilted orbits, twotinos at the 2:1 at %s AU, a thin disc of cold classical bodies on near-circular orbits, all very red, and a thick hot population tilted up to 25° in greys and reds." % [
+			t += _li("Its bodies are drawn as its real populations: Plutinos crowding Neptune's 3:2 resonance at %s AU on tilted orbits, twotinos at the 2:1 at %s AU, a thin disc of cold classical bodies on near-circular orbits, all very red, and a thick hot population tilted up to 25° in greys and reds." % [
 				_n(KuiperBelt.RES_3_2), _n(KuiperBelt.RES_2_1)])
 			t += _li("Settled like a planet: a Colony Ship to the Kuiper Belt founds a colony, and from then on it can be built on. The same structures stand here as in the asteroid belt.")
 			t += _li("Its mines work the whole belt's bulk chemistry: rock and ice in roughly equal parts. Water ice above all, carbon dioxide, carbon monoxide, methane, nitrogen and ammonia ices; chondritic silicates, troilite and iron-nickel metal; and the irradiated organics, mined as carbon, that make it red. It has no atmosphere.")
-			t += _li("Sunlight there, at Pluto's mean distance, is 1/%s of what reaches Earth, and a Solar Farm collects that share." % _n(round(1.0 / float(g._insolation_at(KuiperBelt.BODY_ID)))))
+			t += _li("Sunlight there, at Quaoar's mean distance, is 1/%s of what reaches Earth, and a Solar Farm collects that share." % _n(round(1.0 / float(g._insolation_at(KuiperBelt.BODY_ID)))))
 			t += _li("It has no biosphere: its population is whatever habitat is built for it.")
 			t += _li("Asteroid impacts never target it.")
 			t += _li("Mining thins it. %d %% of its mass is left; it draws that share of its bodies, and short-period comets come less often as it goes (see %s)." % [

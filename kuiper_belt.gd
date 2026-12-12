@@ -5,18 +5,25 @@ extends AsteroidBelt
 ##
 ## Played exactly as the main belt is — a world launches fly to, colonies settle and structures
 ## are built in, of the "belt" body type, with its rocks drawn round the Sun and its whole band a
-## click target.  The hub is PLUTO, its largest member, on Pluto's real orbit
-## (PlanetData.PLANETS["kuiper_belt"]): eccentric enough to dip inside Neptune's, which its orbit
-## line shows.  As with Ceres, the hub is a place and not a drawn body.
+## click target.  The hub is QUAOAR, on its real orbit (PlanetData.PLANETS["kuiper_belt"]): one of
+## the belt's largest bodies, and on a nearly circular orbit that keeps it inside the band.  As
+## with Ceres, the hub is a place and not a drawn body.
 ##
-## What differs is what is out there.  The band runs from Neptune's orbit at 30 AU to the "Kuiper
-## cliff" at 50 AU, and its rocks are rolled as the belt's real populations rather than one
-## smooth spread (Gladman et al. 2008 classification; Petit et al. 2011, OSSOS):
+## The belt is drawn CLEAR OF NEPTUNE.  The band starts at INNER_AU, past Neptune, its moons and
+## its structures on the log scale, and no rock comes in past that edge: each one's eccentricity is
+## capped where its perihelion would reach it (_sample_eccentricity).  Pluto would not have done
+## as the hub: its perihelion, 29.7 AU, is inside Neptune's orbit, and its drawn orbit line
+## crossed Neptune's.
+##
+## What differs is what is out there.  The band runs from INNER_AU to the "Kuiper cliff" at 50 AU,
+## and its rocks are rolled as the belt's real populations rather than one smooth spread
+## (Gladman et al. 2008 classification; Petit et al. 2011, OSSOS):
 ##
 ##   resonant   Neptune's mean-motion resonances HOLD bodies rather than clearing them, the
-##              opposite of the main belt's Kirkwood gaps.  Plutinos crowd the 3:2 at 39.4 AU on
-##              eccentric, tilted orbits — Pluto among them — twotinos the 2:1 at 47.8 AU, and a
-##              few sit in the 5:4 and 4:3 inside them.
+##              opposite of the main belt's Kirkwood gaps.  Plutinos crowd the 3:2 at 39.4 AU,
+##              Pluto among them, and twotinos the 2:1 at 47.8 AU.  Real plutinos reach e ≈ 0.3;
+##              drawn ones stop at about 0.08, where the perihelion meets the edge.  The 5:4 and
+##              4:3 resonances, at 34.9 and 36.4 AU, are inside the edge and are left out.
 ##   classical  Between the two.  The COLD classicals are a thin, nearly circular disc from
 ##              42 to 47 AU, and uniformly very red.  The HOT ones spread from 40 to 48 AU on
 ##              orbits tilted up to 25° — most of the belt's thickness — in neutral greys and reds.
@@ -24,49 +31,51 @@ extends AsteroidBelt
 ## Nothing sits at 40–42 AU on a cold orbit: the ν8 secular resonance has emptied it.
 
 const BODY_ID: String = "kuiper_belt"
-## Neptune's orbit to the cliff where the belt ends.
-const INNER_AU: float = 30.0
+## Past Neptune to the cliff where the belt ends.  On the log scale Neptune's structures reach out
+## to where 33.6 AU would be, and its outer moon to 34.9 AU; 36 AU leaves about a world unit clear.
+const INNER_AU: float = 36.0
 const OUTER_AU: float = 50.0
 ## The band covers about four times the main belt's area on the log scale, and its hot population
 ## spreads it far thicker; three times the main belt's rocks keeps it reading as a belt, at about
 ## a quarter of a millisecond a frame to move them.
 const ROCK_COUNT: int = 480
-## Lanes keep well inside the band: its inner edge is Neptune's orbit, and Neptune's own band of
-## structures reaches to about 33 AU on the log scale, so the first lane sits past 34 AU.
-const LANE_MARGIN_AU: float = 4.0
-## Pluto at the main belt's convention: not drawn, but what craft park around.
-const PLUTO_SCALE: float = 0.20
+## Lanes keep a little inside the band's edges, which are already clear of Neptune.
+const LANE_MARGIN_AU: float = 1.0
+## Quaoar at the main belt's convention: not drawn, but what craft park around.  A little larger
+## than Ceres, as Quaoar is (555 km against 470).
+const QUAOAR_SCALE: float = 0.17
 
-## Population shares of the drawn rocks, in the order _sample_semi_major tries them.
+## Population shares of the drawn rocks, in the order _sample_semi_major tries them.  The inner
+## resonances' share, left out with them, has gone to the plutinos and the hot classicals.
 const POP_SHARES: Array = [
-	["plutino",   0.25],
+	["plutino",   0.28],
 	["cold",      0.35],
-	["hot",       0.27],
+	["hot",       0.31],
 	["twotino",   0.06],
-	["inner_res", 0.07],
 ]
 ## Mean-motion resonances with Neptune (AU) and the half-width bodies librate across.
 const RES_3_2: float = 39.4
 const RES_2_1: float = 47.8
-const RES_INNER: Array = [34.9, 36.4]   # 5:4, 4:3
 const RES_HALF_WIDTH: float = 0.35
 
 ## Each rock's population, in rock order — filled as _sample_semi_major draws them, and read by
 ## the hooks that follow it for the same rock and by _asteroid_tint afterwards.
 var _pops: PackedStringArray = PackedStringArray()
+## The semi-major axis _sample_semi_major drew last, which caps the eccentricity drawn after it.
+var _last_a: float = OUTER_AU
 
 
 func _init() -> void:
 	name = BODY_ID
 	type = Planet.Type.ROCKY
-	scale = Vector3.ONE * PLUTO_SCALE
+	scale = Vector3.ONE * QUAOAR_SCALE
 	body_id = BODY_ID
 	inner_au = INNER_AU
 	outer_au = OUTER_AU
 	rock_count = ROCK_COUNT
 	lane_margin_au = LANE_MARGIN_AU
 	rock_seed = 0x6B5F1A3E
-	# Out to a twotino's aphelion (47.8 × 1.35 AU ≈ 134 units) and a hot classical's 25° tilt.
+	# Out past a twotino's aphelion (48.2 × 1.25 AU ≈ 132 units) and a hot classical's 25° tilt.
 	rocks_extent = Vector2(142.0, 60.0)
 
 
@@ -84,15 +93,14 @@ func _sample_semi_major(rng: RandomNumberGenerator) -> float:
 	var jitter: float = rng.randf_range(-RES_HALF_WIDTH, RES_HALF_WIDTH)
 	match pop:
 		"plutino":
-			return RES_3_2 + jitter
+			_last_a = RES_3_2 + jitter
 		"twotino":
-			return RES_2_1 + jitter
-		"inner_res":
-			return float(RES_INNER[rng.randi() % RES_INNER.size()]) + jitter
+			_last_a = RES_2_1 + jitter
 		"cold":
-			return rng.randf_range(42.4, 47.0)
+			_last_a = rng.randf_range(42.4, 47.0)
 		_:
-			return rng.randf_range(40.0, 48.0)
+			_last_a = rng.randf_range(40.0, 48.0)
+	return _last_a
 
 
 ## The current rock's population (the last one _sample_semi_major drew).
@@ -100,14 +108,21 @@ func _pop() -> String:
 	return _pops[_pops.size() - 1] if not _pops.is_empty() else "hot"
 
 
+## Rolled as the population's, then held to what keeps the perihelion on or outside the band's
+## inner edge: a(1 − e) ≥ INNER_AU.  The range is pulled in under that cap rather than the roll
+## clamped to it, which would stack every capped rock on one ring at the edge.
 func _sample_eccentricity(rng: RandomNumberGenerator) -> float:
+	var cap: float = maxf(0.0, 1.0 - inner_au / _last_a)
+	var lo: float = 0.02
+	var hi: float = 0.18
 	match _pop():
-		"plutino", "twotino", "inner_res":
-			return rng.randf_range(0.08, 0.32)     # resonance-protected: eccentric and safe
+		"plutino", "twotino":
+			lo = 0.08                               # resonance-protected: eccentric and safe
+			hi = 0.32
 		"cold":
-			return pow(rng.randf(), 1.5) * 0.08
-		_:
-			return rng.randf_range(0.02, 0.18)
+			return minf(pow(rng.randf(), 1.5) * 0.08, cap)
+	hi = minf(hi, cap)
+	return rng.randf_range(minf(lo, hi * 0.5), hi)
 
 
 func _sample_inclination(rng: RandomNumberGenerator) -> float:
