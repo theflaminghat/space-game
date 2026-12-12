@@ -3393,7 +3393,7 @@ func _update_dialog_info() -> void:
 		# The loss risk, next to the speed that sets it. Stated flatly and with no advice: the
 		# player can read a percentage and the slider is right there (VOICE.md).
 		var risk: float = loss_chance(dist, float(plan["peak_gamma"]))
-		var risk_str: String = "<0.1%% loss risk" if risk < 0.001 \
+		var risk_str: String = "<0.1% loss risk" if risk < 0.001 \
 			else "%.1f%% loss risk" % (risk * 100.0)
 		text = "%s  ·  %s  ·  %s travel  ·  %s each%s  ·  %s%s" % [
 			speed_str, _fmt_accel(a), _fmt_years(years), Units.format_si(per, "J"),

@@ -89,6 +89,7 @@ func _run() -> void:
 	_overture(g)
 	_laser(g)
 	await _saves(g)
+	await _stock()
 	print("FAILS: %d" % fails)
 	quit()
 
@@ -246,3 +247,27 @@ func _saves(g: Node) -> void:
 	_write(OLD, old)
 	g2.load_game(OLD)
 	check(str(g2._first_hostile.get("Audit G", "")) == "us", "a save that knows who struck first is believed")
+
+
+## A sandbox-sized stockpile: more of an item than int64 holds once it is added up over the
+## worlds.  int() of it wrapped negative, and the launch buttons all said there were none.
+func _stock() -> void:
+	var g: Node = await _enter()
+	for n: ResearchNode in load("res://ResearchTreeData.gd").build():
+		root.get_node("ResearchTree").force_unlock(str(n.id))
+	for item: String in ["VNProbe", "Missile", "Berserker"]:
+		g._planet_inv(g.HOME_WORLD)[item] = 1.0e19
+	root.get_node("ResearchTree").resources["energy"] = 1.0e40
+	g.sidebar.show_star_map()
+	for _i in range(3):
+		await process_frame
+	g.refresh_star_map()
+	var sm: Node = g.sidebar.star_map
+	check(sm.focus_star("Barnard's Star"), "Barnard's Star is on the map")
+	check(not sm._vn_btn.disabled, "1e19 von Neumann probes can seed one: %s" % sm._vn_btn.tooltip_text)
+	check(not sm._missile_btn.disabled, "1e19 missiles can fire: %s" % sm._missile_btn.text)
+	check(not sm._berserker_btn.disabled, "1e19 berserkers can launch: %s" % sm._berserker_btn.text)
+	var before: int = g.interstellar_missions.size()
+	sm._open_action_dialog("vnprobe", "Barnard's Star")
+	sm._on_dialog_confirm()
+	check(g.interstellar_missions.size() == before + 1, "and the probe leaves")

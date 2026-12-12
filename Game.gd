@@ -6124,6 +6124,16 @@ func _player_item_count(item: String) -> float:
 		n += float((compound_inventory.get(p, {}) as Dictionary).get(item, 0.0))
 	return n
 
+## _player_item_count as a whole number, for the star map's launch buttons and for messages.
+##
+## Capped, because int() of a float past 2^63 (about 9.2e18) wraps to the most negative int: the
+## sandbox holds 1e18 of every item on each of its ten worlds, and its 1e19 probes read as
+## -9.2e18, so the Seed, Fire missiles and Berserker buttons all said there were none.
+const ITEM_COUNT_CAP: float = 1.0e18
+
+func _item_stock(item: String) -> int:
+	return int(minf(_player_item_count(item), ITEM_COUNT_CAP))
+
 
 ## The compound_inventory key a body's stores are kept under: its own, or its planet's for a
 ## moon.  The rule _planet_inv applies, without creating an entry for a body that holds nothing.
@@ -10089,9 +10099,9 @@ func refresh_star_map() -> void:
 	sidebar.star_map.set_incoming(inc)
 	sidebar.star_map.set_alien_intel(_alien_intel())
 	sidebar.star_map.set_weapon_caps(_has_orbital_laser(), _has_berserkers(), _has_player_missiles())
-	sidebar.star_map.set_arsenal(int(_player_item_count("Missile")), int(_player_item_count("Berserker")))
+	sidebar.star_map.set_arsenal(_item_stock("Missile"), _item_stock("Berserker"))
 	sidebar.star_map.set_weapon_defaults(weapon_defaults)
-	sidebar.star_map.set_vn_stock(int(_player_item_count("VNProbe")))
+	sidebar.star_map.set_vn_stock(_item_stock("VNProbe"))
 	sidebar.star_map.set_year(float(year))
 	_push_observation_range()
 	sidebar.star_map.set_front(front_map_cells())
@@ -11033,7 +11043,7 @@ func _launch_alien_attacks(dyears: float) -> void:
 			grant_achievement("deterrence")
 			_announce("Deterrence established",
 				"Berserker stockpile: %d. Hostile strike rate: %d%% of baseline." % [
-					int(_player_item_count("Berserker")),
+					_item_stock("Berserker"),
 					int(round(_deterrence_mult(deter_strength) * 100.0))],
 				"deterrent_on_%d" % year)
 		else:
