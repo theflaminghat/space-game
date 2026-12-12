@@ -671,6 +671,10 @@ static func set_observation_range(ly: float) -> void:
 		_obs_range_ly = ly
 		_stars_dirty = true
 
+## The range as set_observation_range has widened it, without the home-cell floor: what a save keeps.
+static func observation_range_reached() -> float:
+	return _obs_range_ly
+
 ## How far individual stars are resolved.  Floored at the home cell's own reach: everything the
 ## catalogue contains lies inside Sol's cluster, and that is the player's own ground — leaving
 ## most of it dark would have been an observation mechanic pointed at the back garden.  The
@@ -4023,6 +4027,10 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 	# rather than left explaining a cluster that is no longer selected.
 	if _ally_btn:
 		_ally_btn.tooltip_text = ""
+		# Already an ally: another overture would only spend the energy to hear the same answer.
+		if not colonised and str(_factions.get(star, "")) == "allied":
+			_ally_btn.disabled = true
+			_ally_btn.tooltip_text = "Already allied."
 	if _selected_cluster >= 0:
 		for db2: Button in [_ally_btn, _trade_btn]:
 			if db2:

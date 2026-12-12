@@ -94,6 +94,10 @@ const FIELDS: Array[Dictionary] = [
 	# reason as the seed, and because a save without it must load as "procedural": the field its
 	# stars were named in.
 	{"key": "home_sky",         "custom": true},
+	# How far the telescopes and colonies have resolved stars.  The map only ever widens it, but it
+	# was worked out afresh from today's holdings on load, so a run that had lost its far colonies
+	# loaded seeing less than it had.  Custom: it lives on StarMapPanel, and is only ever widened.
+	{"key": "observation_range_ly", "custom": true},
 	{"key": "setup_hostility",  "kind": FLOAT, "default": 1.0},
 	{"key": "setup_climate",    "kind": FLOAT, "default": 1.0},
 	# The "Neighbours" choice, as the two counts the simulation reads.  A save from before they

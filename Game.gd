@@ -10488,6 +10488,16 @@ func _indexed_distance_ly(star_name: String, sol: Vector3) -> float:
 		return ((entry["pos"] as Vector3) - sol).length()
 	return float(entry.get("dist", 0.0))
 
+## A save from before who-struck-first was kept has no record of it, and the doctrine's first
+## answer to a system still owed one recorded us as the aggressor: every government that had
+## attacked us was excused the alliance's punishment for good.  What the save does know is who
+## has struck us and not been answered yet, and whatever we fire at them now is the answer.
+func _migrate_first_hostile(data: Dictionary) -> void:
+	if data.has("first_hostile"):
+		return
+	for src: String in _grudges:
+		_first_hostile[_hostility_key(src)] = "them"
+
 ## A save from before governments were recorded knows its detected systems but not when they were
 ## found or what passed with them.  Their governments are listed as known from the loaded year,
 ## with an empty record.
@@ -10864,6 +10874,25 @@ func _spread_aliens(dyears: float) -> void:
 			star_factions[tgt] = align
 		_alien_since[tgt] = float(year)   # a fresh signature begins here, en route to Sol
 
+## `tgt` falls to the government `pid`, raiding from `src`.
+func _conquer_system(tgt: String, src: String, pid: String) -> void:
+	_attach_star_to_polity(tgt, pid)
+	# What was owed by the government that held it goes with that government.  Left open, the
+	# alliance's strike and our doctrine's answer both landed on the conqueror, which had done
+	# neither — and the answer recorded it as the one we struck first.
+	_close_punishment(tgt, "taken")
+	_grudges.erase(tgt)
+	# An ally taken by force.  The alliance was with the government that held it, which no longer
+	# does — left in place, the standing made the conqueror's new system one of our allies, and a
+	# punisher of itself.  The taking is an aggression the rest punish.
+	if str(_diplo_status.get(tgt, "")) == "allied":
+		_diplo_status.erase(tgt)
+		_record_aggression(src, "took the allied system %s by force" % tgt, false)
+	# A conquered system is a damaged one: its development is set back, which also means its
+	# captured arsenal is not immediately turned on the next neighbour.
+	_alien_since[tgt] = minf(float(year),
+		float(_alien_since.get(tgt, float(year))) + ALIEN_CONQUEST_SETBACK_YEARS)
+
 ## Aliens fight each other.  An aggressive government raids a neighbouring system held by some
 ## OTHER government and, if the raid succeeds, keeps it.
 ##
@@ -10930,17 +10959,7 @@ func _alien_wars(dyears: float) -> void:
 		var loser_pid: String = str(star_polity.get(tgt, ""))
 		var loser: Dictionary = _factions.get(loser_pid, {})
 		var winner: Dictionary = _factions.get(src_pid, {})
-		_attach_star_to_polity(tgt, src_pid)
-		# An ally taken by force.  The alliance was with the government that held it, which no
-		# longer does — left in place, the standing made the conqueror's new system one of our
-		# allies, and a punisher of itself.  The taking is an aggression the rest punish.
-		if str(_diplo_status.get(tgt, "")) == "allied":
-			_diplo_status.erase(tgt)
-			_record_aggression(src, "took the allied system %s by force" % tgt, false)
-		# A conquered system is a damaged one: its development is set back, which also means its
-		# captured arsenal is not immediately turned on the next neighbour.
-		_alien_since[tgt] = minf(float(year),
-			float(_alien_since.get(tgt, float(year))) + ALIEN_CONQUEST_SETBACK_YEARS)
+		_conquer_system(tgt, src, src_pid)
 		# Kept current once it exists: the system moved from the loser to the winner.  It held a
 		# living civilisation (the star_factions check above), so it counted for the loser and
 		# counts for the winner now — if it moved at all, which needs a winner to move it to
@@ -11393,7 +11412,12 @@ func _on_missile_requested(star_name: String, gamma_max: float, accel: float, co
 		_announce("Doctrine: missiles launched",
 			"Standing orders, not a command: %s %s The Contact Doctrine is set in the Automation panel; under Appeasement nothing is fired." % [order, flight],
 			"pmissile_%s_%d" % [star_name, year])
-	refresh_star_map()
+	# The player's own launch is drawn at once.  A doctrine can fire at thousands of systems in one
+	# tick, and rebuilding an open map for each was a freeze of its own: it is marked, and redrawn once.
+	if why == "":
+		refresh_star_map()
+	else:
+		_star_map_changed()
 
 ## Where a flight launched at a colony left from, as the map needs it: the position recorded at
 ## launch, or for a flight from a save that predates that, the colony's star looked up once and
@@ -11440,6 +11464,19 @@ func _apply_doctrine() -> void:
 		return
 	# The doctrine decides whether and when to fire; how many is the player's standing salvo.
 	var salvo: int = weapon_default("Missile")
+	# What is under fire, gathered once.  Asking _attack_in_flight of every system walked every
+	# strike in the air for each, and with ten thousand civilisations found and a strike on its
+	# way to each, one year's tick took most of a minute.
+	var in_flight: Dictionary = {}
+	for a: Dictionary in interstellar_attacks:
+		in_flight[str(a.get("target", ""))] = true
+	var missiles: float = _player_item_count("Missile")
+	# A doctrine missile costs the same at any range: plan_flight prices the cruise speed, and the
+	# doctrine always flies at VN_GAMMA.  So one that cannot be paid for here cannot be paid for
+	# anywhere, and the doctrine stops at the first rather than paying a star lookup and a flight
+	# plan for every system it has found, every tick, to be refused by each.
+	var cost: float = float(StarMapPanel.plan_flight(1.0, VN_GAMMA, VN_ACCEL)["energy"]) \
+		* StarMapPanel.MISSILE_MASS_FRAC
 	# Answer outstanding attacks.
 	for src: String in _grudges.keys():
 		var owed: int = int(_grudges[src])
@@ -11449,15 +11486,14 @@ func _apply_doctrine() -> void:
 		if owed <= 0 or not star_factions.has(src):
 			_grudges.erase(src)
 			continue
-		if _attack_in_flight(src):
+		if in_flight.has(src):
 			continue                        # the answer is already on its way
-		if _player_item_count("Missile") < 1.0:
-			return                          # empty magazine — the debt stands
-		_on_missile_requested(src, VN_GAMMA, VN_ACCEL, salvo, "answer")
-		# Refused without a word (short of energy for this range): nothing was answered, so
-		# nothing is settled.  Nothing was in flight a moment ago, so one is now only if it left.
-		if not _attack_in_flight(src):
+		if missiles < 1.0 or _energy_reserve() < cost:
+			return                          # empty magazine, or no power to send it — the debt stands
+		# Refused without a word (nowhere to aim it): nothing was answered, so nothing is settled.
+		if not _doctrine_salvo(src, salvo, "answer", in_flight):
 			continue
+		missiles = _player_item_count("Missile")
 		# A forgiving doctrine settles the account; Grim Trigger keeps the debt open for as long
 		# as the system exists, so it answers again whenever its last salvo is no longer in
 		# flight and the system is still there.
@@ -11478,17 +11514,33 @@ func _apply_doctrine() -> void:
 			continue
 		if str(_diplo_status.get(star, "")) == "allied":
 			continue                        # an ally is never a first-strike target
-		if _grudges.has(star) or _attack_in_flight(star):
+		if _grudges.has(star) or in_flight.has(star):
 			continue                        # already being answered, or a strike is on its way
-		if _player_item_count("Missile") < 1.0:
+		if missiles < 1.0 or _energy_reserve() < cost:
 			return
-		_on_missile_requested(star, VN_GAMMA, VN_ACCEL, salvo, "first")
+		if not _doctrine_salvo(star, salvo, "first", in_flight):
+			continue
+		missiles = _player_item_count("Missile")
 		# Striking a peaceful civilisation is a declaration of war: it will not trade or ally.
 		# Only recorded if the missile actually left (the launch can fail for lack of energy).
-		if not hostile and _attack_in_flight(star):
+		if not hostile:
 			_diplo_status[star] = "war"
 			_chronicle_known_at(star, "Standing set to war with %s: first strike under %s." % [
 				star, str(DoctrineData.get_doctrine(contact_doctrine).get("name", contact_doctrine))])
+
+## The energy reserve, as a launch reads it.
+func _energy_reserve() -> float:
+	return float(ResearchTree.resources.get("energy", 0.0))
+
+## The doctrine's salvo at `star`, fired for `why` ("answer" or "first"); true if any of it left,
+## which is then recorded in `in_flight`.
+func _doctrine_salvo(star: String, salvo: int, why: String, in_flight: Dictionary) -> bool:
+	var before: int = interstellar_attacks.size()
+	_on_missile_requested(star, VN_GAMMA, VN_ACCEL, salvo, why)
+	if interstellar_attacks.size() == before:
+		return false
+	in_flight[star] = true
+	return true
 
 # ── Third-party punishment ────────────────────────────────────────────────────
 #
@@ -11653,14 +11705,15 @@ func _check_allied_strikes() -> void:
 			continue
 		var what: String = str((_punish_owed.get(t, {}) as Dictionary).get("act", "attacked the alliance"))
 		_chronicle_known_at(t, "Allied strike from %s reached %s. Civilisation at %s removed: punished for an aggression against the alliance." % [by, t, t])
+		_close_punishment(t, "punished", by, what)   # before the wipe, which would close it as "gone"
 		_wipe_system(t)
-		_close_punishment(t, "punished", by, what)
 	allied_strikes = still
 	if changed:
 		_star_map_changed()
 
-## Settle an account: `how` is "punished" (an allied strike from `by` got through) or "gone" (the
-## system was removed some other way, and there is no one left to punish).
+## Settle an account: `how` is "punished" (an allied strike from `by` got through), "gone" (the
+## system was removed some other way, and there is no one left to punish) or "taken" (another
+## government conquered it, and the one that committed the aggression no longer holds it).
 func _close_punishment(off: String, how: String, by: String = "", what: String = "") -> void:
 	if not _punish_owed.has(off):
 		return
@@ -11672,6 +11725,8 @@ func _close_punishment(off: String, how: String, by: String = "", what: String =
 			"The allied strike from %s reaches %s, which %s. The civilisation there is gone and the alliance stands down%s." % [
 				by, off, what, "" if n <= 1 else ", after %d strikes" % n],
 			"punish_done_%s_%d" % [off, year], {"star": off})
+	elif how == "taken":
+		_chronicle_known_at(off, "The alliance stands down at %s: the government that attacked it no longer holds the system." % off)
 	else:
 		_chronicle_known_at(off, "The alliance stands down: nobody is left at %s to punish." % off)
 
@@ -11919,6 +11974,12 @@ func _resolve_message(star: String, kind: String) -> void:
 				_chronicle_known_at(star, "Reply from %s: alliance refused. Standing: at war." % star)
 				_announce("Reply from %s" % star,
 					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
+			elif standing == "allied":
+				# An overture to an ally — a second one sent before the first was answered, or one
+				# sent since.  A neutral ally is no longer "trading", so this fell to the refusal
+				# below and the reply said it declined an alliance it is in.
+				_chronicle_known_at(star, "Reply from %s: the alliance stands." % star)
+				_announce("Reply from %s" % star, "%s reaffirms the alliance." % star, "reply_%s_%d" % [star, year])
 			elif align == "peaceful" or (align == "neutral" and standing == "trading"):
 				_diplo_status[star] = "allied"
 				_chronicle_known_at(star, "Reply from %s: alliance accepted." % star)
@@ -12285,6 +12346,9 @@ func _wipe_system(t: String) -> void:
 	_detected_aliens.erase(t)
 	_known_alignments.erase(t)
 	_grudges.erase(t)             # nothing left to answer
+	# Nor to punish.  Closed here, not when the next punishment pass notices: a polity spreading
+	# into the empty system before then took over the account, and the alliance struck it.
+	_close_punishment(t, "gone")
 
 ## Hang the night sky on WorldRoot.
 ##
@@ -12905,6 +12969,7 @@ func save_game(path: String = "") -> bool:
 	data["resources"]          = saved_res
 	data["galaxy_seed"]        = galaxy_seed
 	data["home_sky"]           = "real" if StarMapPanel.home_sky_real() else "procedural"
+	data["observation_range_ly"] = StarMapPanel.observation_range_reached()
 	data["star_mass_msun"]     = SolarSystem.star_mass_msun
 	data["star_lifted_msun"]   = SolarSystem.star_lifted_msun
 	data["contact_doctrine"]   = contact_doctrine
@@ -13289,6 +13354,7 @@ func load_game(path: String = "") -> bool:
 	_migrate_compute_alloc()
 	_migrate_star_drift()
 	_migrate_faction_known()
+	_migrate_first_hostile(data)
 	_drop_unknown_clusters()
 	# Per-world populations.  Older saves (no world_pop) fall back to attributing the whole
 	# saved headcount to Earth plus a seed on each colony.
@@ -13429,8 +13495,11 @@ func load_game(path: String = "") -> bool:
 	# it was the moment its last layer came off (_finish_disassembly).  After the ledger above, not
 	# before it: a real load runs on a fresh scene, where the ledger is empty until this point.
 	_sync_all_disassembly_visuals()
+	# So is one the Sun has swallowed.  The record is saved and the scene is not, and the yearly
+	# check only walks the planets inside the photosphere as it is now: once the giant had shrunk
+	# back, a load drew the swallowed worlds again, clickable, with nothing on them.
 	var bodies := get_node_or_null("WorldRoot/Planets")
-	for body: String in _disassembled:
+	for body: String in _disassembled.keys() + _engulfed_planets.keys():
 		var bnode: Node = bodies.get_node_or_null(body) if bodies else null
 		if bnode and bnode.has_method("engulf"):
 			bnode.engulf()
@@ -13583,7 +13652,11 @@ func load_game(path: String = "") -> bool:
 	_tile_presence_year = -1
 	# The telescopes' reach goes back with the sky (StarMapPanel._reset_run_sky drops it).  It is
 	# otherwise pushed only while the star map is open, so which stars a loaded run could resolve
-	# hung on whether the player had opened the map yet.
+	# hung on whether the player had opened the map yet.  What the run had already seen comes
+	# back first: today's telescopes and colonies may reach less far than they once did.
+	var seen_ly: Variant = data.get("observation_range_ly", 0.0)
+	if seen_ly is float or seen_ly is int:
+		StarMapPanel.set_observation_range(float(seen_ly))
 	_push_observation_range()
 	_sync_human_intel()
 	# Start paused so the player can orient before time begins running.
@@ -14415,7 +14488,11 @@ func _charge_lasers() -> void:
 	if take > 0.0:
 		_laser_charge += take
 		ResearchTree.resources["energy"] = have - take
-	_laser_charged_year = float(year)
+	# Stamped with the date, not the year.  The year alone stood a whole year behind by 31 December,
+	# so a rock found on New Year's Day was met by an array credited with a year of the grid's
+	# output it had already been charged from, day by day.  In fast mode the date is 1 January and
+	# this is the year, as before.
+	_laser_charged_year = year_continuous()
 
 ## Bring the array's charge up to year `y` from the grid's output over the years since it last
 ## stood, up to a shot per laser.  What a fast-mode frame resolves at once happened years apart,

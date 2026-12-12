@@ -70,9 +70,12 @@ func _process(delta: float) -> void:
 ## you nothing about whether they were right going in.
 ##
 ## Apparent brightness is L / d², with L from the main-sequence mass-luminosity relation the rest
-## of the game uses.  The ramp is scaled to the brightest star actually in the catalogue rather
-## than to a guessed constant, and clamped to BRIGHT_DECADES below it — Sirius should be the
-## brightest thing up there, not a thousand times the size of everything else.
+## of the game uses — except for a white dwarf, whose catalogued mass is the star it used to be:
+## by that, Sirius B at 2.9 M☉ outshone Sirius, and three white dwarfs were among the five
+## brightest stars in the sky.  It shines as the remnant it is (StarModel.WD_LUMINOSITY_LSUN).
+## The ramp is scaled to the brightest star actually in the catalogue rather than to a guessed
+## constant, and clamped to BRIGHT_DECADES below it — Sirius should be the brightest thing up
+## there, not a thousand times the size of everything else.
 func star_points() -> Array:
 	var out: Array = []
 	var apps: PackedFloat32Array = PackedFloat32Array()
@@ -87,7 +90,9 @@ func star_points() -> Array:
 		if d < 1.0e-4:
 			continue                      # Sol itself; it is drawn as a body, not as a point
 		var m: float = maxf(float(s.get("mass", 1.0)), 0.02)
-		var app: float = pow(m, StarModel.LUMINOSITY_EXP) / (d * d)
+		var lum: float = StarModel.WD_LUMINOSITY_LSUN if str(s.get("spectral", "")) == "D" \
+			else pow(m, StarModel.LUMINOSITY_EXP)
+		var app: float = lum / (d * d)
 		out.append({"dir": p / d, "color": s.get("color", Color.WHITE)})
 		apps.append(app)
 		brightest = maxf(brightest, app)

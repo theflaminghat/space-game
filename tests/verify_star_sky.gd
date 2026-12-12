@@ -102,6 +102,22 @@ func _run() -> void:
 		check(float(sirius["color"].a) > float(prox["color"].a),
 			"and is drawn brighter")
 
+	# ── A white dwarf is faint ──
+	# Its catalogued mass is the star it used to be: brightness from mass alone made Sirius B
+	# (2.9 M☉ of progenitor) outshine Sirius, and three white dwarfs among the five brightest.
+	if by_name.has("Sirius"):
+		var sirius_size: float = float(pts[int(by_name["Sirius"])]["size"])
+		var outshine: Array = []
+		var dwarfs: int = 0
+		for s: Dictionary in cat:
+			if str(s.get("spectral", "")) != "D" or not by_name.has(str(s["name"])):
+				continue
+			dwarfs += 1
+			if float(pts[int(by_name[str(s["name"])])]["size"]) >= sirius_size:
+				outshine.append(str(s["name"]))
+		check(dwarfs >= 3, "the catalogue has white dwarfs to check: %d" % dwarfs)
+		check(outshine.is_empty(), "no white dwarf is drawn as large as Sirius: %s" % str(outshine))
+
 	# ── Colour comes from the star, not from a palette ──
 	if by_name.has("Sirius"):
 		var sc: Color = pts[int(by_name["Sirius"])]["color"]
