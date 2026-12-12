@@ -282,8 +282,7 @@ func _create_infra_lanes() -> void:
 			# were drawn here at whatever size each was authored at, 0.18 to 0.45 units across,
 			# which is most of the way to the next lane for the largest of them.
 			"mscale": Planet.infra_model_norm(str(spec["mesh"])) * _infra_size(),
-			# What its blur ring is made of, as a planet's lanes have (Planet._lane_blur_ring).
-			"size":   _infra_size(),
+			# What its blur ring is coloured, as a planet's lanes have (Planet._lane_blur_ring).
 			"color":  spec.get("color", Color(0.70, 0.70, 0.75)),
 			"motion": TAU / (EARTH_ORBIT_DAYS * pow(a_au, 1.5)),   # rad per game-day
 			"phase":  rng.randf() * TAU,
@@ -326,6 +325,11 @@ func _update_infra(delta: float) -> void:
 ## Kuiper belt — so its structures are drawn as long as the belt is.
 func _lane_period_days(lane: Dictionary) -> float:
 	return TAU / maxf(absf(float(lane["motion"])), 1.0e-12)
+
+
+## How far out a belt lane runs, from the Sun.
+func _lane_radius(lane: Dictionary) -> float:
+	return float(lane["r_vis"])
 
 
 ## The plane a belt lane runs in, tilted about its own node.

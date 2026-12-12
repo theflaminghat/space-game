@@ -558,43 +558,273 @@ func _create_blur_torus() -> void:
 
 ## A blur ring's tube: `tube_r` round the closed path `pts` (its last point the first again), its
 ## cross-section spanning `normal` and the direction out from the centre, so it hugs the plane the
-## orbit lies in.  Outward normals, every face wound front-outward — see _create_blur_torus.
-##
-## Shared by every ring there is: a planet's, a moon's, a lane of orbital hardware's and a lane of
-## the Dyson swarm's.  The planet's is the ecliptic case, `normal` straight up.
+## orbit lies in.  What a round body — a planet, a moon — smears into: the circle blur_sweep_mesh
+## sweeps round its orbit.  The planet's is the ecliptic case, `normal` straight up.
 static func blur_tube_mesh(pts: PackedVector3Array, normal: Vector3, tube_r: float) -> ArrayMesh:
 	const RING_SEGS: int = 8
+	var circle := PackedVector2Array()
+	for j in range(RING_SEGS):
+		var a: float = TAU * float(j) / float(RING_SEGS)
+		circle.append(Vector2(cos(a), sin(a)) * tube_r)
+	return blur_sweep_mesh(pts, normal, [circle])
+
+## A blur ring of any shape: each closed outline in `loops` swept along the closed path `pts` (its
+## last point the first again).  An outline's points are (out from the centre, along `normal`)
+## offsets from the path, running anticlockwise — out along the outer edge, back along the inner
+## one — so the normals it is given point out of the shape, and every face is wound front-outward
+## (see _create_blur_torus).  A corner sharper than 60 degrees keeps a normal for each side of it,
+## so a flat face is lit flat to its edge; gentler ones are smoothed.
+##
+## INDEXED: each edge of an outline is a column of vertices down the path, worked out once and
+## shared by the faces either side, and the winding is settled once per edge rather than once per
+## triangle.  A ring is a few thousand faces, and a system built out turns dozens of lanes into
+## rings on one frame.
+static func blur_sweep_mesh(pts: PackedVector3Array, normal: Vector3, loops: Array) -> ArrayMesh:
 	var up: Vector3 = normal.normalized()
+	var np: int = pts.size()
+	# Each path point's own direction out from the centre, in the orbit's plane.
+	var outs := PackedVector3Array()
+	outs.resize(np)
+	for i in range(np):
+		var o: Vector3 = pts[i] - up * pts[i].dot(up)
+		outs[i] = o.normalized() if o.length_squared() > 1e-9 else up.cross(Vector3.FORWARD).normalized()
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
-	for i in range(pts.size() - 1):
-		var p0: Vector3 = pts[i]
-		var p1: Vector3 = pts[i + 1]
-		# The point's own direction out from the centre, in the orbit's plane.
-		var s0: Vector3 = p0 - up * p0.dot(up)
-		s0 = s0.normalized() if s0.length_squared() > 1e-9 else up.cross(Vector3.FORWARD).normalized()
-		var s1: Vector3 = p1 - up * p1.dot(up)
-		s1 = s1.normalized() if s1.length_squared() > 1e-9 else up.cross(Vector3.FORWARD).normalized()
-		for j in range(RING_SEGS):
-			var a0 := TAU * float(j)       / float(RING_SEGS)
-			var a1 := TAU * float(j + 1)   / float(RING_SEGS)
-			var n00 := cos(a0) * s0 + sin(a0) * up
-			var n01 := cos(a1) * s0 + sin(a1) * up
-			var n10 := cos(a0) * s1 + sin(a0) * up
-			var n11 := cos(a1) * s1 + sin(a1) * up
-			var o00 := p0 + n00 * tube_r
-			var o01 := p0 + n01 * tube_r
-			var o10 := p1 + n10 * tube_r
-			var o11 := p1 + n11 * tube_r
-			_blur_tri(verts, norms, o00, n00, o10, n10, o11, n11)
-			_blur_tri(verts, norms, o00, n00, o11, n11, o01, n01)
+	var index := PackedInt32Array()
+	for loop: PackedVector2Array in loops:
+		var n: int = loop.size()
+		if n < 3 or np < 2:
+			continue
+		var en := PackedVector2Array()   # each edge's outward normal
+		en.resize(n)
+		for j in range(n):
+			var d: Vector2 = (loop[(j + 1) % n] - loop[j]).normalized()
+			en[j] = Vector2(d.y, -d.x)
+		# Two columns an edge, its start and its end, each with the normal that end takes.
+		var off := PackedVector2Array()
+		var nrm := PackedVector2Array()
+		for j in range(n):
+			var prev: Vector2 = en[(j + n - 1) % n]
+			var next: Vector2 = en[(j + 1) % n]
+			off.append(loop[j])
+			nrm.append((prev + en[j]).normalized() if prev.dot(en[j]) > 0.5 else en[j])
+			off.append(loop[(j + 1) % n])
+			nrm.append((en[j] + next).normalized() if en[j].dot(next) > 0.5 else en[j])
+		var cols: int = 2 * n
+		var base: int = verts.size()
+		verts.resize(base + np * cols)
+		norms.resize(base + np * cols)
+		for i in range(np):
+			var p: Vector3 = pts[i]
+			var s: Vector3 = outs[i]
+			for c in range(cols):
+				verts[base + i * cols + c] = p + off[c].x * s + off[c].y * up
+				norms[base + i * cols + c] = nrm[c].x * s + nrm[c].y * up
+		for j in range(n):
+			var c0: int = base + 2 * j
+			var c1: int = c0 + 1
+			# Wound so the front faces out: Godot's fronts run clockwise as seen from the front,
+			# which makes the winding's cross product point INTO the surface, and the order the
+			# sweep produces depends on which way the path runs, so it is checked rather than
+			# assumed — on the first quad; every quad of the edge runs the same way.
+			var a: Vector3 = verts[c0]
+			var b: Vector3 = verts[c0 + cols]
+			var c: Vector3 = verts[c1 + cols]
+			var flip: bool = (b - a).cross(c - a).dot(norms[c0] + norms[c0 + cols] + norms[c1 + cols]) > 0.0
+			for i in range(np - 1):
+				var v00: int = c0 + i * cols
+				var v01: int = c1 + i * cols
+				var v10: int = v00 + cols
+				var v11: int = v01 + cols
+				if flip:
+					index.append_array([v00, v11, v10, v00, v01, v11])
+				else:
+					index.append_array([v00, v10, v11, v00, v11, v01])
+	var tmesh := ArrayMesh.new()
+	if index.is_empty():
+		return tmesh
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
-	var tmesh := ArrayMesh.new()
+	arrays[Mesh.ARRAY_INDEX] = index
 	tmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return tmesh
+
+## Lines across an object's height that swept_profile fills.
+const SWEEP_ROWS: int = 24
+
+## The outline `mesh` sweeps out going round an orbit of radius `r`: what a structure, or a Dyson
+## panel, smears into once it is going round too fast to see.  A rigid thing turning about an axis
+## fills the solid of revolution of its own shadow on a half-plane through that axis, so this is
+## that shadow, as outlines for blur_sweep_mesh: points of (distance from the axis − r, height along
+## it).
+##
+## `basis` stands the object at the start of an orbit that runs in XZ about +Y from +X, as its lane
+## stands it there.  Every triangle is projected onto the half-plane, and each of SWEEP_ROWS + 1
+## lines across its height filled from the nearest point any triangle reaches to the furthest.  A
+## run of lines nothing reaches splits the outline in two, one per piece; a gap within a line is
+## filled, as a blur would fill it.  A Dyson panel, square and a few thousandths thick, facing the
+## star, comes out a flat band as tall as the panel and as thin; a radiator its fin, a dish its
+## bowl.
+static func swept_profile(mesh: Mesh, basis: Basis, r: float) -> Array:
+	if mesh == null:
+		return []
+	# A lane type flies the same model at the same size and radius round every body small enough
+	# not to be capped (infra_structure_size), so most bodies' rings share an outline.
+	var key: String = "%d|%s|%.5f" % [mesh.get_instance_id(), str(basis), r]
+	if _profile_cache.has(key):
+		return _profile_cache[key]
+	var loops: Array = _swept_profile(mesh, basis, r)
+	_profile_cache[key] = loops
+	return loops
+
+## swept_profile's outlines, by model, stance and radius.
+static var _profile_cache: Dictionary = {}
+
+static func _swept_profile(mesh: Mesh, basis: Basis, r: float) -> Array:
+	# Every surface's corners projected onto the half-plane, and its triangles as index triples.
+	var projs: Array = []
+	var idxs: Array = []
+	var hmin: float = INF
+	var hmax: float = -INF
+	var xmin: float = INF
+	var xmax: float = -INF
+	for si in range(mesh.get_surface_count()):
+		var arrs: Array = mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+		var proj := PackedVector2Array()
+		proj.resize(verts.size())
+		for i in range(verts.size()):
+			var p: Vector3 = Vector3(r, 0.0, 0.0) + basis * verts[i]
+			var q := Vector2(Vector2(p.x, p.z).length() - r, p.y)
+			proj[i] = q
+			hmin = minf(hmin, q.y)
+			hmax = maxf(hmax, q.y)
+			xmin = minf(xmin, q.x)
+			xmax = maxf(xmax, q.x)
+		var idx: PackedInt32Array = arrs[Mesh.ARRAY_INDEX] if arrs[Mesh.ARRAY_INDEX] != null \
+			else PackedInt32Array(range(verts.size()))
+		projs.append(proj)
+		idxs.append(idx)
+	if hmin > hmax:
+		return []
+	# Flat along the axis (nothing to sample across): its extent out from the centre, at that height.
+	if hmax - hmin < 1.0e-6 * maxf(1.0, xmax - xmin):
+		var e: float = 0.01 * maxf(xmax - xmin, 1.0e-4)
+		return [PackedVector2Array([Vector2(xmin, hmin - e), Vector2(xmax, hmin - e),
+			Vector2(xmax, hmin + e), Vector2(xmin, hmin + e)])]
+	var step: float = (hmax - hmin) / float(SWEEP_ROWS)
+	var lo := PackedFloat32Array()
+	var hi := PackedFloat32Array()
+	lo.resize(SWEEP_ROWS + 1)
+	hi.resize(SWEEP_ROWS + 1)
+	lo.fill(INF)
+	hi.fill(-INF)
+	for si in range(projs.size()):
+		var proj: PackedVector2Array = projs[si]
+		var idx: PackedInt32Array = idxs[si]
+		for t in range(0, idx.size() - 2, 3):
+			# Corners by height, a lowest: each line between a and c crosses the long side a–c
+			# and one of the short ones, a–b below b and b–c from b up.
+			var a: Vector2 = proj[idx[t]]
+			var b: Vector2 = proj[idx[t + 1]]
+			var c: Vector2 = proj[idx[t + 2]]
+			var sw: Vector2
+			if a.y > b.y:
+				sw = a
+				a = b
+				b = sw
+			if b.y > c.y:
+				sw = b
+				b = c
+				c = sw
+				if a.y > b.y:
+					sw = a
+					a = b
+					b = sw
+			var k0: int = maxi(0, ceili((a.y - hmin) / step - 1.0e-6))
+			var k1: int = mini(SWEEP_ROWS, floori((c.y - hmin) / step + 1.0e-6))
+			var ac: float = c.y - a.y
+			for k in range(k0, k1 + 1):
+				var h: float = hmin + step * float(k)
+				var x0: float
+				var x1: float
+				if ac < 1.0e-12:   # level: all three corners on the line
+					x0 = minf(a.x, minf(b.x, c.x))
+					x1 = maxf(a.x, maxf(b.x, c.x))
+				else:
+					x0 = lerpf(a.x, c.x, clampf((h - a.y) / ac, 0.0, 1.0))
+					if h < b.y:
+						x1 = lerpf(a.x, b.x, clampf((h - a.y) / (b.y - a.y), 0.0, 1.0))
+					elif c.y - b.y > 1.0e-12:
+						x1 = lerpf(b.x, c.x, clampf((h - b.y) / (c.y - b.y), 0.0, 1.0))
+					else:
+						x1 = b.x   # level along the top: from c (x0, there) across to b
+				lo[k] = minf(lo[k], minf(x0, x1))
+				hi[k] = maxf(hi[k], maxf(x0, x1))
+	var loops: Array = []
+	var k: int = 0
+	while k <= SWEEP_ROWS:
+		if lo[k] > hi[k]:
+			k += 1
+			continue
+		var first: int = k
+		while k + 1 <= SWEEP_ROWS and lo[k + 1] <= hi[k + 1]:
+			k += 1
+		var last: int = k
+		k += 1
+		if last == first:
+			continue   # a sliver one line high: nothing to sweep
+		var loop := PackedVector2Array()
+		for i in range(first, last + 1):
+			_append_distinct(loop, Vector2(hi[i], hmin + step * float(i)))
+		for i in range(last, first - 1, -1):
+			_append_distinct(loop, Vector2(lo[i], hmin + step * float(i)))
+		if loop.size() > 2 and loop[0].distance_to(loop[loop.size() - 1]) < 1.0e-7:
+			loop.remove_at(loop.size() - 1)
+		_simplify_loop(loop)
+		if loop.size() >= 3:
+			loops.append(loop)
+	return loops
+
+## Drop the points of an outline that lie on the line between their neighbours, to within a fiftieth
+## of its narrower side: every point is a strip of faces right round the orbit, and a panel's band,
+## straight up both sides, needs four of them rather than fifty.  Its corners stay, however thin it
+## is, as the tolerance is a share of the thin side.
+static func _simplify_loop(loop: PackedVector2Array) -> void:
+	if loop.size() <= 4:
+		return
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for v: Vector2 in loop:
+		lo = Vector2(minf(lo.x, v.x), minf(lo.y, v.y))
+		hi = Vector2(maxf(hi.x, v.x), maxf(hi.y, v.y))
+	var tol: float = maxf(0.02 * minf(hi.x - lo.x, hi.y - lo.y), 1.0e-7)
+	while loop.size() > 3:
+		var n: int = loop.size()
+		var best: int = -1
+		var best_d: float = tol
+		for j in range(n):
+			var d: float = _off_line(loop[j], loop[(j + n - 1) % n], loop[(j + 1) % n])
+			if d < best_d:
+				best_d = d
+				best = j
+		if best < 0:
+			return
+		loop.remove_at(best)
+
+## How far `p` lies from the segment from `a` to `b`.
+static func _off_line(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab: Vector2 = b - a
+	var len2: float = ab.length_squared()
+	if len2 < 1.0e-20:
+		return p.distance_to(a)
+	return p.distance_to(a + ab * clampf((p - a).dot(ab) / len2, 0.0, 1.0))
+
+static func _append_distinct(loop: PackedVector2Array, v: Vector2) -> void:
+	if loop.is_empty() or loop[loop.size() - 1].distance_to(v) > 1.0e-7:
+		loop.append(v)
 
 ## The blur rings' materials, by the colour asked for: one pair per colour rather than per ring,
 ## as there can be a ring for every lane on every body.
@@ -614,22 +844,6 @@ static func blur_ring_material(base: Color) -> Material:
 	var mat: Material = _blur_depth_material(_blur_color_material(col))
 	_blur_mats[base] = mat
 	return mat
-
-## One triangle of the blur tube, wound so its front is the side its normals point to.  Godot's
-## front faces run clockwise as seen from the front, which makes the winding's cross product point
-## INTO the surface; the order the sweep happens to produce depends on which way the orbit's
-## points run, so it is checked rather than assumed.
-static func _blur_tri(verts: PackedVector3Array, norms: PackedVector3Array,
-		a: Vector3, na: Vector3, b: Vector3, nb: Vector3, c: Vector3, nc: Vector3) -> void:
-	if (b - a).cross(c - a).dot(na + nb + nc) > 0.0:
-		var t: Vector3 = b
-		b = c
-		c = t
-		t = nb
-		nb = nc
-		nc = t
-	verts.append(a); verts.append(b); verts.append(c)
-	norms.append(na); norms.append(nb); norms.append(nc)
 
 ## The ring's colour: lit by the Sun's lamps with nothing else — no ambient (the scene has none),
 ## no highlight — so its night side is black at BLUR_ALPHA, as dark as anything unlit here.
@@ -1221,8 +1435,9 @@ func _moon_blur_ring(m: Dictionary) -> MeshInstance3D:
 	m["blur"] = ring
 	return ring
 
-## Segments round a moon's or a lane's blur ring.
-const SATELLITE_RING_SEGS: int = 96
+## Segments round a moon's or a lane's blur ring: under a third of a pixel off the true circle on a
+## ring five hundred pixels across.
+const SATELLITE_RING_SEGS: int = 64
 
 ## The average colour of a surface map, what a moon smeared round its orbit is the colour of:
 ## sampled on a grid rather than resized, so it is the map's mean and not a few texels of it.
@@ -1655,9 +1870,7 @@ func _create_infra_lanes() -> void:
 			# scaled body, so an instance basis of this size draws a structure INFRA_SIZE_FRAC
 			# of the body across, on every body, with nothing to cancel.
 			"mscale": infra_model_scale(str(spec["mesh"]), body_scale),
-			# One structure's length and the lane's tint, in the same units: what its blur ring
-			# is made of (_lane_blur_ring).
-			"size":   infra_structure_size(body_scale) / maxf(body_scale, 0.0001),
+			# The lane's tint: what its blur ring is coloured (_lane_blur_ring).
 			"color":  spec.get("color", Color(0.70, 0.70, 0.75)),
 			"phase":  rng.randf() * TAU,
 			"motion": rng.randf_range(0.15, 0.5) * (1.0 if rng.randf() < 0.5 else -1.0),
@@ -1820,20 +2033,29 @@ func _lane_period_days(lane: Dictionary) -> float:
 	return TAU / maxf(absf(float(lane["motion"])) * SolarSystem.TIMESCALE_BASE, 1.0e-12)
 
 
+## How far out a lane runs, in its node's frame.
+func _lane_radius(lane: Dictionary) -> float:
+	return float(lane["radius"])
+
+
 ## The normal of the plane a lane runs in.
 func _lane_plane_normal(lane: Dictionary) -> Vector3:
 	return infra_orbit_normal(float(lane["incl"]))
 
 
-## A lane's blur ring: a tube round the lane as thick as one of its structures is long, in the
-## lane's tint, riding the lane's own node.
+## A lane's blur ring: the shape its structure sweeps out going round (swept_profile) — a fin's
+## band, a dish's bowl, a habitat's drum — in the lane's tint, riding the lane's own node.  Stood
+## at the lane's start as _update_infra stands each one (infra_orientation), at its drawn size.
 func _lane_blur_ring(lane: Dictionary) -> MeshInstance3D:
 	var pts := PackedVector3Array()
 	for k in range(SATELLITE_RING_SEGS + 1):
 		pts.append(_lane_point(lane, TAU * float(k) / float(SATELLITE_RING_SEGS)))
+	var r: float = _lane_radius(lane)
+	var stand: Basis = infra_orientation(Vector3(r, 0.0, 0.0), Vector3.UP) * float(lane["mscale"])
 	var ring := MeshInstance3D.new()
 	ring.name = "blur_lane"
-	ring.mesh = blur_tube_mesh(pts, _lane_plane_normal(lane), 0.5 * float(lane["size"]))
+	ring.mesh = blur_sweep_mesh(pts, _lane_plane_normal(lane),
+		swept_profile((lane["mm"] as MultiMesh).mesh, stand, r))
 	ring.material_override = blur_ring_material(lane["color"])
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_lane_node(lane).add_child(ring)

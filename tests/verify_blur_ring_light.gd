@@ -131,6 +131,15 @@ func _run() -> void:
 		var arrs: Array = mesh.surface_get_arrays(0)
 		var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
 		var norms: PackedVector3Array = arrs[Mesh.ARRAY_NORMAL] if arrs[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		# An indexed ring, laid out as one triangle per three corners like an unindexed one.
+		if arrs[Mesh.ARRAY_INDEX] != null and norms.size() == verts.size():
+			var tv := PackedVector3Array()
+			var tn := PackedVector3Array()
+			for k: int in (arrs[Mesh.ARRAY_INDEX] as PackedInt32Array):
+				tv.append(verts[k])
+				tn.append(norms[k])
+			verts = tv
+			norms = tn
 		check(norms.size() == verts.size() and verts.size() > 0,
 			"%s: a normal for every vertex: %d of %d" % [nm, norms.size(), verts.size()])
 		if norms.size() != verts.size():

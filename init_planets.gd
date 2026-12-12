@@ -243,10 +243,13 @@ func _sync_lanes() -> bool:
 	return changed
 
 
-## Lane `lane`'s blur ring, sized for a Sun drawn `sun_f` times its base size: a tube round the lane
-## as thick as a collector is wide, in the collectors' blue.  Built the first time it is wanted and
-## scaled with the star from there, uniformly about its centre, which thickens the tube with the
-## radius; rebuilt once that is five per cent out, as the Sun swells toward a red giant.
+## Lane `lane`'s blur ring, sized for a Sun drawn `sun_f` times its base size: the band its
+## collectors sweep out (Planet.swept_profile) — a panel faces the star, a few thousandths thick and
+## PANEL_W square, so a ring of them going round too fast to see is a flat band as tall as a panel,
+## wrapped round the star like a hoop, not a tube.  In the collectors' blue: from outside its dark
+## back, across the lane its tiles, lit.  Built the first time it is wanted and scaled with the star
+## from there, uniformly about its centre, which widens the band with the radius; rebuilt once that
+## is five per cent out, as the Sun swells toward a red giant.
 func _swarm_lane_ring(lane: int, sun_f: float) -> MeshInstance3D:
 	var ring: MeshInstance3D = _lane_rings[lane]
 	if ring != null and absf(sun_f / _ring_sun_f[lane] - 1.0) <= 0.05:
@@ -265,7 +268,9 @@ func _swarm_lane_ring(lane: int, sun_f: float) -> MeshInstance3D:
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(ring)
 		_lane_rings[lane] = ring
-	ring.mesh = Planet.blur_tube_mesh(pts, lb.y, PANEL_W * 0.5)
+	# A collector stood at the lane's start, in the lane's own frame: out along +X, the lane in XZ.
+	var stand: Basis = _panel_basis(Vector3.RIGHT, Vector3.BACK)
+	ring.mesh = Planet.blur_sweep_mesh(pts, lb.y, Planet.swept_profile(_swarm_mm.mesh, stand, rv))
 	ring.scale = Vector3.ONE
 	_ring_sun_f[lane] = sun_f
 	return ring
@@ -480,13 +485,19 @@ func _update_swarm_transforms() -> void:
 		# same on every axis: the model is a real panel, with its own depth.
 		var radial:  Vector3 = (lb * Vector3(cos(th), 0.0, sin(th)))
 		var tangent: Vector3 = (lb * Vector3(-sin(th), 0.0, cos(th)))
-		# tangent x radial, so Basis(tangent, radial, across) is right-handed — see the note in
-		# Planet._update_infra.  Nothing visible changes here: a collector is a flat panel and
-		# mirroring one about its own plane gave the same quad in the same place — until the
-		# panel became a model with tiles on one face and a blanket on the other.
-		var across:  Vector3 = tangent.cross(radial).normalized()
-		var b := Basis(tangent, radial, across).scaled(Vector3.ONE * _panel_scale)
-		_swarm_mm.set_instance_transform(i, Transform3D(b, pos))
+		_swarm_mm.set_instance_transform(i, Transform3D(_panel_basis(radial, tangent), pos))
+
+## How a collector stands where its lane's direction out from the star is `radial` and along the
+## lane is `tangent`: width along the ring, thin axis at the star, scaled to PANEL_W.  The lane's
+## blur ring stands one the same way to find the band it sweeps out (_swarm_lane_ring).
+##
+## tangent x radial, so Basis(tangent, radial, across) is right-handed — see the note in
+## Planet._update_infra.  Nothing visible changes here: a collector is a flat panel and mirroring
+## one about its own plane gave the same quad in the same place — until the panel became a model
+## with tiles on one face and a blanket on the other.
+func _panel_basis(radial: Vector3, tangent: Vector3) -> Basis:
+	var across: Vector3 = tangent.cross(radial).normalized()
+	return Basis(tangent, radial, across).scaled(Vector3.ONE * _panel_scale)
 
 ## Current visual size multiple of the Sun (1.0 today, up to 16× at the red-giant tip), read
 ## exactly as the Sun's own appearance is (Planet._update_sun_appearance), so the swarm grows in

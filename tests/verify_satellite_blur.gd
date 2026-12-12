@@ -28,8 +28,10 @@ extends SceneTree
 ##   show as rings past the cutoff instead of vanishing.
 ##   THE SWARM. Each lane goes by its own period and its pattern; a full lane is a ring rungs
 ##   before a sparse one, and past the cutoff the swarm is rings rather than nothing.
-##   THE RINGS. Each runs along the orbit it smears, as thick as what it smears, in the blur
-##   rings' materials.
+##   THE RINGS. Each runs along the orbit it smears, in the blur rings' materials: a moon's a tube
+##   as thick as the moon; a lane's and a swarm lane's the shape their own model sweeps out going
+##   round, as far in, out, up and down as the model reaches, worked out here from its vertices —
+##   which for a Dyson panel is a flat band as tall as the panel, not a tube.
 
 var fails := 0
 func check(ok: bool, msg: String) -> void:
@@ -64,6 +66,57 @@ func _hugs(ring: MeshInstance3D, r: float, nrm: Vector3, tube: float) -> bool:
 		if Vector2(rho - r, h).length() > tube * 1.02 + r * 0.001:
 			return false
 	return verts.size() > 0
+
+
+## How far `mesh`, stood by `basis` at (r, 0, 0) on an orbit about +Y, reaches: its least and
+## greatest distance from the axis less r (x) and height along it (y).  From the vertices, not
+## through the profile under test.
+func _extent(mesh: Mesh, basis: Basis, r: float) -> Rect2:
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for si in range(mesh.get_surface_count()):
+		for v: Vector3 in (mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+			var p: Vector3 = Vector3(r, 0.0, 0.0) + basis * v
+			var q := Vector2(Vector2(p.x, p.z).length() - r, p.y)
+			lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
+			hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+	return Rect2(lo, hi - lo)
+
+
+## The same of a ring's own vertices, about the axis `nrm` through its centre, against radius `r`.
+func _ring_extent(ring: MeshInstance3D, nrm: Vector3, r: float) -> Rect2:
+	var n: Vector3 = nrm.normalized()
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for v: Vector3 in ((ring.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+		var h: float = v.dot(n)
+		var q := Vector2((v - n * h).length() - r, h)
+		lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
+		hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+	return Rect2(lo, hi - lo)
+
+
+## How many of `ring`'s triangles are wound against their normals: Godot's fronts run clockwise as
+## seen from the front, so the winding's cross product should point against them.
+func _wound_wrong(ring: MeshInstance3D) -> int:
+	var arrs: Array = (ring.mesh as ArrayMesh).surface_get_arrays(0)
+	var v: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+	var nm: PackedVector3Array = arrs[Mesh.ARRAY_NORMAL]
+	var idx: PackedInt32Array = arrs[Mesh.ARRAY_INDEX]
+	var bad: int = 0
+	for t in range(0, idx.size(), 3):
+		var a: int = idx[t]
+		var b: int = idx[t + 1]
+		var c: int = idx[t + 2]
+		if (v[b] - v[a]).cross(v[c] - v[a]).dot(nm[a] + nm[b] + nm[c]) >= 0.0:
+			bad += 1
+	return bad if idx.size() > 0 else -1
+
+
+## Whether two extents agree to within a twentieth of the larger's size.
+func _same_extent(a: Rect2, b: Rect2) -> bool:
+	var tol: float = 0.05 * maxf(maxf(a.size.x, a.size.y), maxf(b.size.x, b.size.y)) + 1.0e-4
+	return a.position.distance_to(b.position) < tol and a.end.distance_to(b.end) < tol
 
 
 func _blur_materials_ok(ring: MeshInstance3D, P: Script) -> bool:
@@ -225,8 +278,19 @@ func _run() -> void:
 	earth._sync_visibility()
 	var fring: MeshInstance3D = full["blur"]
 	check(fring.get_parent() == earth._lane_node(full), "the ring rides the lane's node")
-	check(_hugs(fring, float(full["radius"]), P.infra_orbit_normal(float(full["incl"])), 0.5 * float(full["size"])),
-		"and runs along the lane, as thick as a structure is long")
+	# Every lane's ring is the shape its own structure sweeps out, stood as the lane stands it.
+	for lane: Dictionary in earth._infra:
+		var mm: MultiMesh = lane["mm"]
+		var r: float = float(lane["radius"])
+		var ms: float = float(lane["mscale"])
+		var lring: MeshInstance3D = earth._lane_blur_ring(lane) if lane.get("blur") == null else lane["blur"]
+		var want: Rect2 = _extent(mm.mesh, P.infra_orientation(Vector3(r, 0, 0), Vector3.UP) * ms, r)
+		var got: Rect2 = _ring_extent(lring, P.infra_orbit_normal(float(lane["incl"])), r)
+		check(_same_extent(want, got),
+			"%s: its ring reaches as far as the structure does: %s, against %s" % [
+				str(lane["type"]), str(got), str(want)])
+		check(_wound_wrong(lring) == 0, "%s: every face of its ring is wound to face out: %d not" % [
+			str(lane["type"]), _wound_wrong(lring)])
 	check(_blur_materials_ok(fring, P), "in the blur rings' materials")
 	# Where _update_infra puts a structure on the lane is on that circle.
 	var spot: Vector3 = P.moon_orbit_point(float(full["radius"]), float(full["incl"]), 0.7)
@@ -318,8 +382,30 @@ func _run() -> void:
 		and (planets._lane_rings[1] as Node3D).visible, "at 1 000x the swarm is rings, not gone")
 	var r0: MeshInstance3D = planets._lane_rings[0]
 	var lb: Basis = planets._lane_basis[0]
-	check(_hugs(r0, float(planets._lane_rvis[0]) * planets._sun_visual_mult(), lb.y, planets.PANEL_W * 0.5),
-		"the first lane's ring runs along it, as thick as a panel is wide")
+	var rv0: float = float(planets._lane_rvis[0]) * planets._sun_visual_mult()
+	# A collector stood at the lane's start in the lane's own frame, as the swarm stands one.
+	var stand: Basis = Basis(Vector3.BACK, Vector3.RIGHT, Vector3.UP) * planets._panel_scale
+	var pwant: Rect2 = _extent(planets._swarm_mm.mesh, stand, rv0)
+	var pgot: Rect2 = _ring_extent(r0, lb.y, rv0)
+	check(_same_extent(pwant, pgot),
+		"the first lane's ring reaches as far as a panel does: %s, against %s" % [str(pgot), str(pwant)])
+	check(pgot.size.y > 0.9 * planets.PANEL_W and pgot.size.x < 0.1 * pgot.size.y,
+		"a flat band as tall as a panel, not a tube: %.4f tall, %.4f thick" % [pgot.size.y, pgot.size.x])
+	check(_wound_wrong(r0) == 0, "every face of the band is wound to face out: %d not" % _wound_wrong(r0))
+	# The band's face toward the star is lit by it: its normals there point in, at the star.
+	var ba: Array = (r0.mesh as ArrayMesh).surface_get_arrays(0)
+	var inward: int = 0
+	var inner: int = 0
+	var lbn: Vector3 = lb.y.normalized()
+	for k in range((ba[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()):
+		var bv: Vector3 = ba[Mesh.ARRAY_VERTEX][k]
+		var flat: Vector3 = bv - lbn * bv.dot(lbn)
+		if flat.length() - rv0 < pgot.position.x + 0.25 * pgot.size.x:
+			inner += 1
+			if (ba[Mesh.ARRAY_NORMAL][k] as Vector3).dot(-flat.normalized()) > 0.9:
+				inward += 1
+	check(inner > 0 and inward >= inner / 2,
+		"the band's inner face looks at the star: %d of %d inner corners" % [inward, inner])
 	check(_blur_materials_ok(r0, P), "in the blur rings' materials")
 	ss.paused = true
 	planets._sync_visibility()
@@ -332,9 +418,10 @@ func _run() -> void:
 	check(is_equal_approx(r0.scale.x, 1.03) and planets._lane_rings[0] == r0,
 		"three per cent bigger, the ring is scaled")
 	planets._swarm_lane_ring(0, built_f * 2.0)
+	var big: float = float(planets._lane_rvis[0]) * built_f * 2.0
 	check(is_equal_approx(r0.scale.x, 1.0) and is_equal_approx(float(planets._ring_sun_f[0]), built_f * 2.0)
-		and _hugs(r0, float(planets._lane_rvis[0]) * built_f * 2.0, lb.y, planets.PANEL_W * 0.5),
-		"twice the size, it is rebuilt round the bigger lane at a panel's width")
+		and _same_extent(_extent(planets._swarm_mm.mesh, stand, big), _ring_extent(r0, lb.y, big)),
+		"twice the size, it is rebuilt round the bigger lane, a panel tall")
 	planets._swarm_lane_ring(0, built_f)
 
 	print("FAILS: ", fails)

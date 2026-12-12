@@ -297,9 +297,20 @@ count)` asks two things of an orbit, both its own:
 | The asteroid belt's lanes, full | 147× (the belt hides at 100×) |
 | The Kuiper belt's lanes, full | 9 751× |
 
-Past the threshold, each smears into a blur ring: the planets' tube and materials
-(`Planet.blur_tube_mesh`, `blur_ring_material`), swept along the orbit, in the orbit's plane, as
-thick as what it smears.
+Past the threshold, each smears into a blur ring in the planets' materials (`blur_ring_material`),
+swept along the orbit in the orbit's plane (`Planet.blur_sweep_mesh`). Its cross-section is the
+shape of what it smears:
+
+- **A round body** (a planet, a moon) smears into a tube as thick as it is (`blur_tube_mesh`).
+- **A structure or a panel** smears into the solid of revolution of its own shadow, cast onto a
+  half-plane through the orbit's axis (`Planet.swept_profile`). Each lane stands one at its start,
+  as it stands them all. The mesh's triangles are projected, and SWEEP_ROWS + 1 lines across its
+  height are filled from the nearest reach to the furthest. A run of empty lines splits the outline
+  in two. Points along a straight side are dropped. A Dyson panel faces the star, a few thousandths
+  thick and `PANEL_W` square, so a swarm lane smears into a flat band as tall as a panel, wrapped
+  round the star like a hoop. A radiator smears into its fin, a habitat into its drum. Outlines are
+  cached by model, stance and radius. A ring is built when first wanted, in a few milliseconds,
+  about what the tube cost, and is indexed so each edge's column of vertices is shared.
 
 - **A moon:** its ring is the body's child, held through disassembly as the moon is.
 - **A lane:** its ring rides the lane's node, as the build panel's highlight line does. So the
