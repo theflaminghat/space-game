@@ -12968,10 +12968,6 @@ func save_game(path: String = "") -> bool:
 ## of it, for a name with no entry — added together.
 func _rename_saved_buildings() -> void:
 	for pname: String in active_buildings:
-		# Only a { building -> count } is a switched-on record; anything else a damaged file
-		# holds here is left as it is rather than read as one.
-		if active_buildings[pname] is not Dictionary:
-			continue
 		var was: Dictionary = active_buildings[pname]
 		var roster: Array = planet_buildings.get(pname, [])
 		var now: Dictionary = {}
@@ -12996,8 +12992,6 @@ func _rename_saved_buildings() -> void:
 		for i in range(roster.size()):
 			roster[i] = BuildingData.renamed_building(str(roster[i]))
 	for pname: String in build_queue:
-		if build_queue[pname] is not Array:
-			continue
 		for job_v in (build_queue[pname] as Array):
 			if job_v is Dictionary and (job_v as Dictionary).has("building"):
 				job_v["building"] = BuildingData.renamed_building(str(job_v["building"]))
@@ -13061,6 +13055,19 @@ func load_game(path: String = "") -> bool:
 	var today: Array = _calendar_date(year, month, day)
 	month = today[1]
 	day = today[2]
+	# A planet's switched-on counts are a { building -> count } and its build queue a list of
+	# jobs.  Anything else a damaged file holds under a planet is dropped here rather than read as
+	# one by production and construction for the rest of the run; no entry is what "all of it
+	# switched on" and "nothing queued" already mean.
+	for pname: Variant in active_buildings.keys():
+		if active_buildings[pname] is not Dictionary:
+			active_buildings.erase(pname)
+	for pname: Variant in build_queue.keys():
+		if build_queue[pname] is not Array:
+			build_queue.erase(pname)
+		else:
+			build_queue[pname] = (build_queue[pname] as Array).filter(
+				func(job: Variant) -> bool: return job is Dictionary)
 	_invalidate_pop_parts()   # world_pop has just been replaced wholesale
 	# The setup screen's choices go back to GameSession with the run, because a restart after it
 	# ends begins on them (_on_restart_requested).  Left alone, they were whatever the setup screen

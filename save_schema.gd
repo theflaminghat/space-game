@@ -111,8 +111,13 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "research",           "custom": true},   # ResearchTree owns its own format
 	{"key": "resources",          "custom": true},   # merged into the live pool, not replaced
 	{"key": "planet_buildings",   "custom": true},   # renames, retired buildings, soft-lock guard
-	{"key": "build_queue",        "kind": RAW_DICT, "default": null},
-	{"key": "active_buildings",   "kind": RAW_DICT, "default": null},
+	# Samples for the same reason as the clock's: load_game drops a planet whose queue is not a
+	# list of jobs or whose switched-on counts are not a dictionary, and a generic probe
+	# ({name: 1}) is exactly such a planet.
+	{"key": "build_queue",        "kind": RAW_DICT, "default": null,
+	 "sample": {"earth": [{"building": "Biomass Burner", "work": 40.0, "progress": 15.0}]}},
+	{"key": "active_buildings",   "kind": RAW_DICT, "default": null,
+	 "sample": {"earth": {"Biomass Burner": 0}}},
 	{"key": "extraction_focus",   "kind": RAW_DICT, "default": null},
 	{"key": "keep_limits",        "kind": NESTED_FLOAT, "default": null},
 	{"key": "compound_inventory", "custom": true},   # flat -> per-world format migration

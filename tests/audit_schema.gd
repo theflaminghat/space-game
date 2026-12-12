@@ -138,8 +138,11 @@ func _run() -> void:
 	var by: int = int(broken.get("year", 2026))
 	broken["month"] = 700002
 	broken["day"] = 700003
-	broken["active_buildings"] = {"probe_on": 3, "probe_off": "on"}
-	broken["build_queue"] = {"probe_queue": 5}
+	# Under real worlds: production and construction read these for every planet they hold, so
+	# one left in place under Earth went on failing after the load that kept it.
+	broken["active_buildings"] = {"earth": 3, "mars": "on", "venus": {"Biomass Burner": 0}}
+	var job := {"building": "Biomass Burner", "work": 40.0, "progress": 15.0}
+	broken["build_queue"] = {"earth": 5, "mars": [7, job]}
 	broken["active_launches"] = [7, {"id": 1, "origin": "earth", "target": "mars",
 		"status": "active", "start_year": by, "start_month": 40, "start_day": -5,
 		"end_year": by + 1, "end_month": 99, "end_day": 400}]
@@ -153,6 +156,13 @@ func _run() -> void:
 		"a date off the calendar goes back on it: %d-%d-%d" % [g.year, g.month, g.day])
 	check(g.active_launches.size() == 1,
 		"a flight that is not a record is dropped: %d left" % g.active_launches.size())
+	check(not g.active_buildings.has("earth") and not g.active_buildings.has("mars")
+		and g.active_buildings.has("venus"),
+		"switched-on counts that are not a dictionary are dropped, the rest kept: %s"
+		% str(g.active_buildings))
+	check(not g.build_queue.has("earth") and _same(g.build_queue.get("mars"), [job]),
+		"a queue that is not a list is dropped, and a job that is not a record: %s"
+		% str(g.build_queue))
 	if g.active_launches.size() == 1:
 		var fl: Dictionary = g.active_launches[0]
 		check(int(fl["start_month"]) == 11 and int(fl["start_day"]) == 0
