@@ -35,6 +35,7 @@ const GLOBAL_TITLES: Dictionary = {
 ##   radio_astronomy            Game._telescope_power
 ##   relativistic_navigation    Game._on_colonize_requested, _has_player_missiles, _vn_unlocked
 ##   self_replicating_industry  Game._has_berserkers, _vn_unlocked
+##   post_relativistic_mission_design  Game.ATTACK_FLEET_RESEARCH
 const FEATURE_UNLOCKS: Dictionary = {
 	"early_rocketry": "Opens the Launches panel: surveys, colony ships, supply runs and swarm deployment.",
 	"autonomous_factories": "Opens the Automation panel: standing build and launch orders.",
@@ -42,6 +43,7 @@ const FEATURE_UNLOCKS: Dictionary = {
 	"radio_astronomy": "Enables signature detection. Before it, detection power is zero and no alien civilisation can be resolved.",
 	"relativistic_navigation": "Enables interstellar colony ships, recon probes and relativistic missiles on the star map.",
 	"self_replicating_industry": "Enables berserker seeds and, with Relativistic Navigation, self-replicating von Neumann probes.",
+	"post_relativistic_mission_design": "Enables warships and attack fleets on the star map, which take a system for a government allied to you instead of destroying it.",
 }
 
 const BOOST_TEXT: Dictionary = {
@@ -443,6 +445,8 @@ static func _item_page(c: String, game: Node) -> String:
 		"Missile":
 			uses.append("One is consumed per missile fired from the star map, plus its launch energy. Retaliatory doctrines fire them automatically (%s)." % _link("Mechanics", "doctrine", "doctrine"))
 			uses.append("Adds to %s once at least one berserker is held." % _link("Mechanics", "deterrence", "deterrence"))
+		"Warship":
+			uses.append("One is consumed per warship sent in an attack fleet from the star map, plus its launch energy (%s)." % _link("Mechanics", "aliens", "attack fleets"))
 		"Berserker":
 			uses.append("One is consumed per seed fired from the star map, plus its launch energy.")
 			uses.append("Holding one or more establishes %s." % _link("Mechanics", "deterrence", "deterrence"))
@@ -883,6 +887,9 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _li("Messages travel at light speed and the reply returns after twice the distance in years. Contact reveals alignment. A peaceful system accepts an alliance; a neutral one accepts only once it is trading with you; an unfriendly one always declines; and an alliance overture to an aggressive one provokes open war. A refusal from a neutral or unfriendly system leaves the standing as it was. Trade is proposed through the trade panel (%s)." % _link("Mechanics", "trade", "Interstellar trade"))
 			t += _li("The star map shows each detected system as Allied, Friendly, Neutral, Unfriendly, Aggressive or Unknown. Allied is the standing an accepted alliance gives; war shows as Aggressive whatever the system's temperament; otherwise a system shows its alignment once confirmed. The map's view buttons switch between Stars (each star in its own light), Alignment (every inhabited system in its alignment colour) and Species (every inhabited system in its species' colour, humanity green). Intel paints each by how much is known of it: Probed (a recon probe has reported), Resolved (the telescopes see everything there, as it was when the light left), Partly resolved, or only Detected. Under Stars, the boxes show or hide each kind of system: in Stars and Alignment one per alignment, your own systems as Ours; in Species one per species seen, Human first; in Intel one per level.")
 			t += _li("Strike rate scales with the Hostility option, the %s and %s." % [_link("Mechanics", "doctrine", "contact doctrine"), _link("Mechanics", "deterrence", "deterrence")])
+			t += _li("An attack fleet of crafted warships (%s), sent from the star map's Fire weapon chooser, takes a system instead of destroying it. It flies like a colony ship, each warship costing ×%s of a colony ship's launch energy. On arrival it fights the lasers there: more than %s + %s per laser take the system, which breaks from its government and is given one of its own species, peaceful and allied to you; its development is set back %s years, as when a neighbour takes a system. Fewer are lost and the system is at war with you. It cannot be sent at an ally or a cluster, and a fleet that arrives with the same year's strike from your own weapons finds no one to take." % [
+				_item_link("Warship"), _n(StarMapPanel.FLEET_MASS_FRAC), _n(StarMapPanel.FLEET_DEFENCE_BASE),
+				_n(StarMapPanel.FLEET_LASER_WEIGHT), _n(float(g.ALIEN_CONQUEST_SETBACK_YEARS))])
 			t += _li("Allies punish aggression against the alliance: a weapon fired at a human world by a government this civilisation had not struck or declared war on first, or an allied system taken by force. Each act is answered while there is at least one ally. The nearest ally whose view the act has reached (by light) fires a missile at the system responsible, at %s c; the target's lasers stop each strike with chance lasers ÷ (lasers + %s), and a stopped strike is tried again once word of it reaches the ally that sent it. A strike that gets through removes the civilisation there. The account also closes if the system is removed some other way. A conquered ally stops being an ally." % [
 				_n(float(g.RKKV_BETA)), _n(float(g.PUNISH_DEFENCE_HALF))])
 			t += _li("The Factions tab of the Politics page lists every government with a detected system: its species, its alignment once confirmed, its detected systems with their light-delayed intel, the standing between it and this civilisation, and a record of what has been observed — systems it takes or loses among those detected, weapons it fires at human worlds, messages, trades and strikes, and their answers. The record keeps the latest %d entries per government. A government stays listed after its last detected system is gone." % FactionIntel.LOG_CAP)

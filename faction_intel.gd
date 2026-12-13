@@ -30,6 +30,7 @@ const WEAPON_NAMES: Dictionary = {
 	"missile": ["relativistic missile", "relativistic missiles"],
 	"laser": ["laser pulse", "laser pulses"],
 	"berserker": ["berserker seed", "berserker seeds"],
+	"fleet": ["warship", "warships"],
 }
 
 
@@ -220,6 +221,8 @@ static func detail(pid: String, known: Dictionary, factions: Dictionary, star_po
 		"parent": str(f.get("parent_name", "")),
 		"founded": float(f.get("founded", -1.0)),
 		"breakaway": bool(f.get("splinter", false)),
+		# Installed by our attack fleet in place of `parent` (Polities.client_of).
+		"client": bool(f.get("client", false)),
 		"systems": rows,
 		"n": rows.size(),
 		"standing": standing,

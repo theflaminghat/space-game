@@ -1503,7 +1503,8 @@ page asks for a full report when it comes into view, since a paused game does no
 ### Salvos
 
 **How many is one number per weapon.** `Game.weapon_defaults` holds the salvo sent at a system by
-default, per counted weapon (`"Missile"`, `"Berserker"`), and every use of that weapon follows it.
+default, per counted weapon (`"Missile"`, `"Berserker"`, `"Warship"`), and every use of that
+weapon follows it.
 It is set in the weapon's own launch dialog on the star map ("Default at any system"), which starts
 its count from it, capped at the stock on hand. The contact doctrine sends it too, both when
 answering an attack and when striking first. A doctrine says only *whether* it answers
@@ -1532,6 +1533,34 @@ there is now answered for a target **before** anything is erased, so every weapo
 that year tells the same truth. `incoming_attacks` already accumulated into one event and was left
 alone.
 
+### Attack fleets take a system instead of destroying it
+
+Every other weapon removes the civilisation it reaches. An attack fleet of crafted warships
+(`Warship Assembly`, behind Interstellar Mission Design: `Game.ATTACK_FLEET_RESEARCH`) changes
+who governs it instead.
+
+- **Launch.** `_on_fleet_requested` flies the colony ship's flight model, each warship costing
+  `StarMapPanel.FLEET_MASS_FRAC` = 0.4 of a colony ship's launch energy. It appends one round of
+  kind `"fleet"` per warship, so it is a salvo like any other: one track (`_draw_attack_fleet`, in
+  the allied colour) and one arrival with its count. It is refused at a colony of ours, an ally and a
+  cluster. Like any weapon, it records us as having struck first (`_note_our_hostility`).
+- **Arrival.** `_check_interstellar_attacks` wipes only the targets a destroying weapon reached
+  this year, then hands each fleet group to `_fleet_arrives`. A fleet that lands with our own strike
+  finds no one to take, and one reaching a system that allied with us while it flew stands down.
+  Otherwise it fights the lasers there now. `StarMapPanel.fleet_defence(lasers)` = 1 + 2 × lasers,
+  the weight a defender's lasers carry in `_alien_wars`. More warships than that take the system;
+  fewer are lost, and the system is at war with us. The rule is deterministic, so the dialog can say
+  what a fleet needs (`fleet_odds_text`). What it cannot know is what the system has built since its
+  light left, unless a probe has reported.
+- **Taken.** `_install_client` breaks the system from its government and gives it one of its own
+  species: `Polities.client_of`, peaceful, named so, marked `client` with the old government as
+  `parent_name`. It is allied with us, detected, its alignment confirmed and its infrastructure seen
+  (the fleet stays as its garrison). As in `_conquer_system`, what was owed by and against the old
+  government goes with it, and its development is set back `ALIEN_CONQUEST_SETBACK_YEARS`. Nothing is
+  erased: `star_factions` keeps the system, so it is not freed for colonising. The old government
+  keeps its other systems. On the map it is Allied, and the Factions tab gives its origin as
+  installed by our fleet. `verify_attack_fleet`.
+
 ### Allies punish aggression
 
 The doctrine is the two-party game: who strikes, who answers. Allies are a third party. They punish
@@ -1544,7 +1573,8 @@ one strike gets through.
 
 A weapon fired at us counts only if we did not strike first. `_first_hostile`, keyed by government
 (polity id, or the star for one without), holds `"us"` or `"them"` from whichever side was first:
-- our missile, laser and berserker launches and a declaration of war call `_note_our_hostility`;
+- our missile, laser, berserker and attack-fleet launches and a declaration of war call
+  `_note_our_hostility`;
 - an alien launch sets `"them"`.
 
 The first entry is never overwritten, so answering them never makes us the aggressor, and their

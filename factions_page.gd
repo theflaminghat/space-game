@@ -221,7 +221,16 @@ func _build_detail(rec: Dictionary) -> void:
 	_fact("Alignment", "unconfirmed" if align == "unknown" else align, alignment_color(align))
 	var since: float = float(rec["since"])
 	_fact("Known since", FactionIntel.fmt_year(since) if since >= 0.0 else "before records")
-	if bool(rec["breakaway"]):
+	if bool(rec.get("client", false)):
+		var was: String = str(rec["parent"])
+		var at: float = float(rec["founded"])
+		var how: String = "installed by our attack fleet"
+		if was != "":
+			how += " in place of %s" % was
+		if at >= 0.0:
+			how += " in %s" % FactionIntel.fmt_year(at)
+		_fact("Origin", how)
+	elif bool(rec["breakaway"]):
 		var parent: String = str(rec["parent"])
 		var founded: float = float(rec["founded"])
 		var origin: String = "breakaway state"

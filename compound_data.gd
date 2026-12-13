@@ -109,6 +109,7 @@ const NAMES: Dictionary = {
 	"Antimatter":    "Antimatter",
 	"Missile":       "Relativistic Missile",
 	"Berserker":     "Berserker Seed",
+	"Warship":       "Warship",
 	"VNProbe":    "von Neumann Probe",
 }
 
@@ -166,6 +167,7 @@ const CATEGORIES: Dictionary = {
 	"Antimatter":    "manufactured",
 	"Missile":       "manufactured",
 	"Berserker":     "manufactured",
+	"Warship":       "manufactured",
 
 	# Foodstuffs get their own bucket so the Inventory tab reads as a larder, not as ore.
 	"Wheat": "food",
@@ -287,6 +289,7 @@ const DESCRIPTIONS: Dictionary = {
 	"QuantumProcessor":     "Superconducting qubit arrays on a cryogenic substrate.",
 	"Antimatter":           "Magnetically bottled antiprotons; the highest-acceleration launch propellant.",
 	"Missile":              "Relativistic kinetic missile. Fired from the star map at another system, it destroys whatever force is there on arrival. Retaliatory doctrines spend missiles automatically; stockpiled missiles add to deterrence once at least one berserker is held.",
+	"Warship":              "Crewed interstellar warship. Sent from the star map in an attack fleet, it fights the target system's lasers: a fleet of more than 1 + 2 per laser takes the system and installs a government of its own people allied to you, destroying nothing.",
 	"Berserker":            "Self-replicating weapon seed. Fired from the star map, it consumes the target system. Holding at least one establishes deterrence, reducing how often hostile civilisations strike.",
 	"VNProbe":              "Self-replicating probe seed. Launched from the star map under reconnaissance, relay or colonisation orders, which every copy it builds inherits.",
 	# ── Food ──────────────────────────────────────────────────────────────────

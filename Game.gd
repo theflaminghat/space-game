@@ -588,6 +588,9 @@ const ALIEN_WAR_PER_CALL: int = 60
 const ALIEN_WAR_REACH_LY: float = 400.0
 ## Years of a conquered system's development undone by the taking of it.
 const ALIEN_CONQUEST_SETBACK_YEARS: float = 50_000.0
+## What has to be researched before warships can be built and sent: a crewed fleet that arrives
+## and stays is a mission, not a projectile.
+const ATTACK_FLEET_RESEARCH: String = "post_relativistic_mission_design"
 ## Candidate systems examined when choosing where a colony goes.  The nearest of a random sample
 ## rather than the nearest of all: with thousands of alien systems and thousands of targets, the
 ## exhaustive search was minutes of scanning per century of game time.
@@ -629,10 +632,10 @@ var setup_neighbours_hostile: int = 3
 
 var contact_doctrine: String = DoctrineData.DEFAULT_ID
 ## How many of each weapon are sent at a system unless the player says otherwise, by crafted item:
-## "Missile" and "Berserker".  Set from the star map's launch dialog, and used for EVERY use of
+## "Missile", "Berserker" and "Warship".  Set from the star map's launch dialog, and used for EVERY use of
 ## that weapon — the dialog starts from it, and the contact doctrine's answers and first strikes
 ## send exactly it.  Saved.
-var weapon_defaults: Dictionary = {"Missile": 1, "Berserker": 1}
+var weapon_defaults: Dictionary = {"Missile": 1, "Berserker": 1, "Warship": 1}
 const WEAPON_DEFAULT_MAX: int = 1000000
 ## Systems that have struck the player and not yet been answered — the memory Tit for Tat and
 ## Grim Trigger both need.  star → attacks still owed a reply.
@@ -1513,7 +1516,7 @@ func start_new_game() -> void:
 	setup_neighbours_hostile = int(nb.get("hostile", 3))
 	setup_climate = float(GameSession.choice("climate").get("mult", 1.0))
 	contact_doctrine = str(GameSession.choice("doctrine").get("doctrine", DoctrineData.DEFAULT_ID))
-	weapon_defaults = {"Missile": 1, "Berserker": 1}
+	weapon_defaults = {"Missile": 1, "Berserker": 1, "Warship": 1}
 	# A fresh sky.  The cluster field, the cells that carve up the home tile and the stars that
 	# fill Sol's own cell are all generated from this one number, so two runs are not the same
 	# neighbourhood — and it is saved, so a run always reloads into the galaxy it was played in.
@@ -1818,6 +1821,7 @@ func _ready() -> void:
 		sidebar.star_map.laser_requested.connect(_on_laser_requested)
 		sidebar.star_map.berserker_requested.connect(_on_berserker_requested)
 		sidebar.star_map.missile_requested.connect(_on_missile_requested)
+		sidebar.star_map.fleet_requested.connect(_on_fleet_requested)
 		sidebar.star_map.weapon_default_changed.connect(set_weapon_default)
 		sidebar.star_map.probe_requested.connect(_on_probe_requested)
 		sidebar.star_map.vn_probe_requested.connect(_on_vn_probe_requested)
@@ -10098,8 +10102,9 @@ func refresh_star_map() -> void:
 			"start_year": sy, "end_year": ey})
 	sidebar.star_map.set_incoming(inc)
 	sidebar.star_map.set_alien_intel(_alien_intel())
-	sidebar.star_map.set_weapon_caps(_has_orbital_laser(), _has_berserkers(), _has_player_missiles())
-	sidebar.star_map.set_arsenal(_item_stock("Missile"), _item_stock("Berserker"))
+	sidebar.star_map.set_weapon_caps(_has_orbital_laser(), _has_berserkers(), _has_player_missiles(),
+		_has_attack_fleets())
+	sidebar.star_map.set_arsenal(_item_stock("Missile"), _item_stock("Berserker"), _item_stock("Warship"))
 	sidebar.star_map.set_weapon_defaults(weapon_defaults)
 	sidebar.star_map.set_vn_stock(_item_stock("VNProbe"))
 	sidebar.star_map.set_year(float(year))
@@ -11429,6 +11434,55 @@ func _on_missile_requested(star_name: String, gamma_max: float, accel: float, co
 	else:
 		_star_map_changed()
 
+## Interstellar Mission Design builds warships: see ATTACK_FLEET_RESEARCH.
+func _has_attack_fleets() -> bool:
+	return ResearchTree.is_unlocked(ATTACK_FLEET_RESEARCH)
+
+## Send an attack fleet of `count` crafted warships at a star system, on the colony ship's flight
+## model.  Unlike every other weapon it destroys nothing: on arrival it fights the system's lasers
+## (StarMapPanel.fleet_defence) and, if it gets through, the system is given a government of its
+## own people allied to us (_install_client).  Beaten off, it is lost, and the system is at war
+## with us.
+## Refused at a colony of ours, at an ally (already on our side), and at a cluster, a volume of
+## thousands of stars rather than one government to take.
+func _on_fleet_requested(star_name: String, gamma_max: float, accel: float, count: int) -> void:
+	if game_over or star_name == "" or not _has_attack_fleets():
+		return
+	if _col_star_set.has(star_name) or is_cluster(star_name) \
+			or str(_diplo_status.get(star_name, "")) == "allied":
+		return
+	var dist: float = _star_distance_ly(star_name)
+	if dist <= 0.0:
+		return
+	var plan: Dictionary = StarMapPanel.plan_flight(dist, gamma_max, accel)
+	var cost: float = float(plan["energy"]) * StarMapPanel.FLEET_MASS_FRAC
+	var years: float = float(plan["years"])
+	# Each warship is one crafted Warship and its own launch energy, as a missile is; the fleet
+	# is as many as the magazine and the reserve allow.
+	var launched: int = 0
+	for _i in range(maxi(1, count)):
+		if _energy_reserve() < cost:
+			break
+		if not _consume_player_item("Warship", 1.0):
+			break
+		ResearchTree.resources["energy"] = maxf(0.0, _energy_reserve() - cost)
+		interstellar_attacks.append({
+			"target": star_name, "kind": "fleet",
+			"start_year": float(year), "end_year": float(year) + years,
+		})
+		launched += 1
+	if launched == 0:
+		return
+	_note_our_hostility(star_name)
+	_chronicle_known_at(star_name, "Attack fleet of %s launched at %s. Arrival due: %s." % [
+		FactionIntel.weapon_text("fleet", launched), star_name, FactionIntel.fmt_year(float(year) + years)])
+	_announce("Attack fleet launched",
+		"%s accelerate toward %s at %s. Arrival in ~%s. If they outnumber its defences, it will be taken and given a government allied to us; nothing there is destroyed." % [
+			FactionIntel.weapon_text("fleet", launched), star_name,
+			StarMapPanel.fmt_beta(float(plan["peak_gamma"])), Units.format_si(years, "yr")],
+		"fleet_%s_%d" % [star_name, year])
+	refresh_star_map()
+
 ## Where a flight launched at a colony left from, as the map needs it: the position recorded at
 ## launch, or for a flight from a save that predates that, the colony's star looked up once and
 ## kept.  Empty for a flight from Sol, and for a colony no lookup can place — the map then has
@@ -11456,7 +11510,7 @@ func _on_doctrine_changed(id: String) -> void:
 	if not DoctrineData.answers(contact_doctrine):
 		_grudges.clear()
 
-## How many of `item` ("Missile" or "Berserker") are sent at a system by default.
+## How many of `item` ("Missile", "Berserker" or "Warship") are sent at a system by default.
 func weapon_default(item: String) -> int:
 	return clampi(int(weapon_defaults.get(item, 1)), 1, WEAPON_DEFAULT_MAX)
 
@@ -12291,17 +12345,25 @@ func _check_interstellar_attacks() -> void:
 	# Whether anything was there is answered BEFORE anything is erased, so every weapon group
 	# arriving at one system this year tells the same truth about what it found.
 	var defended: Dictionary = {}
+	# Every weapon but an attack fleet destroys what it reaches.  A fleet takes it instead, after
+	# the rest: arriving the year our own strike does, it finds the strike's work.
+	var struck: Dictionary = {}
 	for g: Dictionary in landed:
 		var t: String = str(g["target"])
 		if not defended.has(t):
 			defended[t] = star_factions.has(t)
-	for t: String in defended:
+		if str(g["kind"]) != "fleet":
+			struck[t] = true
+	for t: String in struck:
 		_wipe_system(t)
 
 	for g: Dictionary in landed:
 		var target: String = str(g["target"])
 		var kind: String = str(g["kind"])
 		var n: int = int(g["count"])
+		if kind == "fleet":
+			_fleet_arrives(target, n, struck.has(target))
+			continue
 		# A cluster is a volume, not a system: a weapon aimed at one takes a SHARE of it.
 		if is_cluster(target):
 			_resolve_cluster_strike(target, kind, n)
@@ -12335,6 +12397,81 @@ func _check_interstellar_attacks() -> void:
 					"lance" if many else "lances", target, outcome],
 				"laser_hit_%s_%d" % [target, year])
 	_star_map_changed()
+
+## An attack fleet of `n` warships reached `target`; `struck` if our own weapons emptied it this
+## year.  Where nobody is left to take, or the system has come over to us since it left, there is
+## nothing to fight.  Otherwise it fights: more warships than StarMapPanel.fleet_defence of the
+## lasers there now take the system (_install_client), and fewer are lost.
+func _fleet_arrives(target: String, n: int, struck: bool) -> void:
+	var ships: String = FactionIntel.weapon_text("fleet", n)
+	var many: bool = n > 1
+	if struck or is_cluster(target) or not star_factions.has(target):
+		_announce("Attack fleet arrives",
+			"%s %s %s and find%s no one to take: %s" % [ships, "reach" if many else "reaches",
+				target, "" if many else "s",
+				"our own strike arrived first." if struck else "nothing organised remains there."],
+			"fleet_hit_%s_%d" % [target, year])
+		return
+	if str(_diplo_status.get(target, "")) == "allied":
+		_chronicle_known_at(target, "Attack fleet of %s reached %s and stood down: the system is allied with us." % [ships, target])
+		_announce("Attack fleet stands down",
+			"%s %s %s and stand%s down: it allied with us while the fleet was on its way." % [
+				ships, "reach" if many else "reaches", target, "" if many else "s"],
+			"fleet_hit_%s_%d" % [target, year])
+		return
+	var lasers: int = int(_alien_infra_at(target, float(year))["lasers"])
+	var need: float = StarMapPanel.fleet_defence(lasers)
+	# A battle is contact of a kind: whoever fought it has seen what the system is.
+	_reveal_alignment(target)
+	if float(n) <= need:
+		_diplo_status[target] = "war"
+		_chronicle_known_at(target, "Attack fleet of %s destroyed at %s by %d orbital laser%s. Standing: at war." % [
+			ships, target, lasers, "" if lasers == 1 else "s"])
+		_announce("Attack fleet destroyed",
+			"%s %s %s and %s destroyed by its defences: %d orbital laser%s, which only more than %s warships get through. %s is at war with us." % [
+				ships, "reach" if many else "reaches", target, "are" if many else "is",
+				lasers, "" if lasers == 1 else "s", _n_int(need), target],
+			"fleet_hit_%s_%d" % [target, year], {"star": target})
+		return
+	_install_client(target, n, lasers)
+
+## Our attack fleet took `target` with `n` warships against `lasers`.  Nothing there is destroyed:
+## the system breaks from the government that held it and is given one of its own people allied to
+## us (Polities.client_of).  As when a neighbour takes a system (_conquer_system), what was owed by
+## and against the old government goes with that government, and the taking sets its development
+## back.  The fleet stays as its garrison, so what is there is seen as it is.
+func _install_client(target: String, n: int, lasers: int) -> void:
+	var old_pid: String = str(star_polity.get(target, ""))
+	var old: Dictionary = faction_of(target)
+	var client: Dictionary = Polities.client_of(old, _star_pos(target), galaxy_seed, _next_polity_serial())
+	client["founded"] = float(year)
+	var cid: String = str(client["id"])
+	_factions[cid] = client
+	_attach_star_to_polity(target, cid)
+	_close_punishment(target, "taken")
+	_grudges.erase(target)
+	_alien_fired.erase(target)          # the old government's arsenal, spent or not, went with it
+	_alien_since[target] = minf(float(year),
+		float(_alien_since.get(target, float(year))) + ALIEN_CONQUEST_SETBACK_YEARS)
+	_diplo_status[target] = "allied"
+	_infra_probed[target] = true
+	_note_known(cid, "Installed at %s by our attack fleet, in place of %s." % [
+		target, str(old.get("name", "its government"))])
+	_reveal_alignment(target)
+	var ships: String = FactionIntel.weapon_text("fleet", n)
+	if _faction_known.has(old_pid):
+		_chronicle(old_pid, "Lost %s to our attack fleet." % target)
+	_chronicle(cid, "Took power at %s with our attack fleet of %s, against %d orbital laser%s. Standing: allied." % [
+		target, ships, lasers, "" if lasers == 1 else "s"])
+	_announce("%s taken" % target,
+		"%s break the defences of %s (%d orbital laser%s). The %s now hold it, a government of its own %s people allied with us, in place of %s. Nothing there was destroyed." % [
+			ships, target, lasers, "" if lasers == 1 else "s", str(client["name"]),
+			str(client["race_name"]), str(old.get("name", "its government"))],
+		"fleet_hit_%s_%d" % [target, year], {"star": target})
+
+## A whole number of warships, as said.
+static func _n_int(v: float) -> String:
+	return str(int(round(v)))
 
 ## A strike got through: the civilisation at `t` is gone, and everything recorded about it with it.
 ## Ours and the alliance's alike land here.
@@ -13282,7 +13419,7 @@ func load_game(path: String = "") -> bool:
 	# numbers, and _enforce_keep_limits compares them against gram floats every tick.
 	contact_doctrine = str(data.get("contact_doctrine", DoctrineData.DEFAULT_ID))
 	# Older saves predate the setting: one of each, which is what the launch dialog always began at.
-	weapon_defaults = {"Missile": 1, "Berserker": 1}
+	weapon_defaults = {"Missile": 1, "Berserker": 1, "Warship": 1}
 	var wd: Variant = data.get("weapon_defaults")
 	if wd is Dictionary:
 		for item: String in weapon_defaults.keys():

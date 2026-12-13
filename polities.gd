@@ -184,6 +184,30 @@ static func splinter_of(parent: Dictionary, pos: Vector3, galaxy_seed: int, seri
 	}
 
 
+## The government our attack fleet installs at a system it took (Game._install_client): the same
+## people as `parent` under a state of their own, allied to us.  Peaceful, as a state that owes its
+## existence to an alliance is, and named so (forms_for), so the name still says what it is.  Its id
+## ends in a serial like a breakaway's, which is how Game._next_polity_serial counts both.
+static func client_of(parent: Dictionary, pos: Vector3, galaxy_seed: int, serial: int) -> Dictionary:
+	var cell: Vector3i = _cell(pos, FACTION_CELL_LY)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _seed_for(cell, 0xC11E47 ^ (serial * 0x9E3779B1), galaxy_seed)
+	var race_name: String = str(parent.get("race_name", "?"))
+	var forms: Array = forms_for("peaceful")
+	var form: String = str(forms[rng.randi() % forms.size()])
+	var ordinal: String = str(ORDINALS[rng.randi() % ORDINALS.size()])
+	return {
+		"id": "pol_%d_%d.%d.%d_s%d" % [galaxy_seed, cell.x, cell.y, cell.z, serial],
+		"name": ordinal + (form % race_name),
+		"alignment": "peaceful",
+		"race_id": str(parent.get("race_id", "")),
+		"race_name": race_name,
+		"client": true,
+		"parent_id": str(parent.get("id", "")),
+		"parent_name": str(parent.get("name", "")),
+	}
+
+
 ## Whether a polity's name reads as what it is.  The ordinals are prefixes, so a name always
 ## ENDS with one of the forms filled in with its race's name — which makes this exact rather
 ## than a guess at keywords.  Worth being able to assert: the name is the first thing the player

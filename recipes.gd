@@ -490,6 +490,17 @@ const RECIPES: Array = [
 		"inputs":  {"Steel": 60.0, "Superconductor": 6.0, "Microchip": 4.0, "energy": 4_000.0},
 		"outputs": {"Berserker": 1.0},
 	},
+	# Warship: a crewed, armed interstellar craft built to stop at a system and stay.  Sent from
+	# the star map in a fleet, it takes a system for a government allied to us instead of
+	# destroying it — which takes a mission designed to arrive, not a projectile.
+	{
+		"name":        "Warship Assembly",
+		"category":    "aerospace",
+		"description": "Integrate an armoured hull, superconducting shielding, point-defence and life support for a crew into an interstellar warship.",
+		"requires":    "post_relativistic_mission_design",
+		"inputs":  {"Steel": 400.0, "Superconductor": 10.0, "Microchip": 6.0, "energy": 12_000.0},
+		"outputs": {"Warship": 1.0},
+	},
 
 	# von Neumann Probe — a colony seed that builds copies of itself out of whatever it finds.
 	# One probe reaching one star becomes two probes leaving it, which is why a single launch

@@ -23,7 +23,11 @@ signal laser_requested(star_name: String, power: float)
 signal berserker_requested(star_name: String, gamma_max: float, accel: float, count: int)
 ## Fire `count` relativistic kinetic missiles at a star system, at a chosen max γ / acceleration.
 signal missile_requested(star_name: String, gamma_max: float, accel: float, count: int)
-## The player set how many of a weapon ("Missile" or "Berserker") go at any system by default.
+## Send an attack fleet of `count` warships at a star system, at a chosen max γ / acceleration.  It
+## takes the system for a government allied to us rather than destroying it (Game._fleet_arrives).
+signal fleet_requested(star_name: String, gamma_max: float, accel: float, count: int)
+## The player set how many of a weapon ("Missile", "Berserker" or "Warship") go at any system by
+## default.
 signal weapon_default_changed(item: String, count: int)
 ## Send a lightweight recon probe to a star at a chosen max γ / acceleration (like a colony
 ## ship, but it gathers full intel on arrival instead of settling).
@@ -71,6 +75,18 @@ const ENERGY_GAME_PER_JOULE: float = 5.0e-17
 const MISSILE_MASS_FRAC:   float = 0.15
 const BERSERKER_MASS_FRAC: float = 0.02
 const PROBE_MASS_FRAC:     float = 0.004
+## A warship is crewed and armed, and has to stop and stay where it is going: the heaviest of them.
+const FLEET_MASS_FRAC:     float = 0.4
+## An attack fleet takes a system when its warships outnumber the defence there: one for the
+## civilisation itself, and two for each orbital laser — the weight a defender's lasers carry
+## against a raiding government's force (Game._alien_wars).
+const FLEET_DEFENCE_BASE: float = 1.0
+const FLEET_LASER_WEIGHT: float = 2.0
+
+## The defence an attack fleet has to outnumber at a system with `lasers` orbital lasers: it takes
+## the system with MORE warships than this.  Game decides the battle by it and the dialog says it.
+static func fleet_defence(lasers: int) -> float:
+	return FLEET_DEFENCE_BASE + FLEET_LASER_WEIGHT * float(maxi(lasers, 0))
 ## A colony seed is heavier than a survey probe — it has to carry a factory.
 const VN_PROBE_MASS_FRAC:  float = 0.03
 
@@ -2309,6 +2325,8 @@ var _can_laser: bool = false         # an Orbital Laser is built
 var _can_berserker: bool = false     # von Neumann (self-replicating industry) researched
 var _can_missile: bool = false       # relativistic missiles/probes (Relativistic Navigation)
 var _missile_stock: int = 0          # crafted Missile units in the player's inventory
+var _can_fleet: bool = false         # warships (Interstellar Mission Design)
+var _fleet_stock: int = 0            # crafted Warships in the player's inventory
 var _berserker_stock: int = 0        # crafted Berserker seeds in the player's inventory
 var _can_colonize: bool = false      # Relativistic Navigation researched (interstellar flight)
 var _intel: Dictionary = {}          # star → {alignment, dyson, telescopes, lasers, detail, diplo, probed}
@@ -2542,12 +2560,13 @@ var _launch_btn:    Button  = null
 var _laser_power_slider: HSlider = null   # laser energy multiplier (≥1)
 var _laser_btn:     Button  = null
 var _berserker_btn: Button  = null
+var _fleet_btn:     Button  = null
 
 ## Modal configuration dialog — a launchable/laser button opens it to edit speed, acceleration,
 ## number to send (weapons) or energy output (laser), with a live cost readout and a confirm.
 var _dialog_backdrop: ColorRect      = null   # dims the map + eats clicks while the dialog is up
 var _action_dialog:  PanelContainer  = null
-var _dlg_kind:       String          = ""     # "colonize" | "probe" | "vnprobe" | "berserker" | "missile" | "laser"
+var _dlg_kind:       String          = ""     # "colonize" | "probe" | "vnprobe" | "berserker" | "missile" | "fleet" | "laser"
 ## The star or cluster the open dialog was opened on, by name.  The dialog fires at THIS, not at
 ## whatever is selected when Confirm is pressed: a timeline card can move the selection while the
 ## dialog is up, and its title would then name one star while the launch went to another.
@@ -2566,9 +2585,9 @@ var _dlg_count:      SpinBox          = null
 ## doctrine's included; the row here is where it is set.
 var _dlg_default_row: HBoxContainer   = null
 var _dlg_default:    SpinBox          = null
-var _weapon_defaults: Dictionary      = {"Missile": 1, "Berserker": 1}
+var _weapon_defaults: Dictionary      = {"Missile": 1, "Berserker": 1, "Warship": 1}
 ## The one weapons button in the action panel, and the panel it opens to choose which weapon:
-## missiles, berserkers or the orbital laser.  Choosing one opens that weapon's own dialog.
+## missiles, berserkers, an attack fleet or the orbital laser.  Choosing one opens that weapon's own dialog.
 var _fire_btn:       Button           = null
 var _weapon_picker:  PanelContainer   = null
 var _picker_title:   Label            = null
@@ -3390,7 +3409,7 @@ func _open_action_dialog(kind: String, target: String = "") -> void:
 	_dlg_kind = kind
 	_dlg_target = star
 	var is_laser := kind == "laser"
-	var wants_count := kind == "berserker" or kind == "missile"
+	var wants_count := _counted_weapon(kind)
 	_dlg_speed_row.visible  = not is_laser
 	_dlg_accel_row.visible  = not is_laser
 	_dlg_count_row.visible  = wants_count
@@ -3403,7 +3422,7 @@ func _open_action_dialog(kind: String, target: String = "") -> void:
 	_dlg_mission_row.visible  = is_vn
 	_dlg_doctrine_row.visible = is_vn
 	if wants_count:
-		var stock := _berserker_stock if kind == "berserker" else _missile_stock
+		var stock: int = {"berserker": _berserker_stock, "fleet": _fleet_stock}.get(kind, _missile_stock)
 		var dflt: int = _weapon_default(_weapon_item(kind))
 		_dlg_count.min_value = 1
 		_dlg_count.max_value = maxi(1, stock)
@@ -3411,11 +3430,14 @@ func _open_action_dialog(kind: String, target: String = "") -> void:
 		_dlg_default.set_value_no_signal(dflt)
 		if kind == "missile":
 			_dlg_default.tooltip_text = "How many missiles go at any system unless this is changed: here, and in every strike the contact doctrine makes."
+		elif kind == "fleet":
+			_dlg_default.tooltip_text = "How many warships make up a fleet sent at any system unless this is changed."
 		else:
 			_dlg_default.tooltip_text = "How many berserker seeds go at any system unless this is changed."
 	var titles := {
 		"colonize": "Launch colony ship", "probe": "Send recon probe",
 		"berserker": "Launch berserkers", "missile": "Fire missiles", "laser": "Fire orbital laser",
+		"fleet": "Send attack fleet",
 		"vnprobe": "Seed von Neumann probe"}
 	_dlg_title.text = "%s  →  %s" % [str(titles.get(kind, "Launch")), star]
 	_update_dialog_info()
@@ -3432,7 +3454,16 @@ func _close_action_dialog() -> void:
 
 ## The crafted item a counted weapon launches.
 static func _weapon_item(kind: String) -> String:
-	return "Berserker" if kind == "berserker" else "Missile"
+	match kind:
+		"berserker":
+			return "Berserker"
+		"fleet":
+			return "Warship"
+	return "Missile"
+
+## Whether `kind` is a weapon sent in numbers, with a default salvo.
+static func _counted_weapon(kind: String) -> bool:
+	return kind == "berserker" or kind == "missile" or kind == "fleet"
 
 func _weapon_default(item: String) -> int:
 	return maxi(1, int(_weapon_defaults.get(item, 1)))
@@ -3446,7 +3477,7 @@ func set_weapon_defaults(d: Dictionary) -> void:
 ## The default salvo was changed in the dialog: it is the player's standing order from now on,
 ## and this launch follows it as far as the stock on hand allows.
 func _on_default_salvo_changed(v: float) -> void:
-	if _dlg_kind != "missile" and _dlg_kind != "berserker":
+	if not _counted_weapon(_dlg_kind):
 		return
 	var item: String = _weapon_item(_dlg_kind)
 	var n: int = maxi(1, int(v))
@@ -3481,6 +3512,8 @@ func _build_weapon_picker() -> void:
 	vb.add_child(_missile_btn)
 	_berserker_btn = _picker_button("Send berserkers…", UIPalette.BAD, "berserker")
 	vb.add_child(_berserker_btn)
+	_fleet_btn = _picker_button("Send attack fleet…", STATUS_COL_ALLIED, "fleet")
+	vb.add_child(_fleet_btn)
 	_laser_btn = _picker_button("Fire laser…", UIPalette.TITLE, "laser")
 	vb.add_child(_laser_btn)
 	var cancel := Button.new()
@@ -3567,6 +3600,9 @@ func _update_dialog_info() -> void:
 			"missile":
 				per *= MISSILE_MASS_FRAC
 				count = int(_dlg_count.value)
+			"fleet":
+				per *= FLEET_MASS_FRAC
+				count = int(_dlg_count.value)
 			"probe":
 				per *= PROBE_MASS_FRAC
 			"vnprobe":
@@ -3585,6 +3621,8 @@ func _update_dialog_info() -> void:
 		text = "%s  ·  %s  ·  %s travel  ·  %s each%s  ·  %s%s" % [
 			speed_str, _fmt_accel(a), _fmt_years(years), Units.format_si(per, "J"),
 			tail, risk_str, "" if affordable else "   ✗ insufficient energy"]
+		if _dlg_kind == "fleet":
+			text += "\n" + fleet_odds_text(_intel.get(_dlg_target, {}), count)
 		if _dlg_kind == "vnprobe":
 			# Say what the orders actually commit to — a probe cannot be recalled or re-tasked.
 			var mi: Dictionary = DoctrineData.get_mission(_selected_mission())
@@ -3648,6 +3686,8 @@ func _on_dialog_confirm() -> void:
 			berserker_requested.emit(star, g, a, int(_dlg_count.value))
 		"missile":
 			missile_requested.emit(star, g, a, int(_dlg_count.value))
+		"fleet":
+			fleet_requested.emit(star, g, a, int(_dlg_count.value))
 		"laser":
 			laser_requested.emit(star, _laser_power())
 	_close_action_dialog()
@@ -3974,11 +4014,14 @@ func set_incoming(incoming: Array) -> void:
 	_incoming = incoming
 	queue_redraw()
 
-## Push which weapons are available (Orbital Laser built / berserkers / relativistic missiles).
-func set_weapon_caps(can_laser: bool, can_berserker: bool, can_missile: bool) -> void:
+## Push which weapons are available (Orbital Laser built / berserkers / relativistic missiles /
+## warships).
+func set_weapon_caps(can_laser: bool, can_berserker: bool, can_missile: bool,
+		can_fleet: bool = false) -> void:
 	_can_laser = can_laser
 	_can_berserker = can_berserker
 	_can_missile = can_missile
+	_can_fleet = can_fleet
 	_update_launch_ui()
 
 ## Push the player's crafted-weapon stockpile (Missile / Berserker units on hand).
@@ -3993,9 +4036,10 @@ func set_vn_stock(n: int) -> void:
 	_vn_stock = n
 	_update_launch_ui()
 
-func set_arsenal(missiles: int, berserkers: int) -> void:
+func set_arsenal(missiles: int, berserkers: int, warships: int = 0) -> void:
 	_missile_stock = missiles
 	_berserker_stock = berserkers
+	_fleet_stock = warships
 	_update_launch_ui()
 
 ## Push per-system alien intel (light-delayed, telescope-limited) for the info readout.
@@ -4258,9 +4302,30 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 		_missile_btn.disabled = false
 		_missile_btn.text = "Fire missiles…  (%d in stock, %d by default)" % [
 			_missile_stock, _weapon_default("Missile")]
+	# An attack fleet takes a government's system for one allied to us: there is none to take in a
+	# cluster, and an ally is already ours to count on.
+	var standing: String = str((_intel.get(star, {}) as Dictionary).get("diplo", ""))
+	if not _can_fleet:
+		_fleet_btn.disabled = true
+		_fleet_btn.text = "Attack fleet — research"
+	elif _selected_cluster >= 0:
+		_fleet_btn.disabled = true
+		_fleet_btn.text = "Attack fleet — not at a cluster"
+	elif standing == "allied":
+		_fleet_btn.disabled = true
+		_fleet_btn.text = "Attack fleet — already allied"
+	elif _fleet_stock < 1:
+		_fleet_btn.disabled = true
+		_fleet_btn.text = "Attack fleet — build a warship"
+	else:
+		_fleet_btn.disabled = false
+		_fleet_btn.text = "Send attack fleet…  (%d in stock, %d by default)" % [
+			_fleet_stock, _weapon_default("Warship")]
+	_fleet_btn.tooltip_text = "Warships fight the system's lasers. More than 1 + 2 per laser take it, and it is given a government of its own people allied to us: nothing there is destroyed. Fewer are lost, and the system is at war with us."
 	# The one button in the panel: open when any weapon can be fired at this system.
 	var armed: Array = []
-	for pair: Array in [[_missile_btn, "missiles"], [_berserker_btn, "berserkers"], [_laser_btn, "the orbital laser"]]:
+	for pair: Array in [[_missile_btn, "missiles"], [_berserker_btn, "berserkers"], [_fleet_btn, "an attack fleet"],
+			[_laser_btn, "the orbital laser"]]:
 		if not (pair[0] as Button).disabled:
 			armed.append(pair[1])
 	_fire_btn.text = "Fire weapon…"
@@ -4270,8 +4335,8 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 	elif armed.is_empty():
 		_fire_btn.disabled = true
 		_fire_btn.text = "Fire weapon — none ready" if _can_laser or _can_berserker or _can_missile \
-			else "Fire weapon — research"
-		_fire_btn.tooltip_text = "No weapon can be fired: missiles and berserkers have to be researched and crafted, and the laser needs an Orbital Laser built."
+			or _can_fleet else "Fire weapon — research"
+		_fire_btn.tooltip_text = "No weapon can be fired: missiles, berserkers and warships have to be researched and crafted, and the laser needs an Orbital Laser built."
 	else:
 		_fire_btn.disabled = false
 		_fire_btn.tooltip_text = "Choose a weapon to fire at %s. Ready: %s." % [star, ", ".join(armed)]
@@ -5114,6 +5179,51 @@ func _draw_berserker_swarm(from: Vector2, to: Vector2, progress: float, count: i
 	draw_circle(head, 6.0, Color(1.0, 0.30, 0.30, 0.25))
 	draw_circle(head, 3.5, Color(1.0, 0.45, 0.35, 0.95))
 	_draw_salvo_count(head, dir, count, Color(1.0, 0.55, 0.45))
+
+## An attack fleet: long dashes in the allied colour, for what it goes to make of the system, and
+## a chevron at its head pointing the way it flies.
+func _draw_attack_fleet(from: Vector2, to: Vector2, progress: float, count: int = 1) -> void:
+	var d := to - from
+	var total := d.length()
+	if total < 1.0:
+		return
+	var dir := d / total
+	var period := 16.0
+	var dash_c := Color(STATUS_COL_ALLIED, 0.45)
+	var span: Array = []
+	if _clip_segment(from, to, 16.0, span):
+		var vis1: float = float(span[1]) * total
+		var s := _dash_start(fmod(_dash_phase, period) - period, period, float(span[0]) * total)
+		while s < total and s < vis1:
+			var a := maxf(s, 0.0)
+			var bend := minf(s + 10.0, total)
+			if bend > a:
+				draw_line(from + dir * a, from + dir * bend, dash_c, 1.5)
+			s += period
+	var head := from + dir * (total * clampf(progress, 0.0, 1.0))
+	if not _on_panel(head, 24.0):
+		return
+	var side := Vector2(-dir.y, dir.x)
+	draw_circle(head, 7.0, Color(STATUS_COL_ALLIED, 0.18))
+	draw_colored_polygon(PackedVector2Array([head + dir * 6.0, head - dir * 4.0 + side * 4.5,
+		head - dir * 1.5, head - dir * 4.0 - side * 4.5]), Color(STATUS_COL_ALLIED, 0.95))
+	_draw_salvo_count(head, dir, count, STATUS_COL_ALLIED)
+
+## What an attack fleet of `count` needs at a system, from `intel` (its _intel entry): the lasers
+## last seen there and what they take.  Light-delayed, as the readout is, so the fleet meets the
+## system as it is when it arrives — which may have built more.
+static func fleet_odds_text(intel: Dictionary, count: int) -> String:
+	if intel.is_empty():
+		return "No civilisation detected there: the fleet will take whatever it finds."
+	var lasers_s: String = str(FactionIntel.readout(intel)["lasers"])
+	if lasers_s == "unknown":
+		return "Its lasers are not resolved: a fleet takes it with more than 1 + 2 per laser."
+	var lasers: int = int(lasers_s)
+	var need: int = int(fleet_defence(lasers))
+	var seen: String = "there" if bool(intel.get("probed", false)) else "last seen there"
+	return "%d laser%s %s: it takes more than %d warship%s. %s" % [
+		lasers, "" if lasers == 1 else "s", seen, need, "" if need == 1 else "s",
+		"This fleet is enough." if count > need else "This fleet is too small and would be lost."]
 
 ## Incoming relativistic missile: a faint red trajectory from the hostile source to the
 ## target, with a sharp bright head and a short trailing streak at the missile's progress.
@@ -5981,6 +6091,8 @@ func _draw() -> void:
 				_draw_laser_pulse(sol_px, adst, ap, float(atk.get("power", 1.0)), an)
 			"missile":
 				_draw_incoming_missile(sol_px, adst, ap, an)   # relativistic kinetic missile
+			"fleet":
+				_draw_attack_fleet(sol_px, adst, ap, an)       # warships, in the allied colour
 			_:
 				_draw_berserker_swarm(sol_px, adst, ap, an)
 
