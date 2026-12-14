@@ -34,7 +34,8 @@ Everything else falls into four groups:
   `doctrine.gd`, `unlocks.gd`, `trade_data.gd`, `star_model.gd`, `polities.gd`, `star_chunks.gd`,
   `wiki_data.gd`, `dyson_swarm.gd`.
 - **Scene scripts** — `planet.gd`, `asteroid_belt.gd`, `kuiper_belt.gd`, `satellite.gd`,
-  `camera_pivot.gd`, `init_planets.gd`, `body_picker.gd`.
+  `camera_pivot.gd`, `init_planets.gd`, `body_picker.gd`, and `swarm_shade.gd`, which keeps the
+  shaders that are in the Dyson swarm's shade in step with it.
 - **Panels** — one script per screen: `BuildPanel`, `LaunchPanel`, `StarMapPanel`,
   `ProductionPanel`, `AutomationPanel`, `PlanetInfoPage`, `InventoryPage`, `ExtractionPage`,
   and the rest.
@@ -297,7 +298,7 @@ count)` asks two things of an orbit, both its own:
 | The asteroid belt's lanes, full | 147× (the belt hides at 100×) |
 | The Kuiper belt's lanes, full | 9 751× |
 
-Past the threshold, each smears into a blur ring in the planets' materials (`blur_ring_material`),
+Past the threshold, each smears into a blur ring (`blur_ring_material`),
 swept along the orbit in the orbit's plane (`Planet.blur_sweep_mesh`). Its cross-section is the
 shape of what it smears:
 
@@ -325,14 +326,29 @@ the cutoff is announced to nobody. A body that is not drawn hides its rings with
 always drawn, so past the cutoff its lanes and the swarm show as rings where they used to vanish,
 and a giant drawn past the cutoff carries its moons as rings. `verify_satellite_blur`.
 
-**The ring is lit like the planet it smears, and only its near surface is seen.** It was an
-unlit tube drawn from both sides at 0.06 each: one flat tint all round, with the far wall of the
-tube always showing through the near one, and edge-on the far stretch of the ring through the
-near stretch. Now:
+**A ring is what is going round: its colour, its finish, how much of the orbit it takes up, lit
+by the star.** It used to be one hand-picked tint per kind of thing at a fixed 0.30 opacity, so a
+lone moon hid as much as a closed ring of panels. Now (`blur_ring.gdshader`, after a depth pass):
 
-- The tube carries outward normals and a lit Lambert material with no highlight, so the Sun's
-  six lamps light the half facing the Sun and leave the other half black — the scene has no
-  ambient, so it is as dark as a planet's night side — and it follows the star's colour and output.
+- **Colour.** Each vertex is the colour of the side of the thing that faces its way:
+  `Planet.swept_look` averages the model's own materials (albedo times its map's mean, linear)
+  over the faces turned toward the orbit's centre, away from it, and along the axis, weighted by
+  area and by how squarely they face. A swarm ring is its cells' blue inside and its gold back
+  outside. A planet's or moon's tube is its map's mean all round (`_blur_color`;
+  `PLANET_BLUR_COLORS` only where the map can't be read).
+- **Finish.** The (roughness, metallic) of each side, the same way, in the vertex's UV, so a ring
+  of glossy panels catches the lamps as they do. Seen from inside, a closed swarm's ring averages
+  within a few per cent of the panels it replaces. A planet's tube is as matte as the planet.
+- **Coverage.** The node's transparency (`Planet.set_blur_coverage`), which Godot hands the
+  shader as ALPHA's start, kept rather than overwritten. A round body hides its mean chord's share
+  of its orbit (`tube_coverage`, R / 4r, so a planet's ring is a few thousandths: next to
+  invisible, as it should be). A lane hides its structures' along-track length times their count
+  over the orbit (`sweep_coverage`), followed as the count changes. A swarm lane hides its panels'
+  share of its band (`DysonSwarm.lane_coverage`), so a closed one hides everything.
+- **Light.** The tube carries outward normals, so the Sun's six lamps light the half facing the
+  Sun and leave the other half black — the scene has no ambient, so it is as dark as a planet's
+  night side — and it follows the star's colour and output. It is in the swarm's shade, as the
+  planets are, unless it is one of the swarm's own rings.
 - Its faces are wound front-outward and both passes cull back faces, so from beyond an orbit with
   the Sun ahead only the night side shows, and from inside it only the lit side.
 - Two passes per ring: a depth-only one (writes depth, alpha 0) at `BLUR_DEPTH_PRIORITY`, then the
@@ -340,9 +356,6 @@ near stretch. Now:
   colour lands only on the nearest ring surface at each pixel — one ring hides another, and its own
   far side, edge-on. Rings sort after every other translucent material for this; nothing else may
   sort with or after them, or the depth they write would hide it.
-- `BLUR_ALPHA` (0.30) is how much of what lies behind the ring it covers — enough that the night
-  side reads as a band across the Sun, and faintly against the sky. The colour is scaled by
-  `BLUR_GLOW / BLUR_ALPHA`, so the lit side adds about as much light as the old two faces did.
 
 Godot fronts run clockwise as seen from the front, so a front face's winding cross product points
 into the surface. The sweep's order depends on which way the orbit's points run, so `_blur_tri`
@@ -932,6 +945,23 @@ both belts and draws the Dyson swarm.
   berth's latitude round the Sun, so its distance from the Sun still falls monotonically to the
   lane's (`satellite._lane_point`). It used to rise by the berth's height on top of that
   distance, and ended 0.85 units from a berth on a polar ring.
+
+**The swarm casts a shade.** The lamps that light the scene stand on the Sun's surface, inside
+the swarm and either side of the ecliptic, so a real shadow from them could never be complete: a
+lamp above the ecliptic shines past a closed ecliptic ring. So the shade is worked out in the
+shaders, by direction from the star (`swarm_shade.gdshaderinc`). Each ring with panels on it is a
+band about its plane, as wide as its widest panel seen from the star, at its radius, that lets
+through 1 − its coverage. A point beyond a ring's radius and inside its band gets that share of
+the light, multiplied over every ring it is behind; nothing inside the swarm is shaded. A
+closed swarm stops it in every direction. The shade is the time average, at any speed.
+
+`init_planets._sync_swarm_shade` pushes the rings when the panels are recounted, the Sun swells or
+the system moves, and `SwarmShade` hands them to every material that has asked: the planets', the
+moons' (all on the surface shader now, the untextured ones on a white texel), the gas giants'
+rings (`planet_ring.gdshader`), the belts' rocks (`rock_surface.gdshader`) and the blur rings.
+`SwarmShade.transmission` is the same sum on the CPU, for tests. The structures drawn one by one
+round a body are StandardMaterial3Ds, with their own maps, and are not in it; a lane of them is
+once it is a ring, which is at the speeds a swarm is built at. `verify_blur_physical`.
 
 **Two belts, one class.** The Kuiper belt is the main belt's kind of world past Neptune: the
 "belt" body type, so every building rule, the launch lists, colony founding and the build panel

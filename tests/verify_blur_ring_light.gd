@@ -18,7 +18,9 @@ extends SceneTree
 ##
 ## Rendering can't be looked at headless, so this pins what makes it look right (checked by eye
 ## in windowed shots when it was made):
-##   LIT. The ring's colour is lit, Lambert, no highlight, by the Sun's lamps, which reach it.
+##   LIT. The ring's colour is lit, Lambert, by the Sun's lamps, which reach it: the blur ring
+##   shader, in the swarm's shade, and giving no light of its own.  Its highlight is its surfaces'
+##   own (roughness, metallic), carried in UV — a planet's tube as matte as the planet.
 ##   NORMALS OUT. Each vertex's normal points out of the tube, so the half facing the Sun is the
 ##   half whose normals point at it, and is the half the lamps light.
 ##   ONE SURFACE. Every triangle is wound with its front outward (Godot's fronts run clockwise:
@@ -26,7 +28,10 @@ extends SceneTree
 ##   NEAREST ONLY. Ahead of the colour pass is a depth-only pass — writes depth, adds no colour —
 ##   at a lower priority than the colour pass, so every ring's depth is down before any ring's
 ##   colour. No other material in the scene sorts at or after it, so nothing else is hidden by it.
-##   HOW BRIGHT. The colour carries BLUR_ALPHA, scaled so the lit side adds BLUR_GLOW of its tint.
+##   HOW MUCH. The ring hides what the planet takes up of its orbit, a few thousandths
+##   (Planet.tube_coverage): the node's transparency, kept by the shader rather than overwritten.
+##   ITS COLOUR. Every vertex is the planet's own colour, linear: its map's mean, or
+##   PLANET_BLUR_COLORS' where that can't be read.
 
 var fails := 0
 func check(ok: bool, msg: String) -> void:
@@ -65,6 +70,14 @@ func _materials_of(gi: GeometryInstance3D) -> Array:
 	return chained
 
 
+## The render_mode line of a shader's code.
+func _render_mode(code: String) -> String:
+	for line: String in code.split("\n"):
+		if line.strip_edges().begins_with("render_mode"):
+			return line
+	return ""
+
+
 func _run() -> void:
 	seed(20261209)
 	root.get_node("GameSession").should_load_on_start = false
@@ -90,29 +103,68 @@ func _run() -> void:
 		var nm: String = str(r.name)
 		var mesh: ArrayMesh = r.mesh as ArrayMesh
 		var depth: StandardMaterial3D = mesh.surface_get_material(0) as StandardMaterial3D
-		var color: StandardMaterial3D = depth.next_pass as StandardMaterial3D if depth != null else null
+		var color: ShaderMaterial = depth.next_pass as ShaderMaterial if depth != null else null
 		check(depth != null and color != null, "%s: a depth pass and a colour pass" % nm)
 		if depth == null or color == null:
 			continue
 
 		# ── LIT ──
-		check(color.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL,
-			"%s: lit, not unshaded" % nm)
-		check(color.diffuse_mode == BaseMaterial3D.DIFFUSE_LAMBERT
-			and color.specular_mode == BaseMaterial3D.SPECULAR_DISABLED,
-			"%s: plain diffuse, no highlight" % nm)
-		check(color.emission_enabled == false, "%s: gives no light of its own" % nm)
+		var code: String = color.shader.code if color.shader != null else ""
+		var mode: String = _render_mode(code)
+		check(color.shader == P.BLUR_RING_SHADER, "%s: the blur ring shader" % nm)
+		check(not mode.contains("unshaded"), "%s: lit, not unshaded" % nm)
+		check(mode.contains("diffuse_lambert") and code.contains("ROUGHNESS = UV.x")
+			and code.contains("METALLIC = UV.y"),
+			"%s: plain diffuse, and the highlight its finish gives: %s" % [nm, mode])
+		var uvs: PackedVector2Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+		var not_matte: int = 0
+		for f: Vector2 in uvs:
+			if not f.is_equal_approx(P.MATTE):
+				not_matte += 1
+		check(uvs.size() > 0 and not_matte == 0, "%s: as matte as the planet: %d of %d not" % [
+			nm, not_matte, uvs.size()])
+		check(not code.contains("EMISSION"), "%s: gives no light of its own" % nm)
+		check(bool(color.get_shader_parameter("in_swarm_shade")), "%s: in the swarm's shade" % nm)
 		for l: OmniLight3D in lamps:
 			check((l.light_cull_mask & r.layers) != 0, "%s: in reach of %s" % [nm, str(l.name)])
 			check(l.omni_range > 1000.0, "%s: the lamps reach the outermost orbit" % nm)
 
-		# ── HOW BRIGHT ──
-		check(is_equal_approx(color.albedo_color.a, P.BLUR_ALPHA),
-			"%s: covers BLUR_ALPHA of what is behind it: %.3f" % [nm, color.albedo_color.a])
-		check(color.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA, "%s: translucent" % nm)
+		# ── HOW MUCH ──
+		var tube_r: float = maxf(r.get_parent().get_node(nm.trim_suffix("_blur_torus"))._body_visual_radius, 0.01)
+		var verts0: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var orbit_r: float = 0.0
+		for v: Vector3 in verts0:
+			orbit_r += Vector2(v.x, v.z).length() / float(verts0.size())
+		var cov: float = P.blur_coverage(r)
+		check(absf(cov - P.tube_coverage(tube_r, orbit_r)) < 0.05 * cov + 1.0e-4 and cov < 0.02 and cov > 0.0,
+			"%s: hides what the planet takes up of its orbit: %.4f, its radius %.3f on %.2f" % [
+				nm, cov, tube_r, orbit_r])
+		check(code.contains("ALPHA *=") and not code.contains("ALPHA = "),
+			"%s: the shader keeps the node's transparency as its alpha" % nm)
+
+		# ── ITS COLOUR ──
+		var body: Node = r.get_parent().get_node(nm.trim_suffix("_blur_torus"))
+		var want: Color = body._blur_color()
+		var cols: PackedColorArray = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		var off_colour: int = 0
+		for c: Color in cols:
+			# Vertex colours are stored 8-bit.
+			if absf(c.r - want.r) > 1.5 / 255.0 or absf(c.g - want.g) > 1.5 / 255.0 \
+					or absf(c.b - want.b) > 1.5 / 255.0:
+				off_colour += 1
+		check(cols.size() == verts0.size() and off_colour == 0,
+			"%s: every vertex the planet's colour %s: %d of %d off" % [nm, str(want), off_colour, cols.size()])
+		var smat := body.material_override as ShaderMaterial
+		var tex: Variant = smat.get_shader_parameter("albedo_tex") if smat != null else null
+		var from_map: bool = tex is Texture2D and P.texture_mean_color(tex, Color(-1, -1, -1)).r >= 0.0
+		var expect: Color = P.surface_color(smat) if from_map else \
+			(P.PLANET_BLUR_COLORS.get(String(body.name).to_lower(), Color(0.7, 0.7, 0.75)) as Color).srgb_to_linear()
+		check(want.is_equal_approx(expect),
+			"%s: its map's mean, linear, or the colour on file (%s): %s vs %s" % [
+				nm, "map" if from_map else "on file", str(want), str(expect)])
 
 		# ── ONE SURFACE ──
-		check(color.cull_mode == BaseMaterial3D.CULL_BACK and depth.cull_mode == BaseMaterial3D.CULL_BACK,
+		check(mode.contains("cull_back") and depth.cull_mode == BaseMaterial3D.CULL_BACK,
 			"%s: both passes draw front faces only" % nm)
 
 		# ── NEAREST ONLY ──
@@ -124,7 +176,7 @@ func _run() -> void:
 			and color.render_priority == P.BLUR_DEPTH_PRIORITY + 1,
 			"%s: every depth pass sorts before every colour pass: %d, %d" % [
 				nm, depth.render_priority, color.render_priority])
-		check(color.depth_draw_mode != BaseMaterial3D.DEPTH_DRAW_DISABLED and not color.no_depth_test,
+		check(not mode.contains("depth_draw_never") and not mode.contains("depth_test_disabled"),
 			"%s: the colour pass is depth-tested" % nm)
 
 		# ── NORMALS OUT, and the winding with them ──

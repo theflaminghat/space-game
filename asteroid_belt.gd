@@ -24,6 +24,8 @@ extends Planet
 ## subclass to its own, and in the _sample_* / _rock_tint hooks.
 
 const BODY_NAME: String = "asteroid_belt"
+## The rocks' shader: their own colour, in the Dyson swarm's shade.
+const ROCK_SHADER: Shader = preload("res://rock_surface.gdshader")
 
 ## Ceres at the same visual scale convention as the planets (size = ln(scale + 1)).  Nothing is
 ## drawn at this size, but craft arriving at the belt still park around it (satellite.gd).
@@ -579,14 +581,11 @@ func _make_asteroid_mesh(mesh_seed: int) -> ArrayMesh:
 	return st.commit()
 
 
-func _make_asteroid_material() -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	# Base albedo white so the per-instance MultiMesh colour fully defines the tint.
-	mat.albedo_color = Color.WHITE
-	mat.roughness    = 1.0
-	mat.metallic     = 0.0
-	mat.vertex_color_use_as_albedo = true   # MultiMesh instance colours tint the rock
-	mat.cull_mode    = BaseMaterial3D.CULL_BACK
+## Rough rock in each one's MultiMesh instance colour, in the Dyson swarm's shade (rock_surface.gdshader).
+func _make_asteroid_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = ROCK_SHADER
+	SwarmShade.track(mat)
 	return mat
 
 

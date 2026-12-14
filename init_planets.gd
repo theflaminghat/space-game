@@ -65,13 +65,16 @@ var _lane_drawn:   PackedByteArray = PackedByteArray()
 var _lane_pattern: PackedInt32Array = PackedInt32Array()
 var _lane_rings:   Array = []
 var _ring_sun_f:   PackedFloat32Array = PackedFloat32Array()
-## What a lane of collectors smeared round the Sun is the colour of: their photovoltaic blue, the
-## face the star lights.
-const SWARM_BLUR_COLOR: Color = Color(0.16, 0.22, 0.42)
 var _swarm_poll_accum: float = 0.0
+## What the swarm's shade was last worked out for (_push_swarm_shade): the Sun's size and where the
+## swarm's centre was.  A count or level change is announced by _refresh_swarm_count.
+var _shade_sun_f: float = -1.0
+var _shade_at: Vector3 = Vector3(INF, INF, INF)
 
 
 func _ready() -> void:
+	# The shade is a static, and outlives the run before this one.
+	SwarmShade.clear()
 	_build_sunlight()
 	# The belts are worlds of their own; they sit alongside the planets under this node.
 	add_child(AsteroidBelt.new())
@@ -165,6 +168,7 @@ func _process(delta: float) -> void:
 	# Every frame, as a lane crosses its own limit when the speed moves between two rungs, which
 	# announces nothing.
 	var resmeared: bool = _sync_lanes()
+	_sync_swarm_shade(recounted)
 
 	if not SolarSystem.solar_system_active \
 			or SolarSystem.ui_paused or SolarSystem.paused \
@@ -193,9 +197,52 @@ func _sync_visibility() -> void:
 	if _swarm_mmi:
 		# Make sure a freshly-paused (or just-loaded) swarm shows the right count
 		# and is positioned, even though _process is suspended while paused.
-		_refresh_swarm_count()
+		var recounted: bool = _refresh_swarm_count()
 		_sync_lanes()
 		_update_swarm_transforms()
+		_sync_swarm_shade(recounted)
+
+
+# ── The swarm's shade ─────────────────────────────────────────────────────────
+
+## How much of its band lane `lane`'s collectors cover now (DysonSwarm.lane_coverage): what its
+## blur ring hides of what is behind it, and what light it stops.  The same whether the lane is
+## drawn as its collectors or as its ring: a closed ring is closed going round or standing still,
+## and the panels of one that is not go round faster than its shade could be seen to move.
+func _lane_coverage(lane: int) -> float:
+	var start: int = _lane_start[lane]
+	var n: int = clampi(_swarm_mm.visible_instance_count - start, 0, _lane_cap[lane])
+	var fracs: Array = []
+	for i in range(start, start + n):
+		fracs.append(_sw_frac[i])
+	return DysonSwarm.lane_coverage(fracs)
+
+## Work the shade out again when the panels, the Sun's size or the swarm's place has changed.
+func _sync_swarm_shade(recounted: bool) -> void:
+	if _swarm_mm == null:
+		return
+	var sun_f: float = _sun_visual_mult()
+	if recounted or sun_f != _shade_sun_f or global_position != _shade_at:
+		_push_swarm_shade(sun_f)
+
+## Give SwarmShade the swarm's rings as they are: each lane with a panel on it, its plane's normal
+## and its coverage, its band's width and its radius, in world space about the swarm's centre.
+func _push_swarm_shade(sun_f: float) -> void:
+	_shade_sun_f = sun_f
+	_shade_at = global_position
+	var gb: Basis = global_transform.basis
+	var gscale: float = gb.get_scale().x
+	var rings := PackedVector4Array()
+	var bands := PackedVector2Array()
+	for lane in range(DysonSwarm.PLANES):
+		var c: float = _lane_coverage(lane)
+		if c <= 0.0:
+			continue
+		var n: Vector3 = (gb * _lane_basis[lane].y).normalized()
+		rings.append(Vector4(n.x, n.y, n.z, c))
+		bands.append(Vector2(DysonSwarm.band_sine(_lane_frac[lane]),
+			_lane_rvis[lane] * sun_f * gscale))
+	SwarmShade.set_rings(global_position, rings, bands)
 
 
 ## Draw each lane of collectors one by one, or as the ring they smear into once its orbit is too
@@ -241,16 +288,20 @@ func _sync_lanes() -> bool:
 ## Lane `lane`'s blur ring, sized for a Sun drawn `sun_f` times its base size: the band its
 ## collectors sweep out (Planet.swept_profile) — a panel faces the star, a few thousandths thick and
 ## square, so a ring of them going round too fast to see is a flat band as tall as its widest
-## panel, wrapped round the star like a hoop, not a tube.  In the collectors' blue: from outside its
-## dark back, across the lane its tiles, lit.  Built the first time it is wanted and scaled with the
-## star from there, uniformly about its centre, which widens the band with the radius as it widens
-## the panels; rebuilt once that is five per cent out, as the Sun swells toward a red giant, or
-## when its widest panel changes size.
+## panel, wrapped round the star like a hoop, not a tube.  In the collectors' own colours
+## (Planet.swept_look): inside, what they turn to the star, their cells' blue on a dark frame, as
+## glossy as the cells; outside, the gold of their blankets.  It hides as much of what is behind it
+## as they cover of it (_lane_coverage), so a closed ring hides everything, and it is not in the
+## swarm's shade, being what casts it.  Built the first time it is wanted and scaled with the star
+## from there, uniformly about its centre, which widens the band with the radius as it widens the
+## panels; rebuilt once that is five per cent out, as the Sun swells toward a red giant, or when its
+## widest panel changes size.
 func _swarm_lane_ring(lane: int, sun_f: float) -> MeshInstance3D:
 	var ring: MeshInstance3D = _lane_rings[lane]
 	if ring != null and absf(sun_f / _ring_sun_f[lane] - 1.0) <= 0.05 \
 			and is_equal_approx(_ring_frac[lane], _lane_frac[lane]):
 		ring.scale = Vector3.ONE * (sun_f / _ring_sun_f[lane])
+		Planet.set_blur_coverage(ring, _lane_coverage(lane))
 		return ring
 	var lb: Basis = _lane_basis[lane]
 	var rv: float = _lane_rvis[lane] * sun_f
@@ -261,15 +312,17 @@ func _swarm_lane_ring(lane: int, sun_f: float) -> MeshInstance3D:
 	if ring == null:
 		ring = MeshInstance3D.new()
 		ring.name = "SwarmLaneBlur%d" % lane
-		ring.material_override = Planet.blur_ring_material(SWARM_BLUR_COLOR)
+		ring.material_override = Planet.blur_ring_material(false)
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(ring)
 		_lane_rings[lane] = ring
 	# A collector stood at the lane's start, in the lane's own frame: out along +X, the lane in XZ.
 	var stand: Basis = _panel_basis(Vector3.RIGHT, Vector3.BACK,
 		_lane_frac[lane] * DysonSwarm.closed_side(rv))
-	ring.mesh = Planet.blur_sweep_mesh(pts, lb.y, Planet.swept_profile(_swarm_mm.mesh, stand, rv))
+	var look: Dictionary = Planet.swept_look(_swarm_mm.mesh, stand, rv)
+	ring.mesh = Planet.blur_sweep_mesh(pts, lb.y, look.get("loops", []), look)
 	ring.scale = Vector3.ONE
+	Planet.set_blur_coverage(ring, _lane_coverage(lane))
 	_ring_sun_f[lane] = sun_f
 	_ring_frac[lane] = _lane_frac[lane]
 	return ring

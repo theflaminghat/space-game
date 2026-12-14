@@ -119,14 +119,15 @@ func _same_extent(a: Rect2, b: Rect2) -> bool:
 	return a.position.distance_to(b.position) < tol and a.end.distance_to(b.end) < tol
 
 
+## The depth pass, then the blur ring shader after it, and something of what is behind hidden.
 func _blur_materials_ok(ring: MeshInstance3D, P: Script) -> bool:
 	var depth: StandardMaterial3D = ring.material_override as StandardMaterial3D
-	var col: StandardMaterial3D = depth.next_pass as StandardMaterial3D if depth != null else null
+	var col: ShaderMaterial = depth.next_pass as ShaderMaterial if depth != null else null
 	return depth != null and col != null \
 		and depth.render_priority == P.BLUR_DEPTH_PRIORITY \
 		and col.render_priority == P.BLUR_DEPTH_PRIORITY + 1 \
-		and is_equal_approx(col.albedo_color.a, P.BLUR_ALPHA) \
-		and col.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL
+		and col.shader == P.BLUR_RING_SHADER \
+		and P.blur_coverage(ring) > 0.0
 
 
 func _run() -> void:

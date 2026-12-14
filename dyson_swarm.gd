@@ -139,6 +139,26 @@ static func slot_phase(lane: int, slot: int) -> float:
 static func closed_side(rvis: float) -> float:
 	return 2.0 * rvis * tan(PI / float(PER_PLANE))
 
+## How much of its band a ring whose panels are `fracs` of a slot across covers, on average: what
+## its blur ring hides and what light it stops (SwarmShade).  Each panel takes its share of the
+## ring's length, `frac` of a slot, over its own height, which is its share of the band's — `frac`
+## over the widest's.  A full ring of top-level panels covers all of it.
+static func lane_coverage(fracs: Array) -> float:
+	var widest: float = 0.0
+	var sum: float = 0.0
+	for f: float in fracs:
+		widest = maxf(widest, f)
+		sum += f * f
+	if widest <= 0.0:
+		return 0.0
+	return minf(1.0, sum / (widest * float(PER_PLANE)))
+
+## The sine of the angle a ring's band spans either side of its plane, seen from the star, when its
+## widest panel is `frac` of a slot across: half the panel over the ring's radius, at any radius.
+static func band_sine(frac: float) -> float:
+	var h: float = 0.5 * frac * closed_side(1.0)
+	return h / sqrt(1.0 + h * h)
+
 ## How many levels the collector array has.
 static var _top: int = 0
 static func top_level() -> int:

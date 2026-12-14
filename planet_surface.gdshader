@@ -17,7 +17,11 @@ shader_type spatial;
 // upward, which washed out the polar regions.
 //
 // Otherwise a plain lit surface, matching the StandardMaterial3D it replaces (see planet.gd).
-// Also used for textured moons.
+// Also used for moons.
+//
+// In the Dyson swarm's shade (swarm_shade.gdshaderinc): the star's light on it is what gets past the
+// swarm's rings, so a body behind a closed ring is dark.  Its own light — a moon's self-light, the
+// glow of a world taken apart — is not the star's, and is left as it is.
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 albedo_color : source_color = vec4(1.0);
@@ -41,6 +45,8 @@ uniform float strip_mix : hint_range(0.0, 1.0) = 0.0;
 uniform vec4 strip_color : source_color = vec4(1.0);
 uniform float strip_glow : hint_range(0.0, 1.0) = 0.0;
 uniform float strip_metallic : hint_range(0.0, 1.0) = 0.0;
+
+#include "res://swarm_shade.gdshaderinc"
 
 varying vec3 local_pos;
 
@@ -80,6 +86,10 @@ void vertex() {
 }
 
 void fragment() {
+	// Before any branch: it takes a derivative.  There is no ambient light here, so scaling what the
+	// surface reflects scales all the starlight on it; the highlight is scaled with it.
+	float shade = swarm_transmission((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	SPECULAR = 0.5 * shade;
 	vec3 n = normalize(local_pos);
 	// Longitude is undefined exactly on the axis; any value will do there.
 	float theta = length(n.xz) > 1e-6 ? atan(n.x, n.z) / TAU : 0.0;   // -0.5 .. 0.5
@@ -105,8 +115,8 @@ void fragment() {
 	vec4 tex = textureGrad(albedo_tex, uv, dx, dy);
 	vec3 surf = albedo_color.rgb * tex.rgb;
 	if (strip_mix <= 0.0) {
-		ALBEDO = surf;
-		EMISSION = ALBEDO * self_light;
+		ALBEDO = surf * shade;
+		EMISSION = surf * self_light;
 		ROUGHNESS = 1.0;
 		METALLIC = 0.0;
 	} else {
@@ -120,11 +130,12 @@ void fragment() {
 		float seam = 1.0 - smoothstep(0.0, 0.07, abs(plates - 0.5));
 		float grain = fbm(n * 24.0 + vec3(3.7));
 		vec3 exposed = strip_color.rgb * (0.70 + 0.55 * grain);
-		ALBEDO = mix(surf, exposed, gone);
+		vec3 albedo = mix(surf, exposed, gone);
+		ALBEDO = albedo * shade;
 		// The seams glow hottest and the plates between them have crusted over.  strip_glow is
 		// zero by the time the core is up, so the metal does not glow at all.
 		float heat = strip_glow * gone * (0.35 + 1.6 * seam);
-		EMISSION = ALBEDO * max(self_light, heat);
+		EMISSION = albedo * max(self_light, heat);
 		// Exposed rock is rough; exposed iron is not.
 		ROUGHNESS = mix(1.0, 0.35, strip_metallic * gone);
 		METALLIC = strip_metallic * gone;

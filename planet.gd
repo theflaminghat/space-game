@@ -286,7 +286,7 @@ const SUN_NOISE_SIZE: int = 256
 ## The spot map the shader reads, made once for the whole run (Planet.sun_spot_map).
 static var _sun_spot_map: ImageTexture = null
 
-## Representative colour for each planet's post-freeze motion-blur ring.
+## Each planet's colour, for its blur ring where its map cannot be read (_blur_color).
 const PLANET_BLUR_COLORS: Dictionary = {
 	"mercury": Color(0.62, 0.57, 0.50),
 	"venus":   Color(0.92, 0.80, 0.55),
@@ -300,6 +300,7 @@ const PLANET_BLUR_COLORS: Dictionary = {
 }
 
 const RING_SEGMENTS: int = 96
+const RING_SHADER: Shader = preload("res://planet_ring.gdshader")
 const RING_SPECS: Dictionary = {
 	"jupiter": {"inner": 1.35, "outer": 1.80, "bands": 3, "tilt_deg":  3.1, "color": Color(0.78, 0.72, 0.62, 0.10)},
 	"saturn":  {"inner": 1.28, "outer": 2.30, "bands": 8, "tilt_deg": 26.7, "color": Color(0.88, 0.80, 0.62, 0.55)},
@@ -466,6 +467,7 @@ func _apply_surface_shader() -> void:
 	mat.shader = SURFACE_SHADER
 	mat.set_shader_parameter("albedo_tex", tex)
 	mat.set_shader_parameter("albedo_color", base.albedo_color)
+	SwarmShade.track(mat)
 	material_override = mat
 
 
@@ -501,15 +503,6 @@ func _orbit_path_points(segments: int) -> PackedVector3Array:
 			pts[i] = Vector3(orbit_radius * sin(angle), 0.0, orbit_radius * cos(angle))
 	return pts
 
-## How much of what lies behind it the motion-blur ring's near surface covers.  Enough that its
-## night side reads as a dark band across the Sun, or another ring's lit face, beyond it.
-const BLUR_ALPHA: float = 0.30
-
-## How much light its day side adds, as a share of its colour (the colour is scaled by this over
-## BLUR_ALPHA).  Set so a lit ring against the sky is about as bright as the unlit one was, when
-## both faces of the tube were drawn at 0.06 each.
-const BLUR_GLOW: float = 0.20
-
 ## The blur rings are drawn after every other translucent thing (orbit lines, the corona, lanes):
 ## first a pass that only writes depth, then the coloured pass, which therefore lands only on the
 ## nearest ring surface at each pixel.
@@ -522,7 +515,15 @@ const BLUR_DEPTH_PRIORITY: int = 100
 ##
 ## The tube carries outward normals and a lit material, so the Sun's lamps (init_planets'
 ## _build_sunlight) light the half facing the Sun and leave the half facing away black, as they
-## do the planet's own night side — and it follows the star's colour and output with it.
+## do the planet's own night side — and it follows the star's colour and output with it.  It is
+## the colour of the planet's own map (_blur_color), and in the Dyson swarm's shade as the planet is.
+##
+## ── As much of it as there is ──
+##
+## A planet takes up a sliver of its orbit: averaged over a lap, it hides what is behind the ring
+## about as much as its mean chord is of the orbit's length (tube_coverage) — a few thousandths.
+## So a planet's ring is faint, as a long exposure of one would be; what says where it goes round
+## at speed is its orbit line.
 ##
 ## ── Only what the eye can reach ──
 ##
@@ -541,14 +542,17 @@ func _create_blur_torus() -> void:
 	var r_max: float = 0.0
 	for p: Vector3 in pts:
 		r_max = maxf(r_max, Vector2(p.x, p.z).length())
-	var tmesh: ArrayMesh = blur_tube_mesh(pts, Vector3.UP, tube_r)
-	tmesh.surface_set_material(0, blur_ring_material(
-		PLANET_BLUR_COLORS.get(name.to_lower(), Color(0.70, 0.70, 0.75))))
+	var r_mean: float = 0.0
+	for i in range(PATH_SEGS):
+		r_mean += Vector2(pts[i].x, pts[i].z).length() / float(PATH_SEGS)
+	var tmesh: ArrayMesh = blur_tube_mesh(pts, Vector3.UP, tube_r, _blur_color())
+	tmesh.surface_set_material(0, blur_ring_material())
 
 	_blur_torus = MeshInstance3D.new()
 	_blur_torus.mesh        = tmesh
 	_blur_torus.name        = name + "_blur_torus"
 	_blur_torus.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	set_blur_coverage(_blur_torus, tube_coverage(tube_r, r_mean))
 	var ext: float = r_max + tube_r
 	_blur_torus.custom_aabb = AABB(
 		Vector3(-ext, -tube_r, -ext),
@@ -556,17 +560,48 @@ func _create_blur_torus() -> void:
 	_blur_torus.visible = false
 	get_parent().add_child(_blur_torus)
 
+## The colour this body's blur ring is, linear: its surface map's mean times its tint, or, where the
+## map cannot be read (no renderer), PLANET_BLUR_COLORS'.
+func _blur_color() -> Color:
+	var mat := material_override as ShaderMaterial
+	if mat != null:
+		var tex: Variant = mat.get_shader_parameter("albedo_tex")
+		if tex is Texture2D and texture_mean_color(tex, Color(-1, -1, -1)).r >= 0.0:
+			return surface_color(mat)
+	return (PLANET_BLUR_COLORS.get(name.to_lower(), Color(0.70, 0.70, 0.75)) as Color).srgb_to_linear()
+
 ## A blur ring's tube: `tube_r` round the closed path `pts` (its last point the first again), its
 ## cross-section spanning `normal` and the direction out from the centre, so it hugs the plane the
 ## orbit lies in.  What a round body — a planet, a moon — smears into: the circle blur_sweep_mesh
-## sweeps round its orbit.  The planet's is the ecliptic case, `normal` straight up.
-static func blur_tube_mesh(pts: PackedVector3Array, normal: Vector3, tube_r: float) -> ArrayMesh:
+## sweeps round its orbit, `color` (linear) all round.  The planet's is the ecliptic case, `normal`
+## straight up.
+static func blur_tube_mesh(pts: PackedVector3Array, normal: Vector3, tube_r: float,
+		color: Color = Color.WHITE) -> ArrayMesh:
 	const RING_SEGS: int = 8
 	var circle := PackedVector2Array()
 	for j in range(RING_SEGS):
 		var a: float = TAU * float(j) / float(RING_SEGS)
 		circle.append(Vector2(cos(a), sin(a)) * tube_r)
-	return blur_sweep_mesh(pts, normal, [circle])
+	return blur_sweep_mesh(pts, normal, [circle], {"inner": color, "outer": color, "axial": color})
+
+## How much of the ring a round body of radius `tube_r` going round an orbit of radius `orbit_r`
+## covers: its mean chord, a quarter of its circumference, over the orbit's.
+static func tube_coverage(tube_r: float, orbit_r: float) -> float:
+	return clampf(0.25 * TAU * tube_r / (TAU * maxf(orbit_r, 1.0e-6)), 0.0, 1.0)
+
+## How much of the ring `count` things whose swept_look "extent" is `extent` cover going round an
+## orbit of radius `r`: their length along it over its own, spaced evenly so none overlaps another.
+static func sweep_coverage(count: int, extent: float, r: float) -> float:
+	return clampf(float(count) * extent / (TAU * maxf(r, 1.0e-6)), 0.0, 1.0)
+
+## Let `ring` hide `coverage` of what lies behind it: the node's own transparency, so the shared
+## material draws it opaque and the node lets the rest through.
+static func set_blur_coverage(ring: GeometryInstance3D, coverage: float) -> void:
+	ring.transparency = 1.0 - clampf(coverage, 0.0, 1.0)
+
+## How much of what lies behind `ring` it hides.
+static func blur_coverage(ring: GeometryInstance3D) -> float:
+	return 1.0 - ring.transparency
 
 ## A blur ring of any shape: each closed outline in `loops` swept along the closed path `pts` (its
 ## last point the first again).  An outline's points are (out from the centre, along `normal`)
@@ -575,11 +610,24 @@ static func blur_tube_mesh(pts: PackedVector3Array, normal: Vector3, tube_r: flo
 ## (see _create_blur_torus).  A corner sharper than 60 degrees keeps a normal for each side of it,
 ## so a flat face is lit flat to its edge; gentler ones are smoothed.
 ##
+## Each vertex is the colour (swept_look's, linear) of the side of the thing facing its way: `look`'s
+## "inner" where its normal points at the centre, "outer" where it points away, "axial" up and down
+## the axis, blended by the squares of the normal's parts between.  White with no `look`.  Its UV is
+## that side's finish the same way, (roughness, metallic) from `look`'s "inner_finish" and so on:
+## rough and not metal, as a planet is, with none.
+##
 ## INDEXED: each edge of an outline is a column of vertices down the path, worked out once and
 ## shared by the faces either side, and the winding is settled once per edge rather than once per
 ## triangle.  A ring is a few thousand faces, and a system built out turns dozens of lanes into
 ## rings on one frame.
-static func blur_sweep_mesh(pts: PackedVector3Array, normal: Vector3, loops: Array) -> ArrayMesh:
+static func blur_sweep_mesh(pts: PackedVector3Array, normal: Vector3, loops: Array,
+		look: Dictionary = {}) -> ArrayMesh:
+	var c_in: Color = look.get("inner", Color.WHITE)
+	var c_out: Color = look.get("outer", Color.WHITE)
+	var c_ax: Color = look.get("axial", Color.WHITE)
+	var f_in: Vector2 = look.get("inner_finish", MATTE)
+	var f_out: Vector2 = look.get("outer_finish", MATTE)
+	var f_ax: Vector2 = look.get("axial_finish", MATTE)
 	var up: Vector3 = normal.normalized()
 	var np: int = pts.size()
 	# Each path point's own direction out from the centre, in the orbit's plane.
@@ -590,6 +638,8 @@ static func blur_sweep_mesh(pts: PackedVector3Array, normal: Vector3, loops: Arr
 		outs[i] = o.normalized() if o.length_squared() > 1e-9 else up.cross(Vector3.FORWARD).normalized()
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
+	var colors := PackedColorArray()
+	var finish := PackedVector2Array()
 	var index := PackedInt32Array()
 	for loop: PackedVector2Array in loops:
 		var n: int = loop.size()
@@ -611,15 +661,28 @@ static func blur_sweep_mesh(pts: PackedVector3Array, normal: Vector3, loops: Arr
 			off.append(loop[(j + 1) % n])
 			nrm.append((en[j] + next).normalized() if en[j].dot(next) > 0.5 else en[j])
 		var cols: int = 2 * n
+		var col_of := PackedColorArray()
+		var fin_of := PackedVector2Array()
+		for c in range(cols):
+			var w_out: float = maxf(nrm[c].x, 0.0) * maxf(nrm[c].x, 0.0)
+			var w_in: float = maxf(-nrm[c].x, 0.0) * maxf(-nrm[c].x, 0.0)
+			var w_ax: float = nrm[c].y * nrm[c].y
+			var mix_c: Color = c_out * w_out + c_in * w_in + c_ax * w_ax
+			col_of.append(Color(mix_c.r, mix_c.g, mix_c.b, 1.0))
+			fin_of.append(f_out * w_out + f_in * w_in + f_ax * w_ax)
 		var base: int = verts.size()
 		verts.resize(base + np * cols)
 		norms.resize(base + np * cols)
+		colors.resize(base + np * cols)
+		finish.resize(base + np * cols)
 		for i in range(np):
 			var p: Vector3 = pts[i]
 			var s: Vector3 = outs[i]
 			for c in range(cols):
 				verts[base + i * cols + c] = p + off[c].x * s + off[c].y * up
 				norms[base + i * cols + c] = nrm[c].x * s + nrm[c].y * up
+				colors[base + i * cols + c] = col_of[c]
+				finish[base + i * cols + c] = fin_of[c]
 		for j in range(n):
 			var c0: int = base + 2 * j
 			var c1: int = c0 + 1
@@ -647,9 +710,14 @@ static func blur_sweep_mesh(pts: PackedVector3Array, normal: Vector3, loops: Arr
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = finish
 	arrays[Mesh.ARRAY_INDEX] = index
 	tmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return tmesh
+
+## A blur ring's finish, (roughness, metallic), where nothing gives it one: a planet's.
+const MATTE := Vector2(1.0, 0.0)
 
 ## Lines across an object's height that swept_profile fills.
 const SWEEP_ROWS: int = 24
@@ -668,81 +736,165 @@ const SWEEP_ROWS: int = 24
 ## star, comes out a flat band as tall as the panel and as thin; a radiator its fin, a dish its
 ## bowl.
 static func swept_profile(mesh: Mesh, basis: Basis, r: float) -> Array:
-	if mesh == null:
-		return []
-	# A lane type flies the same model at the same size and radius round every body small enough
-	# not to be capped (infra_structure_size), so most bodies' rings share an outline.
-	var key: String = "%d|%s|%.5f" % [mesh.get_instance_id(), str(basis), r]
-	if _profile_cache.has(key):
-		return _profile_cache[key]
-	var loops: Array = _swept_profile(mesh, basis, r)
-	_profile_cache[key] = loops
-	return loops
+	return _sweep(mesh, basis, r, null).get("loops", [])
 
-## swept_profile's outlines, by model, stance and radius.
+## What `mesh` stood by `basis` at the start of an orbit of radius `r` (as swept_profile stands it)
+## looks like smeared round that orbit, its materials `override` where that is given, as a lane's
+## node gives them:
+##   "inner", "outer", "axial": the colour of what it turns toward the orbit's centre, away from it,
+##   and up or down the axis — each face's material's own (its albedo times its map's mean), linear,
+##   averaged over the faces' area weighted by how squarely they face that way.  Faces that look
+##   along the track are left out: nothing sees them once it is a ring.
+##   "inner_finish", "outer_finish", "axial_finish": their (roughness, metallic) the same way, so a
+##   ring of glossy panels catches the light as they do.
+##   "extent": how long it is along the track, averaged over the outline it sweeps out — a panel
+##   its side wherever it is, a fin its thickness — so that `count` of them going round cover
+##   count * extent / (TAU * r) of the ring (sweep_coverage).
+static func swept_look(mesh: Mesh, basis: Basis, r: float, override: Material = null) -> Dictionary:
+	return _sweep(mesh, basis, r, override)
+
+## swept_profile's outlines and swept_look's colours, by model, stance, radius and materials.
 static var _profile_cache: Dictionary = {}
 
-static func _swept_profile(mesh: Mesh, basis: Basis, r: float) -> Array:
-	# Every surface's corners projected onto the half-plane, and its triangles as index triples.
+static func _sweep(mesh: Mesh, basis: Basis, r: float, override: Material) -> Dictionary:
+	if mesh == null:
+		return {}
+	# A lane type flies the same model at the same size and radius round every body small enough
+	# not to be capped (infra_structure_size), so most bodies' rings share an outline.
+	var key: String = "%d|%s|%.5f|%d" % [mesh.get_instance_id(), str(basis), r,
+		override.get_instance_id() if override != null else 0]
+	if _profile_cache.has(key):
+		return _profile_cache[key]
+	var data: Dictionary = _swept_profile(mesh, basis, r, override)
+	_profile_cache[key] = data
+	return data
+
+static func _swept_profile(mesh: Mesh, basis: Basis, r: float, override: Material) -> Dictionary:
+	# Every surface's corners projected onto the half-plane, how far along the track each lies, and
+	# its triangles as index triples.  The colours are summed on the way through.
 	var projs: Array = []
+	var tracks: Array = []
 	var idxs: Array = []
 	var hmin: float = INF
 	var hmax: float = -INF
 	var xmin: float = INF
 	var xmax: float = -INF
+	var wmin: float = INF
+	var wmax: float = -INF
+	var col_sum: Array = [Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0)]
+	var col_w := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])   # inner, outer, axial, all
+	var fin_sum: Array = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
 	for si in range(mesh.get_surface_count()):
 		var arrs: Array = mesh.surface_get_arrays(si)
 		var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
 		var proj := PackedVector2Array()
+		var track := PackedFloat32Array()
+		var world := PackedVector3Array()
 		proj.resize(verts.size())
+		track.resize(verts.size())
+		world.resize(verts.size())
 		for i in range(verts.size()):
 			var p: Vector3 = Vector3(r, 0.0, 0.0) + basis * verts[i]
+			world[i] = p
 			var q := Vector2(Vector2(p.x, p.z).length() - r, p.y)
 			proj[i] = q
+			# Along the track: the angle round the axis, as a length at the orbit's radius.
+			track[i] = atan2(p.z, p.x) * r
 			hmin = minf(hmin, q.y)
 			hmax = maxf(hmax, q.y)
 			xmin = minf(xmin, q.x)
 			xmax = maxf(xmax, q.x)
+			wmin = minf(wmin, track[i])
+			wmax = maxf(wmax, track[i])
 		var idx: PackedInt32Array = arrs[Mesh.ARRAY_INDEX] if arrs[Mesh.ARRAY_INDEX] != null \
 			else PackedInt32Array(range(verts.size()))
 		projs.append(proj)
+		tracks.append(track)
 		idxs.append(idx)
+		var mat: Material = override if override != null else mesh.surface_get_material(si)
+		var col: Color = surface_color(mat)
+		var fin: Vector2 = surface_finish(mat)
+		for t in range(0, idx.size() - 2, 3):
+			var a: Vector3 = world[idx[t]]
+			var b: Vector3 = world[idx[t + 1]]
+			var c: Vector3 = world[idx[t + 2]]
+			# Godot's fronts run clockwise, so (b - a) x (c - a) points into the surface.
+			var cr: Vector3 = (c - a).cross(b - a)
+			var area: float = 0.5 * cr.length()
+			if area <= 0.0:
+				continue
+			var n: Vector3 = cr / (2.0 * area)
+			var mid: Vector3 = (a + b + c) / 3.0
+			var out := Vector3(mid.x, 0.0, mid.z)
+			out = out.normalized() if out.length_squared() > 1.0e-12 else Vector3.RIGHT
+			var nr: float = n.dot(out)
+			var w := PackedFloat32Array([
+				area * maxf(-nr, 0.0) * maxf(-nr, 0.0), area * maxf(nr, 0.0) * maxf(nr, 0.0),
+				area * n.y * n.y, area])
+			for j in range(4):
+				col_sum[j] = (col_sum[j] as Color) + col * w[j]
+				fin_sum[j] = (fin_sum[j] as Vector2) + fin * w[j]
+				col_w[j] += w[j]
 	if hmin > hmax:
-		return []
+		return {}
+	var look: Dictionary = {}
+	var mean: Color = (col_sum[3] as Color) / col_w[3] if col_w[3] > 0.0 else Color(0.5, 0.5, 0.5)
+	var mean_fin: Vector2 = (fin_sum[3] as Vector2) / col_w[3] if col_w[3] > 0.0 else MATTE
+	for j in range(3):
+		var faced: bool = col_w[j] > 1.0e-6 * col_w[3]
+		var c: Color = (col_sum[j] as Color) / col_w[j] if faced else mean
+		var side: String = ["inner", "outer", "axial"][j]
+		look[side] = Color(c.r, c.g, c.b, 1.0)
+		look[side + "_finish"] = (fin_sum[j] as Vector2) / col_w[j] if faced else mean_fin
 	# Flat along the axis (nothing to sample across): its extent out from the centre, at that height.
 	if hmax - hmin < 1.0e-6 * maxf(1.0, xmax - xmin):
 		var e: float = 0.01 * maxf(xmax - xmin, 1.0e-4)
-		return [PackedVector2Array([Vector2(xmin, hmin - e), Vector2(xmax, hmin - e),
+		look["loops"] = [PackedVector2Array([Vector2(xmin, hmin - e), Vector2(xmax, hmin - e),
 			Vector2(xmax, hmin + e), Vector2(xmin, hmin + e)])]
+		look["extent"] = wmax - wmin
+		return look
 	var step: float = (hmax - hmin) / float(SWEEP_ROWS)
 	var lo := PackedFloat32Array()
 	var hi := PackedFloat32Array()
+	var tlo := PackedFloat32Array()   # each line's reach along the track
+	var thi := PackedFloat32Array()
 	lo.resize(SWEEP_ROWS + 1)
 	hi.resize(SWEEP_ROWS + 1)
+	tlo.resize(SWEEP_ROWS + 1)
+	thi.resize(SWEEP_ROWS + 1)
 	lo.fill(INF)
 	hi.fill(-INF)
+	tlo.fill(INF)
+	thi.fill(-INF)
 	for si in range(projs.size()):
 		var proj: PackedVector2Array = projs[si]
+		var track: PackedFloat32Array = tracks[si]
 		var idx: PackedInt32Array = idxs[si]
 		for t in range(0, idx.size() - 2, 3):
 			# Corners by height, a lowest: each line between a and c crosses the long side a–c
 			# and one of the short ones, a–b below b and b–c from b up.
-			var a: Vector2 = proj[idx[t]]
-			var b: Vector2 = proj[idx[t + 1]]
-			var c: Vector2 = proj[idx[t + 2]]
-			var sw: Vector2
-			if a.y > b.y:
-				sw = a
-				a = b
-				b = sw
-			if b.y > c.y:
-				sw = b
-				b = c
-				c = sw
-				if a.y > b.y:
-					sw = a
-					a = b
-					b = sw
+			var ia: int = idx[t]
+			var ib: int = idx[t + 1]
+			var ic: int = idx[t + 2]
+			var sw: int
+			if proj[ia].y > proj[ib].y:
+				sw = ia
+				ia = ib
+				ib = sw
+			if proj[ib].y > proj[ic].y:
+				sw = ib
+				ib = ic
+				ic = sw
+				if proj[ia].y > proj[ib].y:
+					sw = ia
+					ia = ib
+					ib = sw
+			var a: Vector2 = proj[ia]
+			var b: Vector2 = proj[ib]
+			var c: Vector2 = proj[ic]
+			var ta: float = track[ia]
+			var tb: float = track[ib]
+			var tc: float = track[ic]
 			var k0: int = maxi(0, ceili((a.y - hmin) / step - 1.0e-6))
 			var k1: int = mini(SWEEP_ROWS, floori((c.y - hmin) / step + 1.0e-6))
 			var ac: float = c.y - a.y
@@ -750,19 +902,41 @@ static func _swept_profile(mesh: Mesh, basis: Basis, r: float) -> Array:
 				var h: float = hmin + step * float(k)
 				var x0: float
 				var x1: float
+				var w0: float
+				var w1: float
 				if ac < 1.0e-12:   # level: all three corners on the line
 					x0 = minf(a.x, minf(b.x, c.x))
 					x1 = maxf(a.x, maxf(b.x, c.x))
+					w0 = minf(ta, minf(tb, tc))
+					w1 = maxf(ta, maxf(tb, tc))
 				else:
-					x0 = lerpf(a.x, c.x, clampf((h - a.y) / ac, 0.0, 1.0))
+					var f: float = clampf((h - a.y) / ac, 0.0, 1.0)
+					x0 = lerpf(a.x, c.x, f)
+					w0 = lerpf(ta, tc, f)
 					if h < b.y:
-						x1 = lerpf(a.x, b.x, clampf((h - a.y) / (b.y - a.y), 0.0, 1.0))
+						var g: float = clampf((h - a.y) / (b.y - a.y), 0.0, 1.0)
+						x1 = lerpf(a.x, b.x, g)
+						w1 = lerpf(ta, tb, g)
 					elif c.y - b.y > 1.0e-12:
-						x1 = lerpf(b.x, c.x, clampf((h - b.y) / (c.y - b.y), 0.0, 1.0))
+						var g: float = clampf((h - b.y) / (c.y - b.y), 0.0, 1.0)
+						x1 = lerpf(b.x, c.x, g)
+						w1 = lerpf(tb, tc, g)
 					else:
 						x1 = b.x   # level along the top: from c (x0, there) across to b
+						w1 = tb
 				lo[k] = minf(lo[k], minf(x0, x1))
 				hi[k] = maxf(hi[k], maxf(x0, x1))
+				tlo[k] = minf(tlo[k], minf(w0, w1))
+				thi[k] = maxf(thi[k], maxf(w0, w1))
+	# The extent along the track, each line's weighted by how wide the outline is there.
+	var ext_sum: float = 0.0
+	var ext_w: float = 0.0
+	for k in range(SWEEP_ROWS + 1):
+		if lo[k] <= hi[k]:
+			var width: float = maxf(hi[k] - lo[k], 1.0e-9)
+			ext_sum += (thi[k] - tlo[k]) * width
+			ext_w += width
+	look["extent"] = ext_sum / ext_w if ext_w > 0.0 else 0.0
 	var loops: Array = []
 	var k: int = 0
 	while k <= SWEEP_ROWS:
@@ -786,7 +960,50 @@ static func _swept_profile(mesh: Mesh, basis: Basis, r: float) -> Array:
 		_simplify_loop(loop)
 		if loop.size() >= 3:
 			loops.append(loop)
-	return loops
+	look["loops"] = loops
+	return look
+
+## The colour a surface of material `mat` is, linear: its albedo times the mean of its map, read off
+## a StandardMaterial3D, or off a ShaderMaterial's albedo_color and albedo_tex as the planets' is.
+## Mid grey for anything else.
+static func surface_color(mat: Material) -> Color:
+	var base: Color = Color(0.5, 0.5, 0.5)
+	var tex: Texture2D = null
+	if mat is BaseMaterial3D:
+		base = (mat as BaseMaterial3D).albedo_color
+		tex = (mat as BaseMaterial3D).albedo_texture
+	elif mat is ShaderMaterial:
+		var c: Variant = (mat as ShaderMaterial).get_shader_parameter("albedo_color")
+		if c is Color:
+			base = c
+		var t: Variant = (mat as ShaderMaterial).get_shader_parameter("albedo_tex")
+		if t is Texture2D:
+			tex = t
+	var lin: Color = base.srgb_to_linear()
+	if tex != null:
+		var m: Color = texture_mean_color(tex, Color.WHITE).srgb_to_linear()
+		lin = Color(lin.r * m.r, lin.g * m.g, lin.b * m.b)
+	return Color(lin.r, lin.g, lin.b, 1.0)
+
+## How a surface of material `mat` takes the light: (roughness, metallic), off a StandardMaterial3D or
+## a ShaderMaterial's parameters of those names.  A planet's, MATTE, for anything else.
+static func surface_finish(mat: Material) -> Vector2:
+	if mat is BaseMaterial3D:
+		return Vector2((mat as BaseMaterial3D).roughness, (mat as BaseMaterial3D).metallic)
+	if mat is ShaderMaterial:
+		var ro: Variant = (mat as ShaderMaterial).get_shader_parameter("roughness")
+		var me: Variant = (mat as ShaderMaterial).get_shader_parameter("metallic")
+		return Vector2(float(ro) if ro is float else MATTE.x, float(me) if me is float else MATTE.y)
+	return MATTE
+
+## map_mean_color, once a map.
+static var _mean_colors: Dictionary = {}
+static func texture_mean_color(tex: Texture2D, fallback: Color) -> Color:
+	var id: int = tex.get_instance_id()
+	if not _mean_colors.has(id):
+		_mean_colors[id] = map_mean_color(tex, Color(-1, -1, -1))
+	var c: Color = _mean_colors[id]
+	return fallback if c.r < 0.0 else c
 
 ## Drop the points of an outline that lie on the line between their neighbours, to within a fiftieth
 ## of its narrower side: every point is a strip of faces right round the orbit, and a panel's band,
@@ -826,39 +1043,31 @@ static func _append_distinct(loop: PackedVector2Array, v: Vector2) -> void:
 	if loop.is_empty() or loop[loop.size() - 1].distance_to(v) > 1.0e-7:
 		loop.append(v)
 
-## The blur rings' materials, by the colour asked for: one pair per colour rather than per ring,
-## as there can be a ring for every lane on every body.
+## The blur rings' two materials: in the swarm's shade, and not (the swarm's own rings).  Shared by
+## every ring, as the colour is the mesh's and the coverage the node's.
 static var _blur_mats: Dictionary = {}
 
-## The materials for the ring something of colour `base` smears into: muted — mostly grey, a fifth
-## darker — so it reads as a dull smear rather than a solid band, BLUR_ALPHA of it, and the depth
-## pass ahead of the colour.
-static func blur_ring_material(base: Color) -> Material:
-	if _blur_mats.has(base):
-		return _blur_mats[base]
-	var grey: float = base.get_luminance()
-	var col := base.lerp(Color(grey, grey, grey), 0.75)   # heavily desaturated → duller
-	col = col.darkened(0.20)                               # dimmer
-	col = Color(col.r, col.g, col.b, 1.0) * (BLUR_GLOW / BLUR_ALPHA)
-	col.a = BLUR_ALPHA
-	var mat: Material = _blur_depth_material(_blur_color_material(col))
-	_blur_mats[base] = mat
+## The colour pass (blur_ring.gdshader).
+const BLUR_RING_SHADER: Shader = preload("res://blur_ring.gdshader")
+
+## The materials for a blur ring: the depth pass, and after it the colour, in the swarm's shade
+## unless `in_shade` is false.
+static func blur_ring_material(in_shade: bool = true) -> Material:
+	if _blur_mats.has(in_shade):
+		return _blur_mats[in_shade]
+	var mat: Material = _blur_depth_material(_blur_color_material(in_shade))
+	_blur_mats[in_shade] = mat
 	return mat
 
-## The ring's colour: lit by the Sun's lamps with nothing else — no ambient (the scene has none),
-## no highlight — so its night side is black at BLUR_ALPHA, as dark as anything unlit here.
-static func _blur_color_material(col: Color) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode  = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-	mat.diffuse_mode  = BaseMaterial3D.DIFFUSE_LAMBERT
-	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	mat.roughness     = 1.0
-	mat.metallic      = 0.0
-	mat.disable_receive_shadows = true
-	mat.transparency  = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode     = BaseMaterial3D.CULL_BACK
-	mat.albedo_color  = col
+## The ring's colour: its vertices', lit by the Sun's lamps with nothing else — no ambient (the scene
+## has none), no highlight — so its night side is black.
+static func _blur_color_material(in_shade: bool) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = BLUR_RING_SHADER
+	mat.set_shader_parameter("in_swarm_shade", in_shade)
 	mat.render_priority = BLUR_DEPTH_PRIORITY + 1
+	if in_shade:
+		SwarmShade.track(mat)
 	return mat
 
 ## The pass ahead of it: nothing but depth, from the same faces.  Every ring's runs before any
@@ -1354,16 +1563,16 @@ func _create_moons() -> void:
 		# is black. This used to carry a self-emission to keep it readable where no light
 		# reached, which is the same thing as saying it was never unlit.
 		var g: float = rng.randf_range(0.55, 0.80)
-		if tex:
-			var smat := ShaderMaterial.new()
-			smat.shader = SURFACE_SHADER
-			smat.set_shader_parameter("albedo_tex", tex)
-			smat.set_shader_parameter("self_light", 0.0)   # sunlight only
-			moon.set_surface_override_material(0, smat)
-		else:
-			var mat := StandardMaterial3D.new()
-			mat.albedo_color = Color(g, g, g * 0.96)
-			moon.set_surface_override_material(0, mat)
+		# The surface shader either way, a plain moon on a white texel in its grey, which is the
+		# StandardMaterial3D it used to have: the shader is where the Dyson swarm's shade is.
+		var smat := ShaderMaterial.new()
+		smat.shader = SURFACE_SHADER
+		smat.set_shader_parameter("albedo_tex", tex if tex else _white_texel())
+		if not tex:
+			smat.set_shader_parameter("albedo_color", Color(g, g, g * 0.96))
+		smat.set_shader_parameter("self_light", 0.0)   # sunlight only
+		SwarmShade.track(smat)
+		moon.set_surface_override_material(0, smat)
 		add_child(moon)
 
 		_moons.append({
@@ -1416,6 +1625,7 @@ func _sync_moons() -> void:
 
 ## A moon's blur ring: a tube round its orbit as thick as the moon is across, in the planet's
 ## frame as the moon is, and held against the body's shrinking as the moon is (_hold_satellites).
+## The colour of its map, and as faint as a moon is small next to its orbit (tube_coverage).
 func _moon_blur_ring(m: Dictionary) -> MeshInstance3D:
 	var r: float = float(m["radius"])
 	var incl: float = float(m["incl"])
@@ -1425,11 +1635,13 @@ func _moon_blur_ring(m: Dictionary) -> MeshInstance3D:
 	var moon: MeshInstance3D = m["node"]
 	var ring := MeshInstance3D.new()
 	ring.name = "%s_blur" % moon.name
-	ring.mesh = blur_tube_mesh(pts, infra_orbit_normal(incl), 0.5 * float(m["size"]))
 	var tex: Texture2D = MOON_TEXTURES.get(str(moon.name).to_lower(), null)
-	ring.material_override = blur_ring_material(
-		map_mean_color(tex, m["color"]) if tex != null else m["color"])
+	var col: Color = (texture_mean_color(tex, m["color"]) if tex != null else m["color"] as Color)
+	ring.mesh = blur_tube_mesh(pts, infra_orbit_normal(incl), 0.5 * float(m["size"]),
+		col.srgb_to_linear())
+	ring.material_override = blur_ring_material()
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	set_blur_coverage(ring, tube_coverage(0.5 * float(m["size"]), r))
 	ring.scale = Vector3.ONE / maxf(_shrink, 0.0001)
 	add_child(ring)
 	m["blur"] = ring
@@ -1447,6 +1659,9 @@ static func map_mean_color(tex: Texture2D, fallback: Color) -> Color:
 	if img == null or img.is_empty():
 		return fallback
 	if img.is_compressed():
+		# A copy: headless, get_image() hands back the texture's own image, and decompressing that
+		# in place leaves the map uncompressed from then on.
+		img = img.duplicate()
 		img.decompress()
 	const NX: int = 32
 	const NY: int = 16
@@ -2019,6 +2234,7 @@ func _sync_infra_visibility() -> void:
 			ring = _lane_blur_ring(lane)
 		if ring != null:
 			ring.visible = smeared
+			_sync_lane_coverage(lane)
 
 
 ## Whether lane `lane`'s structures are drawn one by one rather than as its ring
@@ -2044,23 +2260,41 @@ func _lane_plane_normal(lane: Dictionary) -> Vector3:
 
 
 ## A lane's blur ring: the shape its structure sweeps out going round (swept_profile) — a fin's
-## band, a dish's bowl, a habitat's drum — in the lane's tint, riding the lane's own node.  Stood
-## at the lane's start as _update_infra stands each one (infra_orientation), at its drawn size.
+## band, a dish's bowl, a habitat's drum — riding the lane's own node.  Stood at the lane's start as
+## _update_infra stands each one (infra_orientation), at its drawn size.  The colours of the model's
+## own surfaces, side by side (swept_look), and hiding as much of what is behind it as the lane's
+## structures take up of its length (_sync_lane_coverage).
 func _lane_blur_ring(lane: Dictionary) -> MeshInstance3D:
 	var pts := PackedVector3Array()
 	for k in range(SATELLITE_RING_SEGS + 1):
 		pts.append(_lane_point(lane, TAU * float(k) / float(SATELLITE_RING_SEGS)))
 	var r: float = _lane_radius(lane)
 	var stand: Basis = infra_orientation(Vector3(r, 0.0, 0.0), Vector3.UP) * float(lane["mscale"])
+	var node: GeometryInstance3D = _lane_node(lane)
+	var look: Dictionary = swept_look((lane["mm"] as MultiMesh).mesh, stand, r, node.material_override)
 	var ring := MeshInstance3D.new()
 	ring.name = "blur_lane"
-	ring.mesh = blur_sweep_mesh(pts, _lane_plane_normal(lane),
-		swept_profile((lane["mm"] as MultiMesh).mesh, stand, r))
-	ring.material_override = blur_ring_material(lane["color"])
+	ring.mesh = blur_sweep_mesh(pts, _lane_plane_normal(lane), look.get("loops", []), look)
+	ring.material_override = blur_ring_material()
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_lane_node(lane).add_child(ring)
+	node.add_child(ring)
 	lane["blur"] = ring
+	lane["blur_extent"] = float(look.get("extent", 0.0))
+	lane["blur_count"] = -1
+	_sync_lane_coverage(lane)
 	return ring
+
+## Keep a lane's ring hiding what its structures take up of its length, as their number changes.
+func _sync_lane_coverage(lane: Dictionary) -> void:
+	var ring: MeshInstance3D = lane.get("blur")
+	if ring == null:
+		return
+	var count: int = (lane["mm"] as MultiMesh).visible_instance_count
+	if count == int(lane.get("blur_count", -1)):
+		return
+	lane["blur_count"] = count
+	set_blur_coverage(ring, sweep_coverage(count, float(lane.get("blur_extent", 0.0)),
+		_lane_radius(lane)))
 
 
 ## How one orbital structure sits at `pos` in its body's local frame: up-axis outward, like a
@@ -2620,11 +2854,10 @@ func _create_rings() -> void:
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode             = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.cull_mode                = BaseMaterial3D.CULL_DISABLED
-	mat.transparency             = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.vertex_color_use_as_albedo = true
+	# Unlit, in the vertices' colours, both faces (planet_ring.gdshader), in the swarm's shade.
+	var mat := ShaderMaterial.new()
+	mat.shader = RING_SHADER
+	SwarmShade.track(mat)
 	am.surface_set_material(0, mat)
 
 	_rings = MeshInstance3D.new()
