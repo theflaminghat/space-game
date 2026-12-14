@@ -13137,6 +13137,11 @@ func save_game(path: String = "") -> bool:
 	data["resources"]          = saved_res
 	data["galaxy_seed"]        = galaxy_seed
 	data["home_sky"]           = "real" if StarMapPanel.home_sky_real() else "procedural"
+	# Brought up to date first.  The reach is pushed only while the star map is open, so a run
+	# that had not opened it saved the reach it started with, and the load — which does push it —
+	# came back with the reach its telescopes and colonies had earned: saved again, the same run
+	# wrote a different file.  The range never shrinks, so this only ever catches it up.
+	_push_observation_range()
 	data["observation_range_ly"] = StarMapPanel.observation_range_reached()
 	data["star_mass_msun"]     = SolarSystem.star_mass_msun
 	data["star_lifted_msun"]   = SolarSystem.star_lifted_msun
