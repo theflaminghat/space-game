@@ -94,6 +94,9 @@ const FIELDS: Array[Dictionary] = [
 	# reason as the seed, and because a save without it must load as "procedural": the field its
 	# stars were named in.
 	{"key": "home_sky",         "custom": true},
+	# Cluster seeds per hex tile.  Custom for the same reason: a save without it loads at the old
+	# density, the one its clusters and its home cell were generated at.
+	{"key": "cluster_count",    "custom": true},
 	# How far the telescopes and colonies have resolved stars.  The map only ever widens it, but it
 	# was worked out afresh from today's holdings on load, so a run that had lost its far colonies
 	# loaded seeing less than it had.  Custom: it lives on StarMapPanel, and is only ever widened.

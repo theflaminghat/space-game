@@ -165,7 +165,7 @@ func _run() -> void:
 	sm.set_year(float(g.year))
 
 	# ── The filter, the tooltip and the cutoff ──
-	var near_cluster: String = "Cluster %d:%d-001" % [home_t.x, home_t.y]
+	var near_cluster: String = _pick(SM, home_t, [Vector3.ZERO], [])
 	check(sm.focus_star(near_cluster), "a cluster in the home tile can be focused")
 	check(str(sm._ally_btn.tooltip_text).contains("cluster"), "and Alliance explains why it is shut")
 	check(sm.focus_star("Barnard's Star"), "a star can be focused")
@@ -200,7 +200,7 @@ func _run() -> void:
 	var stay: String = ""
 	var gone: String = ""
 	var cat: Array = SM.all_stars()
-	for i in range(3000, cat.size()):
+	for i in range(cat.size() / 2, cat.size()):
 		var s: Dictionary = cat[i]
 		var p: Vector3 = s["pos"]
 		if stay == "" and p.distance_to(new_sol) < 100.0:
@@ -285,9 +285,11 @@ func _run() -> void:
 	var keep_t: Vector2i = home_t + Vector2i(1, 0)
 	var lose_t: Vector2i = home_t + Vector2i(-1, 0)
 	var far_t: Vector2i = home_t + Vector2i(2, 0)
-	var keep_c: String = "Cluster %d:%d-005" % [keep_t.x, keep_t.y]
-	var lose_c: String = "Cluster %d:%d-005" % [lose_t.x, lose_t.y]
-	var far_c: String = "Cluster %d:%d-001" % [far_t.x, far_t.y]
+	# Picked by where they lie, not by index: the shell is a sphere, so a tile's clusters are in it
+	# or not by their distance from its centre.
+	var keep_c: String = _pick(SM, keep_t, [Vector3.ZERO, SM.tile_center(keep_t)], [])
+	var lose_c: String = _pick(SM, lose_t, [Vector3.ZERO], [SM.tile_center(far_t)])
+	var far_c: String = _pick(SM, far_t, [SM.tile_center(far_t)], [])
 	check(sm._target_pos(near_cluster, []), "a flight track can find a cluster in the start patch")
 	check(sm.focus_star(keep_c), "selected %s" % keep_c)
 	SM.set_cluster_origin(SM.tile_center(keep_t))
@@ -400,3 +402,21 @@ func _run() -> void:
 	ss.reset_star()
 	print("FAILS: %d" % fails)
 	quit()
+
+
+## The first cluster of tile `t` well inside a shell centred near each of `inside`, and well
+## outside one centred near each of `outside`.
+func _pick(SM, t: Vector2i, inside: Array, outside: Array) -> String:
+	var r: float = SM.CLUSTER_SHELL_LY
+	for c: Dictionary in (SM.tile_clusters(t) as Array):
+		if bool(c.get("is_home", false)):
+			continue
+		var p: Vector3 = c["pos"]
+		var ok: bool = true
+		for q: Vector3 in inside:
+			ok = ok and p.distance_to(q) < r - 400.0
+		for q: Vector3 in outside:
+			ok = ok and p.distance_to(q) > r + 400.0
+		if ok:
+			return str(c["name"])
+	return ""

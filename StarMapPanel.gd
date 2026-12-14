@@ -500,7 +500,7 @@ static func all_stars() -> Array:
 		var chunk_r: float = _chunk_reach(reach)
 		_all_stars = []
 		# The real catalogue, star by star, where the map resolves stars at all.  Inside the home
-		# cluster that is everywhere, for as long as the patch holds it, so the named neighbours
+		# cluster that is everywhere, for as long as the shell holds it, so the named neighbours
 		# are never range-filtered.
 		# Outside it a real star is one of its cluster's stars and loads with them.  Rigel and
 		# Deneb are always out there, and Betelgeuse, Antares, Polaris and Spica as the home
@@ -511,8 +511,8 @@ static func all_stars() -> Array:
 			if _resolved_at(st["pos"] as Vector3, chunk_r):
 				_all_stars.append(st)
 		# The home-cell field, by LIVE distance: travel far enough and the old neighbourhood
-		# really does fall out of range behind you.  And only while the patch holds the home
-		# cluster, like its real stars above: telescopes that reach further than the patch does
+		# really does fall out of range behind you.  And only while the shell holds the home
+		# cluster, like its real stars above: telescopes that reach further than the shell does
 		# would otherwise keep it on the map with no cluster drawn around it.
 		if _home_loaded():
 			for s: Dictionary in _home_field:
@@ -544,22 +544,22 @@ static func all_stars() -> Array:
 
 ## Whether the map resolves individual stars at `p`, for a sky built with the chunk generator
 ## reaching `chunk_r` around Sol.  Throughout the home cluster, whose stars are charted from the
-## first year, for as long as the patch holds it; outside it, only inside the sphere the chunk
+## first year, for as long as the shell holds it; outside it, only inside the sphere the chunk
 ## generator fills around Sol once Sol has left its starting point.  Everywhere else a cluster is
 ## drawn as a cluster and its stars are counted, not placed.
 ##
-## Reads the patch as it stands rather than asking for it: building the patch empties this very
-## catalogue (see _ensure_patch), so all_stars() must never be the thing that triggers it.  Before
-## the galaxy is chosen there is no patch to be outside of.
+## Reads the shell as it stands rather than asking for it: building the shell can empty this very
+## catalogue (see _ensure_shell), so all_stars() must never be the thing that triggers it.  Before
+## the galaxy is chosen there is no shell to be outside of.
 static func _resolved_at(p: Vector3, chunk_r: float) -> bool:
 	if in_sol_cell(p, p.length()):
 		return _home_loaded()
 	return _sol_pos.length() > 0.0 and p.distance_to(_sol_pos) <= chunk_r
 
-## Whether the patch holds the home cluster, whose territory is the home cell.  See _resolved_at
-## for why this reads the patch instead of building it.
+## Whether the shell holds the home cluster, whose territory is the home cell.  See _resolved_at
+## for why this reads the shell instead of building it.
 static func _home_loaded() -> bool:
-	return _loaded_patch.is_empty() or _loaded_patch.has(tile_of(Vector3.ZERO))
+	return not _shell_built or _shell_has_home
 
 ## The real catalogue's stars that lie OUTSIDE the home cluster, for this galaxy.  They are not
 ## in all_stars() until stars are resolved where they are, but they are real places: a probe
@@ -611,17 +611,34 @@ static func galaxy_seed() -> int:
 static func set_galaxy_seed(v: int) -> void:
 	_reset_run_sky()
 	if v == _galaxy_seed and not _clusters.is_empty():
-		set_cluster_origin(Vector3.ZERO)   # the patch and its focus back where every run starts
+		set_cluster_origin(Vector3.ZERO)   # the shell and its focus back where every run starts
 		return
 	_seed_set = true
+	_galaxy_seed = v
+	_forget_galaxy()
+	# Built here, as part of choosing the galaxy, rather than lazily on first use.  Everything
+	# that reads the star catalogue downstream — seeding civilisations, the night sky, the first
+	# von Neumann survey — depends on the home cell being known, because in_sol_cell() is what
+	# admits a chunk-generated star to the catalogue at all.
+	_patch_pending = false
+	_ensure_shell(Vector3.ZERO)
+
+
+## Throw away everything generated from the galaxy's seed and its cluster density: the tiles, the
+## shell, the home cell and the stars that fill it.  Rebuilt on the next request.
+static func _forget_galaxy() -> void:
 	_tile_cache.clear()
 	_loaded_centre = Vector2i(0x7FFFFFFF, 0x7FFFFFFF)
 	_loaded_patch = []
-	_sol_tile_hint = Vector2i(0x7FFFFFFF, 0x7FFFFFFF)
+	_shell_built = false
+	_shell_centre = Vector3.ZERO
+	_shell_has_home = false
 	_patch_pending = true
-	_galaxy_seed = v
 	_clusters.clear()
 	_cell_rivals.clear()
+	_focus_cells.clear()
+	_focus_index = -1
+	_focus_safe_r = 0.0
 	_slice_cache.clear()
 	_slice_z = INF
 	_cluster_pos.clear()
@@ -636,12 +653,26 @@ static func set_galaxy_seed(v: int) -> void:
 	_home_field.clear()
 	_rank_ref = Vector3(INF, INF, INF)
 	_future.clear()
-	# Built here, as part of choosing the galaxy, rather than lazily on first use.  Everything
-	# that reads the star catalogue downstream — seeding civilisations, the night sky, the first
-	# von Neumann survey — depends on the home cell being known, because in_sol_cell() is what
-	# admits a chunk-generated star to the catalogue at all.
-	_patch_pending = false
-	_ensure_patch(tile_of(Vector3.ZERO))
+	_all_full.clear()
+	_all_stars.clear()
+	_name_to_idx.clear()
+	_stars_dirty = true
+
+
+## Seeds per tile for this run — see CLUSTER_COUNT.  A new game takes CLUSTER_COUNT; a save from
+## before the clusters shrank has no "cluster_count" and keeps CLUSTER_COUNT_V1, the density its
+## clusters, its home cell and the stars in that cell were named under.  Set before
+## set_galaxy_seed; a change throws the generated galaxy away, so the seed builds it afresh.
+static func set_cluster_count(n: int) -> void:
+	n = maxi(n, 1)
+	if n == _cluster_count:
+		return
+	_cluster_count = n
+	_forget_galaxy()
+
+
+static func cluster_count() -> int:
+	return _cluster_count
 
 
 ## Forget what a run has done to the sky, for a new game or a load.
@@ -824,10 +855,12 @@ static func _sol_density_ceiling() -> float:
 # with a ZAMS mass and age that put it in the phase its spectrum says it is in.
 #
 # The map draws the cell at the density the invented field had, PROC_STAR_COUNT over the cell's
-# volume, so it is no more crowded than before.  The catalogue is brightness-limited — near the
-# Sun it holds far more than that, far out a little less — and each row carries the density it
-# needs to be drawn at: its rank by luminosity in its 10 ly shell over the shell's volume.  Keeping
-# the rows that need no more than the cell's density keeps the brightest stars of every shell.
+# volume, so it is no more crowded than before.  The catalogue is brightness-limited, and each row
+# carries the density it needs to be drawn at: its rank by luminosity in its 10 ly shell over the
+# shell's volume.  Keeping the rows that need no more than the cell's density keeps the brightest
+# stars of every shell.  Since the clusters shrank, today's cell is small enough that the catalogue
+# hardly ever fills it and nearly every row inside is drawn; a save's old cell, 4.5 times the
+# size, is where the thinning bites.
 # Stars with a proper name, and every star within CATALOGUE_COMPLETE_LY, are kept regardless.
 #
 # The cell's shape comes from the galaxy seed, so which real stars are home ground differs from
@@ -1125,21 +1158,42 @@ const STAR_RENDER_MAX_LY: float = 1400.0
 ## volume the player cannot see star-by-star, each a colonisable target in its own right.  You
 ## do not settle a star out here — you settle a cluster, and what you get is however many
 ## thousand suns came with it.
-## Seeds per tile.  Twice what it was, so every Voronoi cell owns half the volume and is about
-## 79% of its old width — Sol's safe radius measures 172 ly against the 290 it had.  Smaller
-## cells are what make the streaming below mean anything: Sol borders more of them, and crossing
-## one is a shorter journey.
+## Seeds per tile.  4.5 times the 1 200 it was, so every Voronoi cell owns 1/4.5 of the volume
+## and is 0.6 of its old width: the home cell reaches 200–260 ly where it reached 340–390.
 ##
-## This is the knob to turn for smaller still, and the cost is scene load, because the patch is
-## seven tiles rather than one: 1200 loads in 3.5 s, 1600 in 4.3 s, 2400 in 5.6 s, against about
-## 2 s before the shell was streamed at all.  Generation is most of it and it is one-off per
-## tile — a tile already visited is cached, and a border crossing only generates the three tiles
-## that newly border.
+## The figure is set by the SHELL, not by the tile.  The shell is a sphere of CLUSTER_SHELL_LY,
+## 0.22 of the seven-tile patch it replaced, and 5 400 a tile puts the same 8 400 clusters in it
+## — so the map draws as many as it did and only the territories shrank.  Every tile the sphere
+## touches is generated whole (a tile's layout is one random sequence, and stopping it at the
+## sphere would make what is kept depend on where Sol is), so the cost is generation: the cold
+## shell builds seven full tiles in parallel.
 ##
 ## The tile is 7.3e10 ly³.  At the Milky Way's real open-cluster density (~20 000 in the disk)
 ## it would hold about seventy; this is deliberately far more, because a cluster is a
 ## colonisation TARGET and a game running to heat death needs somewhere to go.
-const CLUSTER_COUNT:   int   = 1200
+const CLUSTER_COUNT:   int   = 5400
+## The density saves made before the clusters shrank were generated at.  A save without a
+## "cluster_count" loads at this, so its clusters, its home cell and the real stars inside that
+## cell are the ones its colonies and probes are named after — see set_cluster_count.
+const CLUSTER_COUNT_V1: int  = 1200
+## What this run generates at.  Read by the tile workers, so it is only ever changed with the
+## galaxy thrown away (set_cluster_count), never while a shell is being built.
+static var _cluster_count: int = CLUSTER_COUNT
+## Radius of the cluster shell: the sphere about the seed of Sol's own cluster that holds every
+## cluster the run can see.  Half the slab's height — the largest sphere the galactic disc holds,
+## since Sol starts on the mid-plane.
+##
+## It used to be every cluster in the seven tiles about Sol's: a rounded hexagon from above and a
+## slab edge-on, reaching 4 300–5 600 ly in the plane and 3 000 out of it.  A sphere is the same
+## from every side, which is what a survey's reach is.  The landmarks follow the shell (see
+## cluster_containing), so the Lagoon at 4 100 ly and the Rosette at 5 200 are off the map until
+## Sol is carried towards them.
+const CLUSTER_SHELL_LY: float = 3000.0
+## How much further than the shell the loaded tiles reach around Sol, so that they still cover a
+## sphere centred on the seed of Sol's cluster rather than on Sol itself.  Sol is never further
+## from that seed than its cell reaches, a couple of hundred light-years; _ensure_shell widens
+## the tiles anyway if it ever is.
+const SHELL_SLACK_LY: float = 600.0
 const CLUSTER_SEED:    int   = 0x0C1_5EED
 ## Minimum separation between ANY two seeds, Sol included, as a fraction of the edge of the cube
 ## each seed would own if the tile were divided evenly.  Seeds thrown down at random give
@@ -1235,10 +1289,6 @@ static func tile_neighbours(t: Vector2i) -> Array:
 		out.append(t + d)
 	return out
 
-## `t` and its six neighbours — the set the generator keeps loaded.
-static func tile_patch(t: Vector2i) -> Array:
-	return ([t] as Array) + tile_neighbours(t)
-
 ## Round fractional axial coordinates to the nearest hex, via cube rounding.
 static func hex_round(q: float, r: float) -> Vector2i:
 	var x: float = q
@@ -1289,14 +1339,19 @@ static var _focus_safe_r: float = 0.0
 ## Last computed cross-section (see cluster_slice) and the height it was cut at.
 static var _slice_cache: Array = []
 static var _slice_z: float = INF
-## The streamed patch: which tile it is centred on, which tiles that covers, and each tile's
-## generated clusters.  A tile is generated on entry and evicted when it stops bordering.
+## The streamed shell: the tile its centre is in, the tiles held to cover it, and each held
+## tile's generated clusters.  A tile is generated when the shell first reaches it and evicted
+## when it stops doing so.
 static var _loaded_centre: Vector2i = Vector2i(0x7FFFFFFF, 0x7FFFFFFF)
 static var _loaded_patch: Array = []
 static var _tile_cache: Dictionary = {}
-## Where the patch should be centred, pushed by Game as Sol drifts.  Defaults to the tile that
-## contains the origin, which is where every run starts.
-static var _sol_tile_hint: Vector2i = Vector2i(0x7FFFFFFF, 0x7FFFFFFF)
+## The shell's centre — the seed of the cluster Sol was in when it was built — and whether it
+## has been built for this galaxy at all.  A flag rather than "is _clusters empty", because a
+## shell can be built and hold nothing, and that must not rebuild on every star_clusters().
+static var _shell_centre: Vector3 = Vector3.ZERO
+static var _shell_built: bool = false
+## Whether the shell holds the home cluster.  The home cell's stars are listed only while it does.
+static var _shell_has_home: bool = false
 ## Whether the run has said which galaxy this is.  Panels are built before start_new_game picks
 ## the seed, and whatever they asked for generated the whole seven-tile patch against seed 0 —
 ## which was then thrown away and built again the moment the real seed arrived.  That doubling
@@ -1310,51 +1365,55 @@ static var _seed_set: bool = false
 static var _patch_pending: bool = false
 ## Bumped whenever the patch changes, so callers holding an index or a name map can tell.
 static var _patch_version: int = 0
-## Bumped whenever the focus set is recarved — which happens when the patch changes AND when
-## Sol crosses a cluster border inside one tile, so it is not implied by _patch_version.
+## Bumped whenever the focus set is recarved.  The shell now moves with every cluster crossing,
+## so the two move together; kept apart because what it guards is WHICH clusters are drawn in
+## full, and that is the focus, whatever re-centres it.
 static var _focus_version: int = 0
 
-## How many times the loaded patch has been rebuilt.  Anything that indexes clusters by name or
+## How many times the shell has been rebuilt.  Anything that indexes clusters by name or
 ## position has to drop its index when this moves.
 static func patch_version() -> int:
 	return _patch_version
 
-## Every cluster in the loaded patch: Sol's own tile and the six that border it.
+## Every cluster in the shell: the sphere of CLUSTER_SHELL_LY about the seed of Sol's own cluster.
 ##
-## STREAMED, not global.  Clusters used to be a single set filling Sol's tile alone, which meant
-## the shell simply stopped at the tile wall; now each tile generates its own, deterministically
-## from its axial coordinates, and the patch follows Sol as the Shkadov thruster carries it
-## across tile borders.  Tiles that fall out of the patch are evicted and regenerate identically
-## if they are ever entered again.
+## STREAMED, not global.  Each hex tile generates its own clusters, deterministically from its
+## axial coordinates, and the shell is cut from the tiles it reaches.  It follows Sol: when the
+## Shkadov thruster carries Sol into another cluster the sphere is re-centred on that one's seed,
+## and tiles it stops reaching are evicted, to regenerate identically if it ever reaches them
+## again.  In tile order, then generation order, so an index is stable for as long as the shell.
 ##
 ## Both the map and Game read this, so they always agree on what exists.
 static func star_clusters() -> Array:
-	_ensure_patch(_sol_tile_hint)
+	if not _shell_built:
+		_ensure_shell(_sol_focus)
 	return _clusters
 
 
-## Rebuild the patch around the tile containing `pos`, if it is not the one already loaded.
-## Called by Game whenever Sol moves; cheap and idempotent when nothing has changed.
+## The centre of the shell — the seed of the cluster Sol was in when it was last built.
+static func shell_centre() -> Vector3:
+	star_clusters()
+	return _shell_centre
+
+
+## Keep the shell around the cluster `pos` is in.  Called by Game whenever Sol moves; cheap and
+## idempotent while Sol stays inside one cluster.
 static func set_cluster_origin(pos: Vector3) -> void:
 	# Called on every tick that Sol moves, so the common case has to be free.  Inside the safe
 	# radius nothing can have changed — see _focus_safe_r — and this returns after one distance
-	# test.  Without it the full check is 16 800 distances plus a re-carve, which measured at
-	# 121 ms and would have been paid every frame the thruster was running.
+	# test.  Without it the full check is 8 400 distances, and a crossing re-centres the shell.
 	if _focus_index >= 0 and _focus_index < _clusters.size():
 		if pos.distance_squared_to(_clusters[_focus_index]["pos"] as Vector3) \
 				< _focus_safe_r * _focus_safe_r:
 			_sol_focus = pos
 			return
-	var t: Vector2i = tile_of(pos)
-	# The focus moves with Sol WITHIN a tile as well as across tiles: crossing a cluster border
-	# changes which cells are drawn in full even when the tile has not changed.
+	# The shell is centred on the seed of Sol's own cluster, so it moves exactly when Sol crosses
+	# into another one: the sphere is re-centred on the new seed, the tiles it now reaches are
+	# generated, and the focus is recarved with it.
 	var moved_cell: bool = _focus_index < 0 or _nearest_seed_changed(pos)
 	_sol_focus = pos
-	if t != _loaded_centre:
-		_sol_tile_hint = t
-		_ensure_patch(t)
-	elif moved_cell:
-		_build_cluster_cells()
+	if moved_cell:
+		_ensure_shell(pos)
 
 
 ## Whether `p` has left the cell the focus is currently on.
@@ -1368,30 +1427,32 @@ static func _nearest_seed_changed(p: Vector3) -> bool:
 	return false
 
 
-## The tile the loaded patch is centred on.
+## The tile the shell's centre is in.
 static func loaded_tile() -> Vector2i:
 	return _loaded_centre
 
 
-## The tiles currently generated — Sol's and its six neighbours.
+## The tiles currently generated: every one that comes within CLUSTER_SHELL_LY + SHELL_SLACK_LY of
+## where Sol was when the shell was last built, in sorted order.
 static func loaded_tiles() -> Array:
 	return _loaded_patch.duplicate()
 
 
 ## The loaded cluster whose territory holds `p` (measured from the origin, ly), or {} when no
-## loaded cluster does: `p` is in a tile the patch has not loaded, or above or below the slab the
-## clusters fill, where there is no cluster at all — a globular in the halo is one of those.
+## loaded cluster does: `p` is outside the shell, or above or below the slab the clusters fill,
+## where there is no cluster at all — a globular in the halo is one of those.
 ##
-## Its territory is its Voronoi cell, so the owner is the nearest seed.  Only loaded seeds are
-## weighed: within about one cell of the patch's outer wall the true owner can be a seed in a tile
-## beyond it, and this then names the nearest loaded one instead.  A walk over every loaded
-## seed, so for occasional questions (a few landmarks once per patch), not per star per frame.
+## Its territory is its Voronoi cell, so the owner is the nearest seed.  Only seeds in the shell
+## are weighed: within about one cell of its surface the true owner can be a seed beyond it, and
+## this then names the nearest one inside instead.  A walk over every seed in the shell, so for
+## occasional questions (a few landmarks once per shell), not per star per frame.
 static func cluster_containing(p: Vector3) -> Dictionary:
 	var gz: Vector3 = _galactic_basis()[2]
 	if absf(p.dot(gz)) > HEX_HEIGHT_LY * 0.5:
 		return {}
 	var all_cl: Array = star_clusters()
-	if not _loaded_patch.has(tile_of(p)):
+	if not _shell_built \
+			or p.distance_squared_to(_shell_centre) > CLUSTER_SHELL_LY * CLUSTER_SHELL_LY:
 		return {}
 	var best: Dictionary = {}
 	var best_d2: float = INF
@@ -1403,46 +1464,148 @@ static func cluster_containing(p: Vector3) -> Dictionary:
 	return best
 
 
-## One tile's clusters, whether or not the patch holds it — for names that outlive the patch.
+## One tile's clusters, whether or not the shell holds it — for names that outlive the shell.
 static func tile_clusters(t: Vector2i) -> Array:
 	return _tile_cache[t] if _tile_cache.has(t) else _generate_tile(t)
 
 
-## Make sure the patch centred on `centre` is the one in memory.
-static func _ensure_patch(centre_in: Vector2i) -> void:
-	# The hint starts unset, so the first call falls back to the tile holding the origin — where
-	# every run begins, before Game has had a chance to say where Sol has got to.
+## Every tile whose prism comes within `r` of `pos` (Sol-relative, ly), sorted.
+static func tiles_within(pos: Vector3, r: float) -> Array:
+	var ax: Array = _galactic_basis()
+	var gx: Vector3 = ax[0]
+	var gy: Vector3 = ax[1]
+	var gz: Vector3 = ax[2]
+	var out: Array = []
+	# Above or below the slab, the reach left in the plane is what is left of r after climbing
+	# back to its face.
+	var dz: float = maxf(absf(pos.dot(gz)) - HEX_HEIGHT_LY * 0.5, 0.0)
+	if dz > r:
+		return out
+	var r_in: float = sqrt(r * r - dz * dz)
+	var p2 := Vector2(pos.dot(gx), pos.dot(gy))
+	var own: Vector2i = tile_of(pos)
+	# A tile k steps away has its centre at least 1.5·k·HEX_SIZE from the centre of pos's own,
+	# and pos and the far tile's nearest point are each within HEX_SIZE of their centres.
+	var rings: int = ceili((r_in + 2.0 * HEX_SIZE) / (1.5 * HEX_SIZE))
+	for dq in range(-rings, rings + 1):
+		for dr in range(maxi(-rings, -dq - rings), mini(rings, -dq + rings) + 1):
+			var t := own + Vector2i(dq, dr)
+			var c: Vector3 = tile_center(t)
+			if _hex_dist(p2 - Vector2(c.dot(gx), c.dot(gy))) <= r_in:
+				out.append(t)
+	out.sort()
+	return out
+
+
+## Distance from `q` to a flat-top hexagon of circumradius HEX_SIZE about the origin; 0 inside.
+static func _hex_dist(q: Vector2) -> float:
+	# Symmetric about both axes, so fold into the first quadrant: its boundary there is the slant
+	# from the corner (R, 0) to (R/2, inradius) and the flat top from there back to the axis.
+	var a := Vector2(absf(q.x), absf(q.y))
+	if a.y <= HEX_INRADIUS and SQRT3 * a.x + a.y <= SQRT3 * HEX_SIZE:
+		return 0.0
+	var v0 := Vector2(HEX_SIZE, 0.0)
+	var v1 := Vector2(HEX_SIZE * 0.5, HEX_INRADIUS)
+	var v2 := Vector2(0.0, HEX_INRADIUS)
+	return minf(a.distance_to(Geometry2D.get_closest_point_to_segment(a, v0, v1)),
+		a.distance_to(Geometry2D.get_closest_point_to_segment(a, v1, v2)))
+
+
+## Make sure the shell is the sphere about the seed of the cluster `pos` is in.
+static func _ensure_shell(pos: Vector3) -> void:
 	if not _seed_set:
 		return                      # the galaxy is not chosen yet; generating now is wasted work
-	var centre: Vector2i = centre_in
-	if centre.x == 0x7FFFFFFF:
-		centre = tile_of(Vector3.ZERO)
-	if not _clusters.is_empty() and _loaded_centre == centre:
+	# Tiles about Sol, with slack: the sphere is centred on a seed near Sol, not on Sol.
+	var tiles: Array = tiles_within(pos, CLUSTER_SHELL_LY + SHELL_SLACK_LY)
+	_hold_tiles(tiles)
+	# The seed nearest Sol, looked for in the tiles within the slack first: a seed found there is
+	# nearer than anything in a tile further out.  Sol's own tile and perhaps a neighbour, rather
+	# than all seven.
+	var centre: Vector3 = pos
+	var best: float = INF
+	for pass_tiles: Array in [tiles_within(pos, SHELL_SLACK_LY), tiles]:
+		for t: Vector2i in pass_tiles:
+			for c: Dictionary in (_tile_cache[t] as Array):
+				var d2: float = (c["pos"] as Vector3).distance_squared_to(pos)
+				if d2 < best:
+					best = d2
+					centre = c["pos"]
+		if best <= SHELL_SLACK_LY * SHELL_SLACK_LY:
+			break
+	if best == INF:
+		# Nothing in reach: Sol has been carried out of the disc, where there are no clusters.
+		# The shell is empty, and stays the same empty shell however far Sol goes — this runs on
+		# every tick while there is no focus, and must not rebuild anything each time.
+		if _shell_built and _clusters.is_empty():
+			return
+	var need: Array = tiles_within(centre, CLUSTER_SHELL_LY)
+	var short: bool = false
+	for t: Vector2i in need:
+		if not tiles.has(t):
+			tiles.append(t)
+			short = true
+	if short:
+		# Sol further from its seed than the slack: widen the tiles rather than trim the sphere.
+		tiles.sort()
+		_hold_tiles(tiles)
+	if _shell_built and centre == _shell_centre:
 		return
-	_loaded_centre = centre
-	_loaded_patch = tile_patch(centre)
-	# Evict anything no longer bordering: a tile left behind costs memory and would otherwise
-	# accumulate for the whole length of a run that keeps moving.
+	var was_built: bool = _shell_built
+	var had_home: bool = _shell_has_home
+	_shell_built = true
+	_shell_centre = centre
+	_loaded_centre = tile_of(centre)
+	_shell_has_home = false
+	# Cut from the tiles the sphere reaches, in sorted tile order, so the list is a function of
+	# the centre alone and not of which tiles happened to be held.
+	_clusters = []
+	var r2: float = CLUSTER_SHELL_LY * CLUSTER_SHELL_LY
+	for t: Vector2i in need:
+		for c: Dictionary in (_tile_cache[t] as Array):
+			if (c["pos"] as Vector3).distance_squared_to(centre) <= r2:
+				_clusters.append(c)
+				if bool(c.get("is_home", false)):
+					_shell_has_home = true
+	_slice_cache = []
+	_slice_z = INF
+	_patch_version += 1
+	_build_cluster_cells()
+	# The star catalogue lists the home cell's stars only while the shell holds the home cluster
+	# (see _resolved_at), so it is rebuilt when that changes — and on the first shell, which
+	# decides it.  The home cell itself comes from the home tile and never moves.
+	#
+	# The two used to be generated in one go, so the dependency never showed.  With generation
+	# deferred until the galaxy seed is known, the catalogue could be built first and keep a
+	# home field of zero stars: all_stars() returned the sixty hand-catalogued ones and nothing
+	# else, and the sky, the VN swarm and the civilisations seeded into it all followed it down.
+	if not was_built or had_home != _shell_has_home:
+		_all_full.clear()
+		_all_stars.clear()
+		_stars_dirty = true
+
+
+## Hold exactly `tiles` in the cache: evict the rest, and generate the missing ones.
+static func _hold_tiles(tiles: Array) -> void:
+	_loaded_patch = tiles.duplicate()
+	# Evict anything the shell no longer reaches: a tile left behind costs memory and would
+	# otherwise accumulate for the whole length of a run that keeps moving.
 	var keep: Dictionary = {}
-	for t: Vector2i in _loaded_patch:
+	for t: Vector2i in tiles:
 		keep[t] = true
 	for t: Vector2i in (_tile_cache.keys() as Array):
 		if not keep.has(t):
 			_tile_cache.erase(t)
-	_clusters = []
-	# The tiles the patch does not already hold are generated IN PARALLEL.
+	# The tiles not already held are generated IN PARALLEL.
 	#
-	# A patch is seven tiles and each one is 145 ms of rejection sampling, so a cold patch was a
-	# second of wall time on the thread that also has to draw the first frame — a third of the
-	# scene load, and paid again at every tile border the thruster crosses.  _generate_tile is a
-	# pure function of the tile and the galaxy seed: its own RandomNumberGenerator, constants,
-	# and the galactic basis, which is warmed below so no worker races to fill the lazy cache.
-	# Nothing it touches is shared and nothing it writes is read until every task is done, so
-	# the tiles come out bit-for-bit what generating them one after another gives — which is
-	# what verify_tile_threads checks, because a generator that is only MOSTLY deterministic
-	# would be worse than a slow one.
+	# A cold shell is seven full tiles of rejection sampling, on the thread that also has to draw
+	# the first frame.  _generate_tile is a pure function of the tile and the galaxy seed: its
+	# own RandomNumberGenerator, constants, and the galactic basis, which is warmed below so no
+	# worker races to fill the lazy cache.  Nothing it touches is shared and nothing it writes is
+	# read until every task is done, so the tiles come out bit-for-bit what generating them one
+	# after another gives — which is what verify_tile_threads checks, because a generator that is
+	# only MOSTLY deterministic would be worse than a slow one.
 	var want: Array = []
-	for t: Vector2i in _loaded_patch:
+	for t: Vector2i in tiles:
 		if not _tile_cache.has(t):
 			want.append(t)
 	if want.size() > 1:
@@ -1450,32 +1613,19 @@ static func _ensure_patch(centre_in: Vector2i) -> void:
 		_gen_want = want
 		_gen_out = []
 		_gen_out.resize(want.size())
+		# High priority: a low-priority group gets about a third of the pool, which on twelve
+		# threads ran the seven tiles three at a time — 388 ms of wall time against 229 with all
+		# seven at once.  The main thread is blocked waiting either way.
 		var gid: int = WorkerThreadPool.add_group_task(
-			_gen_tile_task, want.size(), -1, false, "cluster tiles")
+			_gen_tile_task, want.size(), -1, true, "cluster tiles")
 		WorkerThreadPool.wait_for_group_task_completion(gid)
 		for i in range(want.size()):
 			_tile_cache[want[i] as Vector2i] = _gen_out[i]
 		_gen_want = []
 		_gen_out = []
-	for t: Vector2i in _loaded_patch:
+	for t: Vector2i in tiles:
 		if not _tile_cache.has(t):
 			_tile_cache[t] = _generate_tile(t)
-		_clusters.append_array(_tile_cache[t] as Array)
-	_slice_cache = []
-	_slice_z = INF
-	_patch_version += 1
-	_build_cluster_cells()
-	# The star catalogue depends on this.  in_sol_cell() decides which chunk-generated stars are
-	# admitted, and it is the HOME CELL's bisectors that answer — so a patch that has just been
-	# built or re-centred has moved the boundary the catalogue was filtered against.
-	#
-	# The two used to be generated in one go, so the dependency never showed.  With generation
-	# deferred until the galaxy seed is known, the catalogue could be built first and keep a
-	# home field of zero stars: all_stars() returned the sixty hand-catalogued ones and nothing
-	# else, and the sky, the VN swarm and the civilisations seeded into it all followed it down.
-	_all_full.clear()
-	_all_stars.clear()
-	_stars_dirty = true
 
 
 ## One tile's clusters, dart-thrown into its hexagonal prism.
@@ -1483,7 +1633,7 @@ static func _ensure_patch(centre_in: Vector2i) -> void:
 ## Deterministic from the galaxy seed and the tile's own coordinates, so a tile regenerates
 ## identically however many times it is entered and left, and two tiles never share a layout.
 ## Tiles handed to the worker pool, and where each one's result goes.  Written only by
-## _ensure_patch before the tasks start and read only after they have all finished, so the
+## _hold_tiles before the tasks start and read only after they have all finished, so the
 ## workers share nothing but the index they were given.
 static var _gen_want: Array = []
 static var _gen_out: Array = []
@@ -1503,8 +1653,6 @@ static func _generate_tile(t: Vector2i) -> Array:
 	var gz: Vector3 = basis[2]
 	var half_h: float = HEX_HEIGHT_LY * 0.5
 	var centre: Vector3 = tile_center(t)
-	var lps: Array = []
-	var grid: Dictionary = {}
 	# Sol's own neighbourhood is a cluster like any other, seeded at the ORIGIN — the place the
 	# run started, which is a fixed point in the galaxy whatever the thruster does to Sol
 	# afterwards.  Without it the partition would hand that ground to whichever cluster happened
@@ -1518,7 +1666,7 @@ static func _generate_tile(t: Vector2i) -> Array:
 	# noise precisely so that every cell owns roughly the same volume.  _build_cluster_cells
 	# overwrites it with the true figure for the cells it carves.
 	var mean_vol: float = (1.5 * SQRT3 * HEX_SIZE * HEX_SIZE * HEX_HEIGHT_LY) \
-		/ float(maxi(CLUSTER_COUNT, 1))
+		/ float(maxi(_cluster_count, 1))
 	var home_tile: bool = t == tile_of(Vector3.ZERO)
 	if home_tile:
 		out.append({
@@ -1533,15 +1681,34 @@ static func _generate_tile(t: Vector2i) -> Array:
 			"volume":   mean_vol,
 			"color":    Color(1.00, 0.92, 0.70),
 		})
-		lps.append(Vector3.ZERO)
 	var sep: float = CLUSTER_SEP_FRAC * pow(
-		(1.5 * SQRT3 * HEX_SIZE * HEX_SIZE * HEX_HEIGHT_LY) / float(CLUSTER_COUNT), 1.0 / 3.0)
+		(1.5 * SQRT3 * HEX_SIZE * HEX_SIZE * HEX_HEIGHT_LY) / float(_cluster_count), 1.0 / 3.0)
 	var sep_sq: float = sep * sep
+	var inv: float = 1.0 / sep
+	# The seeds placed so far, bucketed by a flat grid of separation-sized cells over the tile's
+	# bounding box, so a dart is only compared against the 27 cells around it.  Each cell is the
+	# head of a list threaded through `nxt`.  Flat packed arrays rather than a dictionary of
+	# buckets: this is the innermost loop of the generator, run about ten times per seed, and the
+	# dictionary — a Vector3i key built and hashed per cell, and a bucket array copied on every
+	# insert — was most of its cost.  Any seed within `sep` sits in one of the 27 cells either
+	# way, so which darts are kept is exactly what it was.
+	var nx: int = int(2.0 * HEX_SIZE * inv) + 1
+	var ny: int = int(2.0 * HEX_INRADIUS * inv) + 1
+	var nz: int = int(HEX_HEIGHT_LY * inv) + 1
+	var nxy: int = nx * ny
+	var head := PackedInt32Array()
+	head.resize(nxy * nz)
+	head.fill(-1)
+	var nxt := PackedInt32Array()
+	var lps := PackedVector3Array()
 	if home_tile:
-		grid[_bucket(Vector3.ZERO, sep)] = PackedInt32Array([0])
+		var hc: int = int(half_h * inv) * nxy + int(HEX_INRADIUS * inv) * nx + int(HEX_SIZE * inv)
+		nxt.append(head[hc])
+		head[hc] = 0
+		lps.append(Vector3.ZERO)
 	var i: int = 0
 	var guard: int = 0
-	while i < CLUSTER_COUNT and guard < CLUSTER_COUNT * 400:
+	while i < _cluster_count and guard < _cluster_count * 400:
 		guard += 1
 		# Uniform in the hexagon's bounding box, then rejected to the hexagon itself — the
 		# simple way to fill a hexagon evenly rather than getting a ring that thins at the
@@ -1552,13 +1719,32 @@ static func _generate_tile(t: Vector2i) -> Array:
 			continue                                      # outside a flat-top hex edge
 		var zz: float = rng.randf_range(-half_h, half_h)
 		var cand := Vector3(px, py, zz)
-		if _too_close(cand, lps, grid, sep, sep_sq):
+		var cx: int = int((px + HEX_SIZE) * inv)
+		var cy: int = int((py + HEX_INRADIUS) * inv)
+		var cz: int = int((zz + half_h) * inv)
+		var crowded: bool = false
+		for z3 in range(maxi(cz - 1, 0), mini(cz + 2, nz)):
+			for y3 in range(maxi(cy - 1, 0), mini(cy + 2, ny)):
+				var row: int = z3 * nxy + y3 * nx
+				for x3 in range(maxi(cx - 1, 0), mini(cx + 2, nx)):
+					var idx: int = head[row + x3]
+					while idx >= 0:
+						if cand.distance_squared_to(lps[idx]) < sep_sq:
+							crowded = true
+							break
+						idx = nxt[idx]
+					if crowded:
+						break
+				if crowded:
+					break
+			if crowded:
+				break
+		if crowded:
 			continue                                      # crowds a seed already placed
 		var pos: Vector3 = centre + gx * px + gy * py + gz * zz
-		var key: Vector3i = _bucket(cand, sep)
-		var bucket: PackedInt32Array = grid.get(key, PackedInt32Array())
-		bucket.append(lps.size())
-		grid[key] = bucket
+		var cell: int = cz * nxy + cy * nx + cx
+		nxt.append(head[cell])
+		head[cell] = lps.size()
 		lps.append(cand)
 		i += 1
 		var n_stars: int = CLUSTER_STARS_MIN + rng.randi() % (CLUSTER_STARS_MAX - CLUSTER_STARS_MIN)
@@ -1585,26 +1771,6 @@ static func _generate_tile(t: Vector2i) -> Array:
 	return out
 
 
-## Bucket a tile-frame position by the separation radius, so a candidate only ever has to be
-## compared against the seeds in its own bucket and the 26 around it.
-static func _bucket(p: Vector3, sep: float) -> Vector3i:
-	return Vector3i(floori(p.x / sep), floori(p.y / sep), floori(p.z / sep))
-
-## Whether `cand` lands within `sep` of a seed already placed.
-static func _too_close(cand: Vector3, lps: Array, grid: Dictionary,
-		sep: float, sep_sq: float) -> bool:
-	var k: Vector3i = _bucket(cand, sep)
-	for dx in range(-1, 2):
-		for dy in range(-1, 2):
-			for dz in range(-1, 2):
-				var key := Vector3i(k.x + dx, k.y + dy, k.z + dz)
-				if not grid.has(key):
-					continue
-				for idx: int in (grid[key] as PackedInt32Array):
-					if cand.distance_squared_to(lps[idx] as Vector3) < sep_sq:
-						return true
-	return false
-
 ## Build every cluster's Voronoi cell exactly: the convex polyhedron of points inside the
 ## player's tile that are nearer to that seed than to any other.  Fills in each cluster's
 ## "volume", the drawable edge list, the tile total and the home cell's bounds.
@@ -1630,6 +1796,10 @@ static func _build_cluster_cells() -> void:
 	_tile_volume = 1.5 * SQRT3 * HEX_SIZE * HEX_SIZE * HEX_HEIGHT_LY
 	_cell_rivals.clear()
 	_focus_cells.clear()
+	# No focus until one is found below.  An empty shell — Sol carried out of the disc — has none,
+	# and an index left over from the last shell would point past the end of this one.
+	_focus_index = -1
+	_focus_safe_r = 0.0
 	# The cross-section is cut from the focus cells, so a recarved focus invalidates it — on a
 	# cluster border inside one tile as much as on a tile border.
 	_slice_cache = []
@@ -1650,14 +1820,29 @@ static func _build_cluster_cells() -> void:
 	var focus: int = _nearest_seed(gp, _sol_focus_pos())
 	if focus < 0:
 		return
+	# Carved against the seeds near the focus, not the whole shell — see _carve_local.  Both the
+	# rival sort and the carve's exhaustive sweep walk every seed they are given, once per cell,
+	# and the focus is twenty-odd cells: across the 8 400 seeds of the shell that was 100 ms of
+	# every crossing, for an answer only the nearest few hundred can change.
+	var fp0: Vector3 = gp[focus]
+	var loc_r: float = CARVE_LOCAL_SPACINGS \
+		* pow(_tile_volume / float(maxi(_cluster_count, 1)), 1.0 / 3.0)
+	var loc_gp: Array = []
+	var loc_idx := PackedInt32Array()
+	var loc: Dictionary = {}
+	for i in n:
+		if (gp[i] as Vector3).distance_squared_to(fp0) <= loc_r * loc_r:
+			loc[i] = loc_idx.size()
+			loc_idx.append(i)
+			loc_gp.append(gp[i])
 	var carved: Dictionary = {}
-	var first: Array = _carve_cell(gp, focus, n, _nearest_rivals(gp, focus, n, CELL_RIVALS_K))
+	var first: Array = _carve_local(gp, focus, fp0, loc_r, loc_gp, loc_idx, loc)
 	carved[focus] = first
 	# Its Voronoi neighbours are exactly the rivals whose bisector actually bounds it, which the
 	# carve already worked out — no separate adjacency pass is needed.
 	for j: int in (first[1] as PackedInt32Array):
 		if j >= 0 and j < n and not carved.has(j):
-			carved[j] = _carve_cell(gp, j, n, _nearest_rivals(gp, j, n, CELL_RIVALS_K))
+			carved[j] = _carve_local(gp, j, fp0, loc_r, loc_gp, loc_idx, loc)
 	for i: int in carved:
 		var res: Array = carved[i]
 		_focus_cells[i] = res[0]
@@ -1675,13 +1860,47 @@ static func _build_cluster_cells() -> void:
 		_focus_safe_r = nearest * 0.5
 
 	# The home cell's bounds come from the home tile, not from this patch — see _ensure_home_cell.
-	# Its figure is written onto the home cluster whenever the patch holds it, so the readouts
+	# Its figure is written onto the home cluster whenever the shell holds it, so the readouts
 	# give the one volume whether or not it is in the focus.
 	_ensure_home_cell()
 	for i in n:
 		if bool((_clusters[i] as Dictionary).get("is_home", false)):
 			_clusters[i]["volume"] = _home_volume
 			break
+
+
+## How far about the focus seed, in mean seed spacings, the focus cells are carved against.  The
+## focus cells sit within a couple of spacings of it and reach one or two more, so six leaves
+## room; a cell that does not fit is carved against the whole shell instead, so this decides
+## only how often that happens, never the answer.
+const CARVE_LOCAL_SPACINGS: float = 6.0
+
+## Carve cluster `g`'s cell against the seeds within `loc_r` of `centre` (`loc_gp`, with `loc`
+## mapping an index into gp to its place there and `loc_idx` back), and against all of `gp` if
+## that could have missed a rival.  Returns what _carve_cell does, in gp's indices.
+##
+## Exact, not an approximation.  A rival's bisector lies half way to it, so it can only cut a
+## cell that reaches at least that far: once the cell carved from the near seeds reaches R from
+## its seed, no seed more than 2R from that seed can cut it.  So when the seed's distance from
+## `centre` plus 2R is inside `loc_r`, every seed that could have cut it was among the near ones,
+## and the cell is the one the whole shell gives.
+static func _carve_local(gp: Array, g: int, centre: Vector3, loc_r: float, loc_gp: Array,
+		loc_idx: PackedInt32Array, loc: Dictionary) -> Array:
+	var si: Vector3 = gp[g]
+	var t: Vector2i = (_clusters[g] as Dictionary).get("tile", tile_of(si))
+	if loc.has(g):
+		var l: int = loc[g]
+		var m: int = loc_gp.size()
+		var res: Array = _carve_cell(loc_gp, l, m,
+			_nearest_rivals(loc_gp, l, m, CELL_RIVALS_K), t)
+		var reach: float = _verts_radius(_faces_verts(res[0] as Array), si)
+		if si.distance_to(centre) + 2.0 * reach <= loc_r:
+			var used := PackedInt32Array()
+			for j: int in (res[1] as PackedInt32Array):
+				used.append(loc_idx[j])
+			return [res[0], used]
+	var n: int = gp.size()
+	return _carve_cell(gp, g, n, _nearest_rivals(gp, g, n, CELL_RIVALS_K), t)
 
 
 ## Whether the home cell's bounds have been worked out for this galaxy.
@@ -2134,7 +2353,7 @@ static func _poly_area(poly: PackedVector2Array) -> float:
 ## galaxy where individual stars are placed.
 static func sol_cell_volume_ly3() -> float:
 	# Carved with the cell's bounds rather than read off the home cluster's entry, which is only
-	# in star_clusters() while the patch still holds the home tile.
+	# in star_clusters() while the shell still holds the home cluster.
 	_ensure_home_cell()
 	return _home_volume
 

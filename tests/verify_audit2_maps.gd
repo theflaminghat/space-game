@@ -240,12 +240,17 @@ func _run() -> void:
 	sm._zoom = 8.0
 	sm.queue_redraw()
 	await process_frame
-	ss.star_drift_ly = gx * 300.0
+	# Up to 300 ly, but short of the home cell's wall: the field is drawn around Sol only where
+	# there is a field, and nothing here regenerates the sky around a Sol that has left it.
+	var jump: float = 300.0
+	while jump > 40.0 and not SM.in_sol_cell(gx * (jump + 30.0), jump + 30.0):
+		jump -= 10.0
+	ss.star_drift_ly = gx * jump
 	sm.queue_redraw()
 	for _i in range(5): await process_frame
 	check((sm._st_ref as Vector3).distance_to(ss.sol_position()) < 1.0,
-		"the first frame drawn after Sol jumps 300 ly is drawn around where Sol is: %s ly off" % str(
-			(sm._st_ref as Vector3).distance_to(ss.sol_position())))
+		"the first frame drawn after Sol jumps %.0f ly is drawn around where Sol is: %s ly off" % [
+			jump, str((sm._st_ref as Vector3).distance_to(ss.sol_position()))])
 	var clicked: int = -1
 	for e: Array in (sm._st_vis as Array):
 		if int(e[0]) != sm._selected and _inside(sm, e[6] as Vector2, 40.0):
@@ -260,7 +265,7 @@ func _run() -> void:
 	# puts it on the wrong side of the screen.
 	var gb: Array = SM.galactic_basis()
 	var old_sol: Vector3 = Vector3.ZERO
-	var new_sol: Vector3 = gx * 300.0
+	var new_sol: Vector3 = gx * jump
 	var behind: String = ""
 	for s: Dictionary in SM.all_stars():
 		var p: Vector3 = s["pos"]

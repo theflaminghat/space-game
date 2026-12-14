@@ -38,7 +38,7 @@ extends SceneTree
 ##
 ## ── What is asserted ──
 ##
-## LOOKUP. After an 8 000 ly drift, a colony at a home-field star 300 ly from the origin keeps its
+## LOOKUP. After an 8 000 ly drift, a colony at a home-field star near the cell's wall keeps its
 ## position and its distance from Sol, and a cluster in the evicted home tile is still a cluster
 ## at its own position.
 ##
@@ -338,12 +338,13 @@ func _run() -> void:
 	var field_pos: Vector3 = Vector3.ZERO
 	for s: Dictionary in SM.all_stars_full():
 		var p: Vector3 = s["pos"]
-		if SM._home_field.has(s) and p.length() > 250.0 and p.length() < 400.0 \
+		# Out towards the home cell's wall, wherever that is for this galaxy.
+		if SM._home_field.has(s) and p.length() > 0.6 * SM.sol_cell_reach_ly() \
 				and not g.star_factions.has(str(s["name"])):
 			field = str(s["name"])
 			field_pos = p
 			break
-	check(field != "", "found a home-field star 300 ly out")
+	check(field != "", "found a home-field star towards the cell's wall: %.0f ly" % field_pos.length())
 	g._colonize_star(field)
 	var cl_name: String = "Cluster %d:%d-001" % [home_t.x, home_t.y]
 	var cl_pos: Vector3 = g._star_pos(cl_name)
@@ -397,7 +398,12 @@ func _run() -> void:
 			"a star %d ly from Sol is still a world worth a probe" % int(bp.distance_to(drift)))
 		g._regions = {}
 
-	# A civilisation star we already hold stays ours; the one beside it is registered.
+	# A civilisation star we already hold stays ours; the one beside it is registered.  The
+	# telescopes are given a reach of their own first: the floor is the home cell's reach, and at
+	# a couple of hundred light-years the sky around a drifted Sol holds less than one
+	# civilisation on average.
+	SM.set_observation_range(450.0)
+	SM.set_sky_frame(drift, float(g.year))
 	var civ_here: Array = []
 	for s: Dictionary in SM.all_stars():
 		if bool(s.get("civ", false)) and not g.star_factions.has(str(s["name"])) \

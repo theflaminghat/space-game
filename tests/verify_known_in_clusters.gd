@@ -9,7 +9,7 @@ extends SceneTree
 ## whole catalogue unfiltered, so from the first year they were the only stars resolved anywhere
 ## past the home cell, standing alone among clusters drawn as points.  The landmarks were drawn wherever the zoom band allowed, whatever
 ## the patch held: Omega Centauri, 47 Tucanae and M13 are in the halo, above and below the slab
-## the clusters fill, and the Eagle, the Double Cluster and Carina are in tiles the patch has not
+## the clusters fill, and the Eagle, the Double Cluster and Carina were in tiles the patch had not
 ## loaded, so all six stood in empty space past the edge of the clusters on the map.
 ##
 ## ── What is checked ──
@@ -20,10 +20,11 @@ extends SceneTree
 ## LOADING. Sol moved beside Rigel resolves Rigel and not Deneb; back home, Rigel goes.  The patch
 ## moved off the home tile takes the home cluster's stars and its landmarks with it, and they come
 ## back with it.
-## LANDMARKS. Each is tied to the nearest loaded seed when it lies in a loaded tile inside the
-## slab, and to nothing otherwise.  The six with nothing (the halo globulars, and the Eagle, the
-## Double Cluster and Carina, in tiles the patch has not loaded) have no alpha at any zoom and a
-## right-click on one does not frame on it; one with a cluster is drawn and can be framed on.
+## LANDMARKS. Each is tied to the nearest seed in the shell when it lies inside the shell and the
+## slab, and to nothing otherwise.  The eight with nothing (the halo globulars, and the Lagoon, the
+## Rosette, the Eagle, the Double Cluster and Carina, beyond the shell's 3 000 ly) have no alpha at
+## any zoom and a right-click on one does not frame on it; one with a cluster is drawn and can be
+## framed on.
 ## GAME. A probe surveying beside Deneb finds it.  Seeding neighbours never settles a star beyond
 ## the home cluster, even when asked for more polities than the home cluster holds.
 
@@ -138,11 +139,11 @@ func _run() -> void:
 		"a point in the slab above Sol is in a cluster")
 	check(SM.cluster_containing(gz * (half_h + 200.0)).is_empty(),
 		"and one just above the slab is in none")
-	var tiles: Array = SM.loaded_tiles()
 	for m: Dictionary in sm._landmarks:
 		var p: Vector3 = m["pos"]
 		var want: String = ""
-		if absf(p.dot(gz)) <= SM.HEX_HEIGHT_LY * 0.5 and tiles.has(SM.tile_of(p)):
+		if absf(p.dot(gz)) <= SM.HEX_HEIGHT_LY * 0.5 \
+				and p.distance_to(SM.shell_centre()) <= SM.CLUSTER_SHELL_LY:
 			var bd: float = INF
 			for c: Dictionary in SM.star_clusters():
 				var d: float = (c["pos"] as Vector3).distance_to(p)
@@ -151,9 +152,9 @@ func _run() -> void:
 					want = str(c["name"])
 		check(str(m["cluster"]) == want, "%s belongs to '%s': '%s'" % [m["name"], want, m["cluster"]])
 	var none: Array = ["47 Tucanae", "Omega Centauri", "M13 (Hercules)",
+		"Lagoon Nebula (M8)", "Rosette Nebula",
 		"Eagle Nebula (M16)", "Double Cluster", "Carina Nebula"]
-	var some: Array = ["Hyades", "Pleiades (M45)", "Beehive (M44)", "Orion Nebula (M42)",
-		"Lagoon Nebula (M8)", "Rosette Nebula"]
+	var some: Array = ["Hyades", "Pleiades (M45)", "Beehive (M44)", "Orion Nebula (M42)"]
 	for nm: String in some:
 		check(str(_landmark(sm, nm).get("cluster", "")) != "", "%s is in a loaded cluster" % nm)
 	var zooms: Array = [20.0, 8.0, 4.0, 2.0, 1.0, 0.7, 0.4]

@@ -26,7 +26,9 @@ func _run() -> void:
 	for s in home:
 		if bool(s.get("chunked", false)): chunked_at_home += 1
 	print("at home: %d stars resolved, %d of them generated" % [home.size(), chunked_at_home])
-	check(home.size() > 5000, "the original field is intact: %d" % home.size())
+	# The home cell's real stars: a couple of thousand to six, by how much of the catalogue the
+	# seed's home cell takes in.
+	check(home.size() > SM.STARS.size() + 1500, "the original field is intact: %d" % home.size())
 	check(chunked_at_home == 0, "nothing generated inside the home cell: %d" % chunked_at_home)
 
 	# ── Travel: the sky refills instead of emptying ──

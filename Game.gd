@@ -1544,6 +1544,7 @@ func start_new_game() -> void:
 	# Set before anything asks for a star: _seed_star_factions below is the first thing that does.
 	galaxy_seed = randi()
 	StarMapPanel.set_home_sky(true)      # Sol's cell holds the real stars around the Sun
+	StarMapPanel.set_cluster_count(StarMapPanel.CLUSTER_COUNT)   # today's density, not a save's
 	StarMapPanel.set_galaxy_seed(galaxy_seed)
 	_cluster_index_patch = -1   # a new seed's patch is generated lazily, so force the index to rebuild
 	# A fresh run gets an untouched Sol, back where it began, before anything measures from it.
@@ -8365,6 +8366,7 @@ var _full_index_of: Array = []
 ## Clusters from tiles the streamed patch has since dropped, by tile, for the galaxy seed below.
 var _far_cluster_tiles: Dictionary = {}
 var _far_cluster_seed: int = 0
+var _far_cluster_count: int = 0
 
 ## A cluster in a tile the patch no longer holds, found by its name.
 ##
@@ -8381,9 +8383,12 @@ func _evicted_cluster(star_name: String) -> Dictionary:
 		return {}
 	var t := Vector2i(star_name.substr(8, colon - 8).to_int(),
 		star_name.substr(colon + 1, dash - colon - 1).to_int())
-	if _far_cluster_seed != galaxy_seed:
+	# Keyed on the density as well as the seed: a load can change either, and a tile generated at
+	# the other density is a different list of clusters under the same names.
+	if _far_cluster_seed != galaxy_seed or _far_cluster_count != StarMapPanel.cluster_count():
 		_far_cluster_tiles.clear()
 		_far_cluster_seed = galaxy_seed
+		_far_cluster_count = StarMapPanel.cluster_count()
 	if not _far_cluster_tiles.has(t):
 		_far_cluster_tiles[t] = StarMapPanel.tile_clusters(t)
 	for c: Dictionary in (_far_cluster_tiles[t] as Array):
@@ -13150,6 +13155,7 @@ func save_game(path: String = "") -> bool:
 	data["resources"]          = saved_res
 	data["galaxy_seed"]        = galaxy_seed
 	data["home_sky"]           = "real" if StarMapPanel.home_sky_real() else "procedural"
+	data["cluster_count"]      = StarMapPanel.cluster_count()
 	# Brought up to date first.  The reach is pushed only while the star map is open, so a run
 	# that had not opened it saved the reach it started with, and the load — which does push it —
 	# came back with the reach its telescopes and colonies had earned: saved again, the same run
@@ -13284,6 +13290,10 @@ func load_game(path: String = "") -> bool:
 	# Which stars fill Sol's cell.  A save from before the real sky has no key: its colonies,
 	# contacts and probes are at invented stars, and it keeps them.
 	StarMapPanel.set_home_sky(str(data.get("home_sky", "procedural")) == "real")
+	# How densely the clusters were packed.  A save from before they shrank has no key and keeps
+	# the old density: its clusters, the home cell and the real stars inside that cell are where
+	# its colonies and probes were named.
+	StarMapPanel.set_cluster_count(int(data.get("cluster_count", StarMapPanel.CLUSTER_COUNT_V1)))
 	StarMapPanel.set_galaxy_seed(galaxy_seed)
 	# The star is an autoload and outlives the run that shaped it, so it goes back to a pristine
 	# Sun before the saved one is applied.  Otherwise the last run's lifted total survived the

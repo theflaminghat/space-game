@@ -530,28 +530,59 @@ policy loader copies only keys that still exist, which is how the retired space 
 
 ### The cluster shell is streamed
 
-Clusters used to be one hexagonal tile's worth, generated once, with nothing at all beyond the
-tile wall. They are now generated **per tile**, deterministically from the galaxy seed and the
-tile's own axial coordinates, and the loaded **patch** is Sol's tile plus the six bordering it.
-The patch follows Sol: `Game` calls `StarMapPanel.set_cluster_origin(SolarSystem.sol_position())`
-from `_run_star_thrust()`, and when the Shkadov thruster carries the star over a tile border the
-three tiles that stop bordering are evicted and three new ones are generated. A tile regenerates
-identically if it is ever entered again, so leaving and returning is free of consequence.
+Clusters are generated **per tile**, deterministically from the galaxy seed and the tile's own
+axial coordinates. The loaded **shell** is a sphere of `CLUSTER_SHELL_LY` (3 000 ly: half the
+slab, the largest sphere the disc holds) about the seed of the cluster Sol is in, cut from the
+tiles it reaches (`_ensure_shell`). It used to be every cluster in Sol's tile and the six
+bordering it, which drew as a rounded hexagon from above and a slab edge-on, 4 300–5 600 ly
+across the plane and 3 000 out of it.
+
+The shell follows Sol: `Game` calls `StarMapPanel.set_cluster_origin(SolarSystem.sol_position())`
+from `_run_star_thrust()`, and when the Shkadov thruster carries the star into another cluster
+the sphere re-centres on that cluster's seed. The tiles held are those within
+`CLUSTER_SHELL_LY + SHELL_SLACK_LY` of Sol (`tiles_within()`; the slack covers the seed not being
+Sol); the rest are evicted, and a tile regenerates identically if it is ever reached again, so
+leaving and returning is free of consequence. The list is cut from the reached tiles in sorted
+order, so it is a function of the centre alone. Carried out of the disc, Sol has an empty shell
+and no focus, and that empty shell is not rebuilt tick after tick.
+
+**The clusters are smaller.** `CLUSTER_COUNT` is 5 400 seeds a tile, 4.5× the 1 200 the patch
+had, which puts the same ~8 300 clusters in the sphere that the patch held: each owns 1/4.5 of
+the volume and is 0.6× as wide, and the home cell reaches 210–245 ly where it reached 340–390.
+Every tile the sphere touches is generated whole — a tile is one random sequence, and stopping it
+at the sphere would make what is kept depend on where Sol is — so a cold shell is seven tiles,
+38 000 seeds, for the 8 300 kept.
+
+**A save keeps its density.** `"cluster_count"` is saved, and a save without it loads at
+`CLUSTER_COUNT_V1` (`set_cluster_count`, before `set_galaxy_seed`). Density moves every cluster
+and resizes the home cell, which decides which real stars are home ground, so an old save at the
+new density would find its colonies and probes named after places that had moved or gone.
+`verify_cluster_density` pins positions the old generator gave. Game's cache of clusters found by
+name beyond the shell (`_far_cluster_tiles`) is keyed on the density as well as the seed.
 
 `tile_of()` / `tile_center()` / `tile_neighbours()` live in `StarMapPanel` and `Game` delegates
 to them, so the cluster shell and the statistical region grid cannot drift out of alignment —
 the test checks them against `Game._region_id()` across the grid.
 
 **Two tiers of detail.** Only Sol's own cell and the cells bordering it are carved into exact
-polyhedra; the rest of the patch is drawn as batched points. That is not cosmetic — carving the
+polyhedra; the rest of the shell is drawn as batched points. That is not cosmetic — carving the
 whole patch measured **9.8 s per border crossing**, against 129 ms for the focus. The bordering
 set is free to compute: `_carve_cell` already reports which rivals actually bound a cell, and
 those *are* the Voronoi neighbours.
 
 **The hot path is one distance test.** `set_cluster_origin()` runs on every tick the thruster
 moves. Inside `_focus_safe_r` — half the distance from Sol's seed to its nearest rival — nothing
-can have changed, so it returns immediately. The full check is 16 800 distances plus a re-carve
-and measured 121 ms; it would otherwise have been paid every frame.
+can have changed, so it returns immediately. Past it, the full check is 8 300 distances, and a
+crossing re-centres the shell and re-carves the focus: 44 ms, which would otherwise have been
+paid every frame.
+
+**The focus is carved against the seeds near it.** `_carve_local` hands the carve only the seeds
+within `CARVE_LOCAL_SPACINGS` (6) mean spacings of Sol's seed, about 900 of the 8 300. That is
+exact, not an approximation: a rival's bisector lies half way to it, so once a cell reaches R
+from its seed no seed further than 2R can cut it, and a cell that does not fit inside the near
+set with that margin is carved against the whole shell instead. Carving every focus cell against
+the whole shell was 100 ms of each crossing. `verify_cluster_streaming` compares every focus
+cell with a full carve.
 
 **Cluster names are tile-addressed** (`"Cluster -8:4-042"`). A bare running index means nothing
 once more than one tile exists, and the name is what saves bind to. The old `"Cluster C-042"`
@@ -585,13 +616,17 @@ dictionaries.
 
 **Tiles are generated in parallel.** `_generate_tile()` is a pure function of the tile and the
 galaxy seed — its own `RandomNumberGenerator`, constants, and the galactic basis — so the tiles a
-patch is missing go to `WorkerThreadPool` together. The basis is a lazy cache and is warmed on
+shell is missing go to `WorkerThreadPool` together, as a **high-priority** group: a low-priority
+group gets about a third of the pool, which ran seven tiles three at a time (388 ms against 229).
+The sampler's neighbour test is a flat grid of separation-sized cells, threaded as linked lists
+through packed arrays; a dictionary of `Vector3i` buckets, which copied a bucket on every insert,
+was half of a tile's 260 ms. The darts kept are exactly the same either way. The basis is a lazy cache and is warmed on
 the main thread first, which is the one piece of shared state a worker reads.
 `verify_tile_threads` pins the whole claim: five cold parallel builds, one of them with the basis
 cache deliberately emptied, each compared cluster-for-cluster **in order** against a serial build.
-Order matters as much as content — the index into the patch is identity for the focus set, and
+Order matters as much as content — the index into the shell is identity for the focus set, and
 names are what saves and the star map's selection bind to (the selection is re-found by name
-whenever the catalogue or the patch is rebuilt).
+whenever the catalogue or the shell is rebuilt).
 
 **The sampler was jamming.** Seeds are placed by random sequential adsorption with a minimum
 separation of `CLUSTER_SEP_FRAC` × the mean spacing, and at 0.86 that sat near the jamming limit:
@@ -607,13 +642,14 @@ tenth of the load, and the home cell that `in_sol_cell()` filters the catalogue 
 have had to be re-derived as tiles arrived.
 
 `CLUSTER_COUNT` (seeds per tile) is the knob for cluster size, and its cost is scene load, since
-the patch is seven tiles rather than one — now a far cheaper knob to turn than the 1200 → 3.5 s,
-1600 → 4.3 s, 2400 → 5.6 s it measured before the two changes above.
+the shell is built from seven whole tiles: at 5 400 a cold shell builds in about 280 ms (230 of it
+generation), against 186 ms for the 1 200-seed patch. Turning it also needs a new
+`CLUSTER_COUNT_V1`-style key so saves keep the density they were made at.
 
 ### What the star map draws, and when
 
-`StarMapPanel._draw()` is the most expensive frame in the game: about 8 400 clusters and 6 000
-stars, and it redraws **continuously while the simulation runs**, because `Game` pushes mission
+`StarMapPanel._draw()` is the most expensive frame in the game: about 8 300 clusters and several
+thousand stars, and it redraws **continuously while the simulation runs**, because `Game` pushes mission
 progress and the energy readout every simulated day with the map open and each push queues a
 redraw. Three things keep it affordable, and all three are easy to undo by accident.
 
@@ -656,7 +692,7 @@ Two things the cache depends on and would silently break without:
 
 - `_focus_version` is bumped by `_build_cluster_cells()`, **not** derived from
   `_patch_version` — crossing a cluster border inside one tile recarves the focus set without
-  changing the patch, and the focus set is exactly what decides who gets a glyph.
+  changing the shell, and the focus set is exactly what decides who gets a glyph.
 - Colonisation reaches the cache as `_colonized.size()`. The colour of a settled cluster is baked
   into the point cloud, and a count is the only O(1) way to notice it changed. The glyph tier
   re-derives its colours every frame, so the neighbourhood the player is actually reading is
@@ -1403,8 +1439,8 @@ Three sources, assembled by `StarMapPanel.all_stars()`:
    stand alone among clusters drawn as points (`_resolved_at()`). They stay in `all_stars_full()`
    for name lookups, and a probe's local survey weighs them, but civilisations are not seeded at
    them.
-2. The home-cell field (`_home_field`) — the stars inside Sol's Voronoi cell (reach ≈ 330–425 ly
-   across seeds), built once per galaxy. **Untouched by the chunk generator**: a run in progress
+2. The home-cell field (`_home_field`) — the stars inside Sol's Voronoi cell (reach ≈ 210–245 ly
+   across seeds at today's density, 340–390 at a save's old one), built once per galaxy. **Untouched by the chunk generator**: a run in progress
    has colonies and contacts there. In a new game they are **real** (below); a save from before
    that has no `home_sky` key and keeps its 6,000 procedural stars, the ones its colonies were
    named in.
@@ -1429,23 +1465,25 @@ tables, so its `.import` says `importer="keep"`. The script:
 
 `StarMapPanel._real_home_stars()` keeps the rows inside the cell whose need is at most
 `PROC_STAR_COUNT` over the cell's volume, the density the invented field had, so the map is no
-busier than before (about 6,000 stars) and keeps the brightest of each shell. HYG is
-brightness-limited: near the Sun it is thinned hard, and past ~300 ly it is thinner than that
-density, so the cell's far edge is sparser than the invented field was. Stars with a proper name
+busier than the invented field and keeps the brightest of each shell. HYG is brightness-limited,
+and since the clusters shrank the cell is small enough that it holds fewer rows than that density
+asks for: a new game charts 2 800–3 800 stars, nearly every HYG star in the cell, where the
+larger cell of an old save charted about 6,000. Stars with a proper name
 and everything within `CATALOGUE_COMPLETE_LY` are always kept. Which stars count as home ground
 follows the seed's cell; the stars themselves are the same in every run. `set_home_sky()` switches
 the field (Game calls it before `set_galaxy_seed`, from a new game or the save's `home_sky`), and
 `spectral_color()` colours it by letter.
 
-The home cell's stars, real and procedural, are listed only while the patch holds the home tile:
-a Shkadov drift that evicts it takes them off the map with the cluster they belong to.
+The home cell's stars, real and procedural, are listed only while the shell holds the home
+cluster: a Shkadov drift that carries the shell off it takes them off the map with the cluster
+they belong to.
 
 **Landmarks** (the named nebulae and star clusters) follow the same rule at cluster scale. Each is
-tied to the loaded cluster whose territory holds it (`cluster_containing()`: the nearest loaded
-seed, in a loaded tile, inside the slab), re-found whenever the patch changes, and drawn and
-picked only while it has one (`_landmark_alpha()`). The halo globulars (Omega Centauri, 47 Tucanae,
-M13) are outside the slab and never drawn; the Eagle, the Double Cluster and Carina appear only
-once the patch reaches their tiles.
+tied to the loaded cluster whose territory holds it (`cluster_containing()`: the nearest seed in
+the shell, for a point inside the shell and the slab), re-found whenever the shell changes, and
+drawn and picked only while it has one (`_landmark_alpha()`). The halo globulars (Omega Centauri,
+47 Tucanae, M13) are outside the slab and never drawn; the Lagoon (4 100 ly), the Rosette, the
+Eagle, the Double Cluster and Carina appear only once the shell reaches them.
 
 **Chunked generation** cuts space into fixed 100 ly cubes in *absolute* coordinates; a cube's
 contents are a pure function of (galaxy seed, cube index). A cube therefore generates identically
@@ -1918,7 +1956,7 @@ Four things make it affordable at tens of thousands of colonies, each of which w
   launch, no launch to produce an arrival. A permanent dead stop.
 - A lineage with no uncolonised **star** in reach is **retired** from `_vn_seeds`, so the settled
   interior is not re-searched forever. *Stars*, not targets: a cluster is reachable at any
-  distance and the streamed patch always holds an uncolonised one somewhere, so counting cluster
+  distance and the streamed shell always holds an uncolonised one somewhere, so counting cluster
   probes meant no lineage could ever be enclosed and this path was dead. A lineage whose only
   remaining target is a cluster still sends to it and then sleeps — the probe that lands founds a
   lineage of its own, out where the frontier now is. `_vn_replicate` returns the number of probes
@@ -2011,7 +2049,7 @@ the wrong alternative: at 4 000 colonies that compare is **0.33 ms** and the reb
 is **37 ms**.
 
 **The push itself is a full rebuild.** `refresh_star_map()` duplicates the whole colony roster,
-walks every cluster in the patch and rebuilds the faction map. None of that is what makes a
+walks every cluster in the shell and rebuilds the faction map. None of that is what makes a
 flight move — each track carries its own window and the panel places it from `_flight_year`,
 which its own `_process` advances every frame. So it is throttled to `UI_REFRESH_SEC` like the
 panel refresh beside it, with a **separate** accumulator so a star-map rebuild and a BuildPanel
@@ -2047,7 +2085,7 @@ selected star alone, so the map is sent `_selected_colony_intel()` — the selec
 nothing — on each refresh and from `_on_star_selected_info()` the moment the selection moves.
 
 **Stars do not move, so neither do their region tiles.** `_refresh_tile_presence()` keeps each
-colony star's tile (`_star_region_id`) and each patch cluster's (`_ensure_cluster_regions`, redone
+colony star's tile (`_star_region_id`) and each shell cluster's (`_ensure_cluster_regions`, redone
 with `patch_version`), and visits only the clusters with a share.
 
 **A colony's reach changes rarely.** It moves when the colony is founded, when Sol moves and once
@@ -2758,7 +2796,7 @@ never sent. Nothing was leaving it; two things were being drawn or announced as 
 
 **The probes were the swarm.** Each flight records the colony it left (`origin`), and the map drew
 its track from there — when `_target_pos` could place that colony. It can place only the stars it
-resolves around Sol and the clusters in its patch, and a frontier colony hundreds of light-years
+resolves around Sol and the clusters in its shell, and a frontier colony hundreds of light-years
 out is neither, so the track fell back to Sol's position. The swarm's frontier sends mostly to the
 clusters beyond it, which the map *can* place, so the late game drew thousands of lines from the
 Sun to the far clusters. `_vn_launch` now records where it left from as well (`origin_pos`, three

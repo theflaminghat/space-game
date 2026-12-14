@@ -1,16 +1,16 @@
 extends SceneTree
 
-## The cluster tiles of a patch are generated on worker threads, and must come out EXACTLY what
-## generating them one after another gives.
+## The cluster tiles under the shell are generated on worker threads, and must come out EXACTLY
+## what generating them one after another gives.
 ##
-## A patch is seven tiles and each is a rejection-sampling run, so a cold patch was a second of
+## The shell reaches seven tiles and each is a rejection-sampling run, so a cold shell was a second of
 ## wall time on the thread that also has to draw the first frame — a third of the scene load, and
 ## paid again at every tile border the Shkadov thruster crosses.  _generate_tile is a pure
 ## function of the tile and the galaxy seed, which is what makes it safe to run seven at once.
 ##
 ## "Pure" is the whole claim, so it is the whole test.  A generator that were only MOSTLY
 ## deterministic would be far worse than a slow one: cluster names are what saves bind to, and
-## the INDEX into the patch is identity for the focus set and the selection, so a tile landing in
+## the INDEX into the shell is identity for the focus set and the selection, so a tile landing in
 ## a different order or a seed landing in a different place would move a player's colonies.
 ##
 ## The lazy galactic-basis cache is the one piece of shared state the workers read, and it is
@@ -26,7 +26,13 @@ func check(ok: bool, msg: String) -> void:
 func _initialize() -> void:
 	_run.call_deferred()
 
-## Every field of every cluster, in patch order, as one comparable value.
+## Every field of every cluster, in shell order, as one comparable value.
+
+## Build the shell about Sol again, from whatever the tile cache holds.
+func _rebuild(SM) -> void:
+	SM._shell_built = false
+	SM._ensure_shell(SM._sol_focus)
+
 func _fingerprint(clusters: Array) -> Array:
 	var out: Array = []
 	for c: Dictionary in clusters:
@@ -41,7 +47,7 @@ func _run() -> void:
 	var g: Node = current_scene
 	var SM = g.sidebar.star_map
 	var tiles: Array = (SM.loaded_tiles() as Array).duplicate()
-	check(tiles.size() == 7, "the patch is seven tiles: %d" % tiles.size())
+	check(tiles.size() == 7, "the shell reaches seven tiles: %d" % tiles.size())
 	check(SM.CLUSTER_COUNT > 100, "and each holds a roster worth threading: %d" % SM.CLUSTER_COUNT)
 
 	# ── The reference: every tile, one after another, on this thread ──
@@ -49,8 +55,8 @@ func _run() -> void:
 	# Built as a whole PATCH and not as seven loose tiles, because _build_cluster_cells writes
 	# the true carved volume back over the estimate for the cells it carves — and it writes it
 	# into the tile cache's own dictionaries.  A reference taken straight from _generate_tile
-	# would therefore differ from any patch by exactly those cells, which says nothing about
-	# threading.  Pre-filling the cache makes _ensure_patch take its serial path: there is
+	# would therefore differ from any shell by exactly those cells, which says nothing about
+	# threading.  Pre-filling the cache makes _hold_tiles take its serial path: there is
 	# nothing left for it to generate, so the pool is never used.
 	var serial: Dictionary = {}
 	for t: Vector2i in tiles:
@@ -65,52 +71,48 @@ func _run() -> void:
 	SM._tile_cache.clear()
 	for t: Vector2i in tiles:
 		SM._tile_cache[t] = serial[t]
-	SM._loaded_centre = Vector2i(0x7FFFFFFF, 0x7FFFFFFF)
-	SM._ensure_patch(tiles[0] as Vector2i)
-	var serial_patch: Array = SM.star_clusters()
-	check(serial_patch.size() > 7 * 100, "there is a patch to compare: %d" % serial_patch.size())
-	var want: Array = _fingerprint(serial_patch)
+	_rebuild(SM)
+	var serial_shell: Array = SM.star_clusters()
+	check(serial_shell.size() > 7 * 100, "there is a shell to compare: %d" % serial_shell.size())
+	var want: Array = _fingerprint(serial_shell)
 
-	# ── The threaded patch, five times over ──
+	# ── The threaded shell, five times over ──
 	# Repeated because a race does not have to fire: five cold builds of seven tiles is
 	# thirty-five chances for one to land out of order or read a half-written basis.
 	for round_i in range(5):
 		SM._tile_cache.clear()
-		SM._loaded_centre = Vector2i(0x7FFFFFFF, 0x7FFFFFFF)
 		if round_i == 2:
 			# The adversarial round: the galactic basis cache cold, so the warm-up in
-			# _ensure_patch is the only thing standing between seven workers and a race on it.
+			# _hold_tiles is the only thing standing between seven workers and a race on it.
 			SM._basis_cache.clear()
-		SM._ensure_patch(tiles[0] as Vector2i)
+		_rebuild(SM)
 		var got: Array = SM.star_clusters()
 		check((SM.loaded_tiles() as Array) == tiles,
-			"round %d: the patch holds the same tiles" % round_i)
-		check(got.size() == serial_patch.size(),
+			"round %d: the shell holds the same tiles" % round_i)
+		check(got.size() == serial_shell.size(),
 			"round %d: and the same number of clusters: %d vs %d" % [
-				round_i, got.size(), serial_patch.size()])
+				round_i, got.size(), serial_shell.size()])
 		check(_fingerprint(got) == want,
 			"round %d: threaded == serial, cluster for cluster, in order" % round_i)
 
 	# ── A tile already in the cache is not regenerated ──
-	# The parallel path only covers tiles the patch is MISSING; crossing a border reuses the
+	# The parallel path only covers tiles the shell is MISSING; crossing a border reuses the
 	# three that still border, and reusing them must not disturb the order either.
 	var before: Array = _fingerprint(SM.star_clusters())
-	SM._loaded_centre = Vector2i(0x7FFFFFFF, 0x7FFFFFFF)
-	SM._ensure_patch(tiles[0] as Vector2i)
+	_rebuild(SM)
 	check(_fingerprint(SM.star_clusters()) == before,
-		"a patch rebuilt entirely from cache is unchanged")
+		"a shell rebuilt entirely from cache is unchanged")
 
 	# One missing tile takes the single-tile path rather than the pool, which is a different
 	# branch (want.size() > 1) and has to agree too.
 	SM._tile_cache.erase(tiles[3])
-	SM._loaded_centre = Vector2i(0x7FFFFFFF, 0x7FFFFFFF)
-	SM._ensure_patch(tiles[0] as Vector2i)
+	_rebuild(SM)
 	check(_fingerprint(SM.star_clusters()) == want,
-		"and so does a patch with exactly one tile to regenerate")
+		"and so does a shell with exactly one tile to regenerate")
 
 	# ── The home cluster is still the first entry of the home tile ──
 	# It is seeded at the origin ahead of the dart thrower, and the focus carve finds it by
-	# scanning for is_home — but the patch order is what _focus_index means.
+	# scanning for is_home — but the shell order is what _focus_index means.
 	var home_at: int = -1
 	var homes: int = 0
 	var all_: Array = SM.star_clusters()
@@ -119,7 +121,7 @@ func _run() -> void:
 			homes += 1
 			if home_at < 0:
 				home_at = i
-	check(homes == 1, "exactly one home cluster in the patch: %d" % homes)
+	check(homes == 1, "exactly one home cluster in the shell: %d" % homes)
 	check(SM.sol_cluster_index() >= 0, "and Sol is inside one of them")
 
 	# ── The separation the sampler was asked for is actually delivered ──

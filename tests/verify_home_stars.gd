@@ -13,13 +13,14 @@ extends SceneTree
 ## THE FILE. It loads, tens of thousands of rows, as a file Godot keeps as it is rather than
 ## importing it as a translation table.
 ## A NEW GAME's home field is the real sky: no invented names, every star inside the home cell,
-## about as many as the invented field had, the names unique across the whole catalogue, and each
+## a full sky no more crowded than the invented field, the names unique across the whole catalogue, and each
 ## star in its spectral letter's colour (the hot ones and white dwarfs blue-white).
 ## The nearest stars the curated list does not have are there (UV Ceti, 61 Cygni B, Sirius B),
 ## where the catalogue puts them; the ones it does have are not there twice.
 ## THINNING keeps the brightest: every row the cell holds but the map leaves out needs more
 ## density than any star it draws, and is on average lighter (dimmer) than the ones drawn; named
-## stars and everything within 20 ly are always drawn.
+## stars and everything within 20 ly are always drawn.  Checked at a save's old cluster density:
+## today's home cell is small enough that the catalogue does not fill it, and nothing is thinned.
 ## EVOLUTION. Each star is where its spectrum says: white dwarfs are white dwarfs and nothing
 ## else is a remnant, no star is caught in a planetary nebula or past its supernova, and the
 ## giants in the catalogue are giants.
@@ -66,8 +67,8 @@ func _run() -> void:
 		if not SM.in_sol_cell(p, p.length()):
 			outside += 1
 	check(outside == 0, "every one of them inside the home cell: %d outside" % outside)
-	check(field.size() > SM.PROC_STAR_COUNT * 0.7 and field.size() < SM.PROC_STAR_COUNT * 1.3,
-		"about as many as the invented field had: %d" % field.size())
+	check(field.size() > 1500 and field.size() < SM.PROC_STAR_COUNT * 1.3,
+		"a full sky, and no more crowded than the invented field: %d" % field.size())
 	var seen: Dictionary = {}
 	var dup: Array = []
 	for s: Dictionary in SM.all_stars_full():
@@ -108,6 +109,13 @@ func _run() -> void:
 	check(SM.spectral_color("M") == curated["Proxima Centauri"]["color"], "M as Proxima is")
 
 	# ── Thinning keeps the brightest ──
+	# In a save's old, larger home cell, where the catalogue holds more than the map draws.
+	SM.set_cluster_count(SM.CLUSTER_COUNT_V1)
+	SM.set_galaxy_seed(g.galaxy_seed)
+	SM.all_stars_full()
+	var thin: Dictionary = {}
+	for s: Dictionary in SM._home_field:
+		thin[str(s["name"])] = true
 	var density: float = float(SM.PROC_STAR_COUNT) / SM._home_volume
 	var drawn_need: float = 0.0
 	var left_need: float = INF
@@ -119,7 +127,7 @@ func _run() -> void:
 		var r: float = p.length()
 		if r > SM._sol_cell_r_out or not SM.in_sol_cell(p, r):
 			continue
-		var drawn: bool = by_name.has(str(row[0]))
+		var drawn: bool = thin.has(str(row[0]))
 		if bool(row[6]):
 			if not drawn:
 				always_left += 1
@@ -135,7 +143,7 @@ func _run() -> void:
 	# Two exoplanet hosts with IAU names, 46 and 50 ly out: too dim for their shells' cut, drawn
 	# because they are named.
 	for host: String in ["Helvetios", "Chalawan"]:
-		check(by_name.has(host), "%s is drawn for its name" % host)
+		check(thin.has(host), "%s is drawn for its name" % host)
 	check(drawn_need <= density and left_need > density,
 		"what is left out needs more density than anything drawn: drawn up to %s, left from %s, cell %s" % [drawn_need, left_need, density])
 	# Mass stands in for brightness, which the file does not carry: the stars drawn are the
@@ -143,6 +151,11 @@ func _run() -> void:
 	var md: float = mass_drawn[0] / maxf(mass_drawn[1], 1)
 	var ml: float = mass_left[0] / maxf(mass_left[1], 1)
 	check(mass_left[1] > 0 and md > ml * 1.2, "the brightest are the ones drawn: %.2f M☉ drawn against %.2f left out" % [md, ml])
+	SM.set_cluster_count(SM.CLUSTER_COUNT)
+	SM.set_galaxy_seed(g.galaxy_seed)
+	SM.all_stars_full()
+	check(_field_names(SM) == names, "back at today's density, the same field: %d" % SM._home_field.size())
+	field = SM._home_field                 # the old array was cleared in place along with the galaxy
 
 	# ── Evolution ──
 	var wrong: Array = []
@@ -159,12 +172,19 @@ func _run() -> void:
 			giants += 1
 	check(wrong.is_empty(), "every star in the phase its spectrum says: %s" % str(wrong.slice(0, 5)))
 	check(giants > 100, "the catalogue's giants are giants: %d" % giants)
+	# Read off the catalogue rather than the field: whether these lie inside the home cell
+	# depends on the galaxy seed, and Canopus, 310 ly out, never does any more.
+	var row_of: Dictionary = {}
+	for row: Array in rows:
+		row_of[str(row[0])] = row
 	# Dubhe's catalogued type is its companion's F dwarf; the star the light comes from is a K giant.
-	check(by_name.has("Dubhe") and str(by_name["Dubhe"]["spectral"]) == "K",
-		"Dubhe is a K star, not its companion's F: %s" % str(by_name.get("Dubhe", {}).get("spectral", "-")))
+	check(row_of.has("Dubhe") and str(row_of["Dubhe"][2]) == "K",
+		"Dubhe is a K star, not its companion's F: %s" % str((row_of.get("Dubhe", ["", 0, "-"]) as Array)[2]))
 	for named: String in ["Dubhe", "Canopus", "Achernar"]:
-		if by_name.has(named):
-			var st: Dictionary = SE.state(float(by_name[named]["mass"]), float(by_name[named]["age"]) * 1.0e9, by_name[named]["color"])
+		var row: Array = row_of.get(named, [])
+		check(not row.is_empty(), "%s is in the catalogue" % named)
+		if not row.is_empty():
+			var st: Dictionary = SE.state(float(row[3]), float(row[4]) * 1.0e9, SM.spectral_color(str(row[2])))
 			var want: String = "Main sequence" if named == "Achernar" else ("Supergiant" if named == "Canopus" else "Red giant")
 			check(str(st["phase"]) == want, "%s is a %s: %s" % [named, want, st["phase"]])
 
