@@ -504,8 +504,8 @@ func _orbit_path_points(segments: int) -> PackedVector3Array:
 	return pts
 
 ## The blur rings are drawn after every other translucent thing (orbit lines, the corona, lanes):
-## first a pass that only writes depth, then the coloured pass, which therefore lands only on the
-## nearest ring surface at each pixel.
+## first a pass that only writes depth, and only for closed rings, then the coloured pass, so
+## nothing behind a closed ring is drawn and every crossing of the others is.
 const BLUR_DEPTH_PRIORITY: int = 100
 
 ## Build a translucent tube swept along the orbit — the planet smeared into a ring
@@ -1070,16 +1070,17 @@ static func _blur_color_material(in_shade: bool) -> ShaderMaterial:
 		SwarmShade.track(mat)
 	return mat
 
-## The pass ahead of it: nothing but depth, from the same faces.  Every ring's runs before any
-## ring's colour (BLUR_DEPTH_PRIORITY), so a colour fragment behind the nearest ring surface fails
-## the depth test, and one on it passes (the test is "as near or nearer").
-static func _blur_depth_material(color_pass: Material) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode    = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency    = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color    = Color(0.0, 0.0, 0.0, 0.0)
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
-	mat.cull_mode       = BaseMaterial3D.CULL_BACK
+## The pass ahead of it: nothing but depth, from the same faces, and only where the ring is closed
+## (blur_depth.gdshader).  Every ring's runs before any ring's colour (BLUR_DEPTH_PRIORITY), so a
+## colour fragment behind a closed ring fails the depth test, and one on it passes (the test is "as
+## near or nearer").  A ring that lets light through writes none, so every ring a line of sight
+## crosses short of a closed one is drawn, and each darkens what is behind it by its own share:
+## crossing rings are as dark as they are together, not as the nearest one is.
+const BLUR_DEPTH_SHADER: Shader = preload("res://blur_depth.gdshader")
+
+static func _blur_depth_material(color_pass: Material) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader          = BLUR_DEPTH_SHADER
 	mat.render_priority = BLUR_DEPTH_PRIORITY
 	mat.next_pass       = color_pass
 	return mat

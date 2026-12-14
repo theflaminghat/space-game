@@ -235,7 +235,7 @@ func _run() -> void:
 	var sun_f: float = planets._sun_visual_mult()
 	var ring0: MeshInstance3D = planets._swarm_lane_ring(0, sun_f)
 	check(is_equal_approx(P.blur_coverage(ring0), 1.0), "a closed lane's ring hides everything: %.3f" % P.blur_coverage(ring0))
-	var col0: ShaderMaterial = (ring0.material_override as StandardMaterial3D).next_pass as ShaderMaterial
+	var col0: ShaderMaterial = (ring0.material_override as ShaderMaterial).next_pass as ShaderMaterial
 	check(col0 != null and not bool(col0.get_shader_parameter("in_swarm_shade")),
 		"and is not in the shade it casts")
 	var rc: PackedColorArray = ring0.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
@@ -299,7 +299,7 @@ func _run() -> void:
 	var saturn: Node = planets.get_node("saturn")
 	if saturn._rings != null:
 		tracked.append(["saturn's rings", (saturn._rings.mesh as ArrayMesh).surface_get_material(0)])
-	tracked.append(["the planets' blur rings", (P.blur_ring_material(true) as StandardMaterial3D).next_pass])
+	tracked.append(["the planets' blur rings", (P.blur_ring_material(true) as ShaderMaterial).next_pass])
 	for b: Node in planets.get_children():
 		if b.get_script() == load("res://asteroid_belt.gd") and not (b._multimeshes as Array).is_empty():
 			for c: Node in b.find_children("*", "MultiMeshInstance3D", true, false):

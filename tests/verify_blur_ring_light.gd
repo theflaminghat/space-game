@@ -25,9 +25,13 @@ extends SceneTree
 ##   half whose normals point at it, and is the half the lamps light.
 ##   ONE SURFACE. Every triangle is wound with its front outward (Godot's fronts run clockwise:
 ##   the winding's cross product points into the surface), and both passes cull back faces.
-##   NEAREST ONLY. Ahead of the colour pass is a depth-only pass — writes depth, adds no colour —
-##   at a lower priority than the colour pass, so every ring's depth is down before any ring's
-##   colour. No other material in the scene sorts at or after it, so nothing else is hidden by it.
+##   NOTHING BEHIND A CLOSED RING, EVERY CROSSING OF THE REST. Ahead of the colour pass is a
+##   depth-only pass — writes depth, adds no colour — at a lower priority than the colour pass, so
+##   every ring's depth is down before any ring's colour; and it writes only where the ring is
+##   closed (its coverage, ALPHA's start, is 1), while the colour pass writes none.  So a closed
+##   ring hides what is behind it, and rings that let light through stack: each crossing takes its
+##   own share, rather than the nearest hiding the rest.  No other material in the scene sorts at
+##   or after it, so nothing else is hidden by it.
 ##   HOW MUCH. The ring hides what the planet takes up of its orbit, a few thousandths
 ##   (Planet.tube_coverage): the node's transparency, kept by the shader rather than overwritten.
 ##   ITS COLOUR. Every vertex is the planet's own colour, linear: its map's mean, or
@@ -102,7 +106,7 @@ func _run() -> void:
 	for r: MeshInstance3D in rings:
 		var nm: String = str(r.name)
 		var mesh: ArrayMesh = r.mesh as ArrayMesh
-		var depth: StandardMaterial3D = mesh.surface_get_material(0) as StandardMaterial3D
+		var depth: ShaderMaterial = mesh.surface_get_material(0) as ShaderMaterial
 		var color: ShaderMaterial = depth.next_pass as ShaderMaterial if depth != null else null
 		check(depth != null and color != null, "%s: a depth pass and a colour pass" % nm)
 		if depth == null or color == null:
@@ -164,20 +168,26 @@ func _run() -> void:
 				nm, "map" if from_map else "on file", str(want), str(expect)])
 
 		# ── ONE SURFACE ──
-		check(mode.contains("cull_back") and depth.cull_mode == BaseMaterial3D.CULL_BACK,
+		var dcode: String = depth.shader.code if depth.shader != null else ""
+		var dmode: String = _render_mode(dcode)
+		check(mode.contains("cull_back") and dmode.contains("cull_back"),
 			"%s: both passes draw front faces only" % nm)
 
-		# ── NEAREST ONLY ──
-		check(depth.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS,
+		# ── NOTHING BEHIND A CLOSED RING, EVERY CROSSING OF THE REST ──
+		check(depth.shader == P.BLUR_DEPTH_SHADER and dmode.contains("depth_draw_always"),
 			"%s: the first pass writes depth" % nm)
-		check(depth.albedo_color.a == 0.0 and depth.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA,
+		check(dcode.contains("ALPHA = 0.0") and dmode.contains("blend_mix") and dmode.contains("unshaded"),
 			"%s: and adds no colour" % nm)
+		check(dcode.contains("if (ALPHA < 0.999)") and dcode.contains("discard"),
+			"%s: and only where the ring is closed, its coverage being ALPHA's start" % nm)
+		check(mode.contains("depth_draw_never"),
+			"%s: the colour pass writes no depth, so a ring that lets light through hides no other: %s" % [nm, mode])
 		check(depth.render_priority == P.BLUR_DEPTH_PRIORITY
 			and color.render_priority == P.BLUR_DEPTH_PRIORITY + 1,
 			"%s: every depth pass sorts before every colour pass: %d, %d" % [
 				nm, depth.render_priority, color.render_priority])
-		check(not mode.contains("depth_draw_never") and not mode.contains("depth_test_disabled"),
-			"%s: the colour pass is depth-tested" % nm)
+		check(not mode.contains("depth_test_disabled"),
+			"%s: the colour pass is depth-tested, so it lands on a closed ring and not behind one" % nm)
 
 		# ── NORMALS OUT, and the winding with them ──
 		var arrs: Array = mesh.surface_get_arrays(0)

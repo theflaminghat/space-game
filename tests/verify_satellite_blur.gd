@@ -121,10 +121,10 @@ func _same_extent(a: Rect2, b: Rect2) -> bool:
 
 ## The depth pass, then the blur ring shader after it, and something of what is behind hidden.
 func _blur_materials_ok(ring: MeshInstance3D, P: Script) -> bool:
-	var depth: StandardMaterial3D = ring.material_override as StandardMaterial3D
+	var depth: ShaderMaterial = ring.material_override as ShaderMaterial
 	var col: ShaderMaterial = depth.next_pass as ShaderMaterial if depth != null else null
 	return depth != null and col != null \
-		and depth.render_priority == P.BLUR_DEPTH_PRIORITY \
+		and depth.shader == P.BLUR_DEPTH_SHADER and depth.render_priority == P.BLUR_DEPTH_PRIORITY \
 		and col.render_priority == P.BLUR_DEPTH_PRIORITY + 1 \
 		and col.shader == P.BLUR_RING_SHADER \
 		and P.blur_coverage(ring) > 0.0

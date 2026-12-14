@@ -351,11 +351,18 @@ lone moon hid as much as a closed ring of panels. Now (`blur_ring.gdshader`, aft
   planets are, unless it is one of the swarm's own rings.
 - Its faces are wound front-outward and both passes cull back faces, so from beyond an orbit with
   the Sun ahead only the night side shows, and from inside it only the lit side.
-- Two passes per ring: a depth-only one (writes depth, alpha 0) at `BLUR_DEPTH_PRIORITY`, then the
-  colour one at the next priority. Every ring's depth is down before any ring's colour, so the
-  colour lands only on the nearest ring surface at each pixel — one ring hides another, and its own
-  far side, edge-on. Rings sort after every other translucent material for this; nothing else may
-  sort with or after them, or the depth they write would hide it.
+- **Crossings stack; a closed ring hides.** Two passes per ring: a depth-only one
+  (`blur_depth.gdshader`) at `BLUR_DEPTH_PRIORITY`, then the colour one at the next priority, which
+  writes no depth. The depth pass writes only where the ring is closed (its coverage, ALPHA's
+  start, is 1). So nothing behind a closed ring is drawn, other rings included. Every stretch of
+  every other ring a line of sight crosses is drawn, and each lets through 1 − its coverage of
+  what is behind it: two crossing rings of a quarter each leave nine sixteenths. It used to write
+  depth for every ring, which drew only the nearest ring surface at each pixel. A level I ring in
+  front of a closed one then made the pair as translucent as itself, and crossings never darkened.
+  Rings sort after every other translucent material; nothing else may sort with or after them, or
+  the depth closed rings write would hide it. Translucent rings are sorted only as whole objects,
+  so where they overlap, their colours may layer in the wrong order. How dark the overlap is does
+  not depend on the order.
 
 Godot fronts run clockwise as seen from the front, so a front face's winding cross product points
 into the surface. The sweep's order depends on which way the orbit's points run, so `_blur_tri`

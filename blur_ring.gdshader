@@ -16,10 +16,11 @@ shader_type spatial;
 //   things on it take up: the node's own transparency (Planet.set_blur_coverage), which Godot
 //   hands this pass as ALPHA's starting value.  A closed ring hides everything.
 //
-// After a depth-only pass (Planet._blur_depth_material), so only the nearest ring surface at a
-// pixel is drawn.
+// After a depth-only pass from closed rings (blur_depth.gdshader), so nothing behind a closed ring
+// is drawn, and every ring short of one is, each taking its own share of what is behind it.  It
+// writes no depth itself, or the nearest of two crossing rings would hide the other.
 
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx, shadows_disabled;
+render_mode blend_mix, depth_draw_never, cull_back, diffuse_lambert, specular_schlick_ggx, shadows_disabled;
 
 #include "res://swarm_shade.gdshaderinc"
 
