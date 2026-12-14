@@ -3111,6 +3111,7 @@ func advance_day() -> void:
 			_check_ai_runaway()
 			_check_achievements()
 			_update_peaks()
+			_push_observation_range()
 			if timeline_panel and timeline_panel.visible:
 				timeline_panel.set_current_year(year)
 
@@ -5613,6 +5614,13 @@ func _on_years_advanced_fast(_years_advanced: int) -> void:
 		# clock could grant would be unreachable in the era it is about.
 		_check_achievements()
 		_update_peaks()
+		# Once a frame at most, and no more than the open map pushes it.  A fast frame crosses
+		# many years, and Sol moves far enough over them that every push goes over the whole
+		# colony roster again (_push_observation_range): 21 ms at five thousand colonies.
+		var now_ms: int = Time.get_ticks_msec()
+		if now_ms - _obs_pushed_ms >= int(UI_REFRESH_SEC * 1000.0):
+			_obs_pushed_ms = now_ms
+			_push_observation_range()
 		if timeline_panel and timeline_panel.visible:
 			timeline_panel.set_current_year(year)
 
@@ -10139,6 +10147,10 @@ func refresh_star_map() -> void:
 ## extended by telescope power (once Radio Astronomy is researched) and by the colony frontier
 ## (you can resolve stars around your colonies).  The range is monotonic — never un-sees a star.
 ##
+## Pushed every game year (on the fast clock, every frame that crosses one, four times a second
+## at most), on a load, before a save, and with each refresh of the open map.  It used to be
+## pushed only by the map, so a run that never opened it went on seeing what it saw at the start.
+##
 ## Scaled to the HOME CELL, which is about a thousand light-years across and now holds every
 ## individually-placed star there is.  The old 4 000 ly baseline was set against a catalogue
 ## spread over the whole disk; against this one it would hand the player the entire
@@ -10147,6 +10159,7 @@ var _obs_colony_reach: float = 0.0       # the farthest any counted colony sees
 var _obs_counted: Dictionary = {}         # colonies already in _obs_colony_reach
 var _obs_sol: Vector3 = Vector3(INF, INF, INF)   # where Sol was when they were counted
 var _obs_next_year: float = -INF          # when the soonest of them fields another telescope
+var _obs_pushed_ms: int = -1_000_000      # real time of the fast clock's last push
 func _push_observation_range() -> void:
 	var obs_range: float = 200.0
 	obs_range = maxf(obs_range, _telescope_power() * 250.0)
