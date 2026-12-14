@@ -176,20 +176,9 @@ var _path_launch: int = -1
 ## Solar Satellites that have arrived at the Sun and joined the Dyson swarm.  The
 ## swarm renderer (init_planets.gd) reads this to light up one collector each.
 var solar_satellites_deployed: int = 0
-## Swarm geometry (KEEP IN SYNC with init_planets.gd).  Collectors fill the swarm lane by
-## lane, innermost first; each lane fits as many panels as its circumference allows.
-const SWARM_LANES:    int   = 21
-const SWARM_INNER_AU: float = 0.10   # lanes hug the Sun, inside Mercury's orbit
-## Halved again, and three more lanes added at the new spacing.  The gap between adjacent lanes
-## is a quarter of what it originally was, so the swarm reads as one dense shell rather than a
-## set of separated rings, and the extra lanes add capacity without loosening it.
-##
-## The inner lane stays put — it is the one with physical meaning, as close to the Sun as the
-## collectors can sit — so the span is set from it: 21 lanes at (0.18 - 0.10) / 17 / 2 AU apart
-## reach 0.10 + 20 x 0.00235294 = 0.147059.
-const SWARM_OUTER_AU: float = 0.147059
-const SWARM_ORBIT_MULT: float = 32.0   # log-radius scale (mirror init_planets ORBIT_RADIUS_MULT)
-const SWARM_PANEL_ARC:  float = 0.30 * 1.4   # arc length per panel (PANEL_W × 1.4)
+## The swarm's geometry — a Walker star of rings round the Sun, and how big a panel of each level
+## is — is DysonSwarm's (dyson_swarm.gd), which the renderer reads too.  Collectors fill it ring by
+## ring, the ecliptic ring last.
 ## Solar Satellites launched toward the swarm but not yet arrived — so each new launch
 ## reserves the next free slot for its rocket to fly to.
 var _pending_swarm: int = 0
@@ -212,23 +201,9 @@ const SWARM_SAT_POWER: float = 1.0e11          # watts from ONE innermost-lane c
 ## to come from swarms around other stars.  That is the scale this number answers to.
 const SWARM_COLLECTORS_PER_PANEL: float = 2.0e10
 
-## Orbital radius (AU) of swarm lane `lane` (0 = innermost).
-func _swarm_lane_au(lane: int) -> float:
-	if SWARM_LANES <= 1:
-		return SWARM_INNER_AU
-	return lerpf(SWARM_INNER_AU, SWARM_OUTER_AU, float(lane) / float(SWARM_LANES - 1))
-
-## How many panels lane `lane` fits without overlap (circumference ÷ panel arc).
-func _swarm_lane_cap(lane: int) -> int:
-	var rv: float = log(_swarm_lane_au(lane) + 1.0) * SWARM_ORBIT_MULT
-	return maxi(1, int(TAU * rv / SWARM_PANEL_ARC))
-
 ## Total collector slots across all lanes (the swarm cap).
 func _swarm_max() -> int:
-	var total: int = 0
-	for lane in range(SWARM_LANES):
-		total += _swarm_lane_cap(lane)
-	return total
+	return DysonSwarm.max_panels()
 
 ## Universe background temperature (K) at the current year — falls as cosmic expansion
 ## stretches the CMB (T ∝ 1/scale).  A colder sink lets radiators shed heat more easily.
@@ -296,7 +271,7 @@ func _check_thermal_labor_alerts() -> void:
 ## The name of the building that IS a swarm panel, so the two routes to a collector — launch one
 ## or assemble one in place — land in the same lane and the same cap.  Its BASE name: the tiers
 ## above it are panels too, and are recognised by the marker below rather than by name.
-const SWARM_BUILDING: String = "Swarm Collector Array"
+const SWARM_BUILDING: String = DysonSwarm.BUILDING
 
 ## How many swarm panels one standing `building_name` is: its definition's `swarm_panels`
 ## marker, which every tier of the array carries and nothing else does.
@@ -328,6 +303,42 @@ func _swarm_built(active_only: bool = false) -> int:
 		n += k * _swarm_panels_of(b)
 	return n
 
+## Built swarm panels by level: entry 0 is level I, and so on up DysonSwarm.top_level().  A tier's
+## level is its definition's, so a retrofit moves an array up a column without changing the total.
+func _swarm_built_levels(active_only: bool = false) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(DysonSwarm.top_level())
+	var tally: Dictionary = _planet_tally("sun")
+	var act: Dictionary = active_buildings.get("sun", {}) if active_only else {}
+	for b: String in tally:
+		var per: int = _swarm_panels_of(b)
+		if per <= 0:
+			continue
+		var k: int = int(tally[b])
+		if active_only:
+			k = clampi(int(act.get(b, k)), 0, k)
+		var lv: int = clampi(int((_bdef_cache.get(b, {}) as Dictionary).get("level", 1)), 1, out.size())
+		out[lv - 1] += k * per
+	return out
+
+## Every panel in the swarm by level, entry 0 level I: the launched Solar Satellites are level I.
+## Capped at the swarm's size as swarm_panels() is, the smallest given up first.  The renderer draws
+## each panel at its level's size (DysonSwarm.side_fraction), and _swarm_power() prices each by its
+## area.
+func swarm_panel_levels(active_only: bool = false) -> PackedInt32Array:
+	var out: PackedInt32Array = _swarm_built_levels(active_only)
+	out[0] += solar_satellites_deployed
+	var over: int = -_swarm_max()
+	for n: int in out:
+		over += n
+	for lv in range(out.size()):
+		if over <= 0:
+			break
+		var cut: int = mini(over, out[lv])
+		out[lv] -= cut
+		over -= cut
+	return out
+
 ## Swarm panels queued for construction but not yet standing.  Counted against the cap so the
 ## player cannot queue ten thousand arrays into a swarm with room for four.  A retrofit is not
 ## one: it enlarges an array that is already a panel, so it adds nothing to the count.
@@ -351,23 +362,33 @@ func swarm_room() -> int:
 	return maxi(0, _swarm_max() - swarm_panels() - _pending_swarm - _swarm_queued())
 
 ## Total power the swarm beams to the grid.  Collectors fill lane by lane (inner first),
-## and flux ∝ 1/r², so each successive lane contributes less than the one inside it.  The whole
-## yield scales with the Sun's CURRENT luminosity — SWARM_SAT_POWER is calibrated to today's
-## 1 L☉, so a swelling red giant (~2700 L☉ at the tip, ~4000 on the AGB) is a colossal windfall,
-## and the output collapses again after the helium flash and the final envelope ejection.
+## and flux ∝ 1/r², so each successive lane contributes less than the one inside it.  A panel
+## collects by its area: each level is LEVEL_OUTPUT_MULT times the one below, as every other
+## structure's tier is, and the biggest panels take the first slots (DysonSwarm.level_of_index).
+## The whole yield scales with the Sun's CURRENT luminosity — SWARM_SAT_POWER is calibrated to
+## today's 1 L☉, so a swelling red giant (~2700 L☉ at the tip, ~4000 on the AGB) is a colossal
+## windfall, and the output collapses again after the helium flash and the final envelope ejection.
 ##
 ## Only the panels that are running: flown satellites have no switch, and a built array idled on
 ## the Active slider stops paying upkeep and stops collecting with it.
 func _swarm_power() -> float:
 	var total: float = 0.0
-	var remaining: int = mini(solar_satellites_deployed + _swarm_built(true), _swarm_max())
-	for lane in range(SWARM_LANES):
-		if remaining <= 0:
-			break
-		var n: int = mini(remaining, _swarm_lane_cap(lane))
-		total += float(n) * SWARM_SAT_POWER * pow(SWARM_INNER_AU / _swarm_lane_au(lane), 2.0)
-		remaining -= n
-	return total * SWARM_COLLECTORS_PER_PANEL * SolarSystem.sun_luminosity_lsun(float(year))
+	var levels: PackedInt32Array = swarm_panel_levels(true)
+	var lane: int = 0
+	var room: int = DysonSwarm.PER_PLANE   # slots left in `lane`
+	for lv in range(levels.size(), 0, -1):
+		var n: int = levels[lv - 1]
+		var area: float = DysonSwarm.level_area(lv)
+		while n > 0 and lane < DysonSwarm.PLANES:
+			var here: int = mini(n, room)
+			total += float(here) * area * pow(DysonSwarm.INNER_AU / DysonSwarm.lane_au(lane), 2.0)
+			n -= here
+			room -= here
+			if room <= 0:
+				lane += 1
+				room = DysonSwarm.PER_PLANE
+	return total * SWARM_SAT_POWER * SWARM_COLLECTORS_PER_PANEL \
+		* SolarSystem.sun_luminosity_lsun(float(year))
 var colonized_planets: Array = []     # planets that have received a completed Colony Ship
 
 ## Interstellar colonies and in-flight colony ships (from the star map).

@@ -73,13 +73,18 @@ func _run() -> void:
 		innermost, worst_in, outermost, worst_out, surface, mercury_min])
 
 	# The Dyson swarm shares the band and must also stay inside it.
-	var IP = load("res://init_planets.gd")
-	var swarm_out: float = log(IP.SWARM_OUTER_AU + 1.0) * 32.0
-	var swarm_in: float = log(IP.SWARM_INNER_AU + 1.0) * 32.0
+	var swarm_out: float = 0.0
+	var swarm_in: float = INF
+	var radii: Array = []
+	for l in range(DysonSwarm.PLANES):
+		radii.append(DysonSwarm.lane_rvis(l))
+		swarm_out = maxf(swarm_out, DysonSwarm.lane_rvis(l))
+		swarm_in = minf(swarm_in, DysonSwarm.lane_rvis(l))
+	radii.sort()
 	check(swarm_in > surface, "the swarm clears the surface: %.3f" % swarm_in)
 	check(swarm_out < mercury_min,
 		"and stays inside Mercury too: %.3f vs %.3f" % [swarm_out, mercury_min])
-	print("swarm %.3f .. %.3f across %d lanes" % [swarm_in, swarm_out, IP.SWARM_LANES])
+	print("swarm %.3f .. %.3f across %d lanes" % [swarm_in, swarm_out, DysonSwarm.PLANES])
 
 	# ── The two bands do not intersect ──
 	# The swarm hugs the star and the infrastructure servicing it rings the outside, so a
@@ -127,15 +132,23 @@ func _run() -> void:
 			"at %s of the sky the whole sail is in the gap: %.3f .. %.3f world" % [
 				str(cov), inn * sun.scale.x, out * sun.scale.x])
 
-	# ── The lane spacing is what the swarm constants say it is ──
-	# Both halvings, and the three added lanes, are geometry the capacity depends on, so a
-	# stray edit to one constant without the other shows up here.
-	var gap: float = (IP.SWARM_OUTER_AU - IP.SWARM_INNER_AU) / float(IP.SWARM_LANES - 1)
-	check(absf(gap - 0.00235294) < 1.0e-6, "lanes are a quarter of the original gap: %.8f" % gap)
-	check(IP.SWARM_LANES == 21, "and there are 21 of them: %d" % IP.SWARM_LANES)
-	check(IP.SWARM_LANES == g.SWARM_LANES, "Game agrees on the lane count")
-	check(absf(IP.SWARM_OUTER_AU - g.SWARM_OUTER_AU) < 1.0e-9, "and on the outer radius")
-	check(absf(IP.SWARM_INNER_AU - g.SWARM_INNER_AU) < 1.0e-9, "and on the inner radius")
+	# ── A closed swarm still clears the band ──
+	# A top-level panel is as wide as its slot, and flat, so its corners stand off its ring.  The
+	# outermost ring's, at their furthest, are still inside the band; and the rings are further
+	# apart than that, so two rings never meet where they cross.  The geometry is DysonSwarm's
+	# alone — Game and the renderer both read it — so there is no second copy to check against.
+	var half_diag: float = DysonSwarm.closed_side(swarm_out) * sqrt(0.5)
+	var corner: float = sqrt(swarm_out * swarm_out + half_diag * half_diag)
+	check(corner < innermost, "a closed outer ring's corners clear the band: %.3f vs %.3f" % [
+		corner, innermost])
+	var step: float = INF
+	for l in range(radii.size() - 1):
+		step = minf(step, float(radii[l + 1]) - float(radii[l]))
+	check(step > (corner - swarm_out) + 0.002,
+		"rings are further apart than a closed panel stands off its own: %.4f vs %.4f" % [
+			step, corner - swarm_out])
+	check(g._swarm_max() == DysonSwarm.max_panels(), "Game caps the swarm at its slots: %d"
+		% g._swarm_max())
 
 	# ── The planes are spread, which is what lets the band be this tight ──
 	# Tightened, consecutive lanes are closer in radius than the structures are wide; what keeps

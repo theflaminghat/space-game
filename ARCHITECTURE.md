@@ -32,7 +32,7 @@ Everything else falls into four groups:
 - **Data modules** — static `class_name` tables with no state: `buildings.gd`, `recipes.gd`,
   `planet_data.gd`, `compound_data.gd`, `missions.gd`, `ResearchTreeData.gd`, `politics_data.gd`,
   `doctrine.gd`, `unlocks.gd`, `trade_data.gd`, `star_model.gd`, `polities.gd`, `star_chunks.gd`,
-  `wiki_data.gd`.
+  `wiki_data.gd`, `dyson_swarm.gd`.
 - **Scene scripts** — `planet.gd`, `asteroid_belt.gd`, `kuiper_belt.gd`, `satellite.gd`,
   `camera_pivot.gd`, `init_planets.gd`, `body_picker.gd`.
 - **Panels** — one script per screen: `BuildPanel`, `LaunchPanel`, `StarMapPanel`,
@@ -292,8 +292,8 @@ count)` asks two things of an orbit, both its own:
 | A moon | 9.7× to 23× |
 | A lane round a body, one structure | 26× to 81× |
 | The same lane full (64) | 6× to 19× |
-| A Dyson swarm lane, full (45 to 65) | 1.9× to 2.4× |
-| A swarm lane a few panels in | 6× to 10× |
+| A Dyson swarm lane, full (45) | 1.9× to 2.5× |
+| A swarm lane a few panels in | about 6× |
 | The asteroid belt's lanes, full | 147× (the belt hides at 100×) |
 | The Kuiper belt's lanes, full | 9 751× |
 
@@ -307,8 +307,8 @@ shape of what it smears:
   as it stands them all. The mesh's triangles are projected, and SWEEP_ROWS + 1 lines across its
   height are filled from the nearest reach to the furthest. A run of empty lines splits the outline
   in two. Points along a straight side are dropped. A Dyson panel faces the star, a few thousandths
-  thick and `PANEL_W` square, so a swarm lane smears into a flat band as tall as a panel, wrapped
-  round the star like a hoop. A radiator smears into its fin, a habitat into its drum. Outlines are
+  thick and square, so a swarm lane smears into a flat band as tall as its widest panel, wrapped
+  round the star like a hoop, and rebuilt when that panel changes level. A radiator smears into its fin, a habitat into its drum. Outlines are
   cached by model, stance and radius. A ring is built when first wanted, in a few milliseconds,
   about what the tube cost, and is indexed so each edge's column of vertices is shared.
 
@@ -901,6 +901,38 @@ branch on, which defaults alone can never express.
 roster. `asteroid_belt.gd` extends it, and `kuiper_belt.gd` extends that. `init_planets.gd` adds
 both belts and draws the Dyson swarm.
 
+**The Dyson swarm is a Walker star.** Its geometry is `DysonSwarm`'s (`dyson_swarm.gd`), and
+`Game` and `init_planets.gd` both read it. They used to keep a copy each, marked KEEP IN SYNC.
+- **The rings.** 26 rings pass through one axis in the ecliptic, X, spread evenly through half a
+  turn about it, so together they wrap the star and cross only at the axis's two ends. Each holds
+  45 panels, phased half a slot on from the ring beside it (Walker phasing 13), so the cap is
+  1 170.
+- **The fill order.** Each ring fills before the next (`plane_order`). The first stands at right
+  angles to the ecliptic. Each later ring is the one furthest in tilt from those placed and from
+  the ecliptic, so the swarm spreads first and then closes in on the ecliptic from both sides. The
+  ecliptic ring, between the star and the planets, is the last.
+- **The radii.** Every ring is at its own radius, 0.10 to 0.12 AU, 0.023 world units apart. That
+  is more than a flat top-level panel's corners rise off its ring, so no two rings meet where they
+  cross. The first ring is innermost, and the rest go outward alternately either side of it in
+  tilt (`radius_rank`). So rings that lie side by side are never more than two steps apart, and a
+  closed shell seen from outside shows no gaps from the parallax between them. The ecliptic ring
+  is outermost.
+- **Levels are sizes.** Each level of the Swarm Collector Array is `LEVEL_OUTPUT_MULT` times the
+  area of the one below, and `_swarm_power()` prices each panel by that area, as any tier's output
+  is scaled. The tiers used to cost three and nine times as much and collect what level I did.
+  The top level is exactly as wide as its slot (`closed_side`), so a ring of them is closed. With
+  45 slots against 26 rings, a closed ring is a sixth wider than the gap to the next where that
+  gap is widest, so a closed swarm covers every direction from the star with room to spare.
+- **The biggest panels go first.** `Game.swarm_panel_levels()` counts the panels by level,
+  launched ones as level I, and the biggest take the first slots (`level_of_index`). The renderer
+  draws them so, and `_swarm_power()` places them so. As arrays are levelled up, the rings close
+  one at a time, in the order they filled. A panel's face is scaled to its level and grows with
+  the ring as the Sun swells, so a closed ring stays closed. Its thickness stays the model's.
+- **Delivery craft.** A berth can be anywhere up to the poles. A delivery craft climbs to the
+  berth's latitude round the Sun, so its distance from the Sun still falls monotonically to the
+  lane's (`satellite._lane_point`). It used to rise by the berth's height on top of that
+  distance, and ended 0.85 units from a berth on a polar ring.
+
 **Two belts, one class.** The Kuiper belt is the main belt's kind of world past Neptune: the
 "belt" body type, so every building rule, the launch lists, colony founding and the build panel
 treat it as they treat the main belt. `AsteroidBelt` holds what differs between the two in
@@ -944,7 +976,7 @@ exactly the schedule it had.
 **Everything in solar orbit sits inside Mercury's.** The lanes span 4.79 to 8.37 world units
 against a solar surface at 2.35 and Mercury's **perihelion** at 8.58 — perihelion, not the 10.47
 mean, because Mercury is eccentric enough (0.21) that a band sized to the mean would be swallowed
-once a year. The Dyson swarm hugs the star inside it at 3.05–4.39. The band used to run
+once a year. The Dyson swarm hugs the star inside it at 3.05–3.63. The band used to run
 3.01–7.99, straight through the collector shell with most of the infrastructure embedded in it.
 
 **One structure is not in a lane at all, and has no model either:** the Shkadov Mirror stands on
@@ -2217,7 +2249,7 @@ body's scale any more** — a structure is a fixed fraction of what it orbits, w
 it inside a gap that is also a fraction of what it orbits.
 
 **The cap is what buys the inner system its room.** Twenty lanes a structure-and-a-third apart
-is a band 19 steps wide (it was twenty-one until the Radiator Swarm's lane went), and around the Sun that band has to fit between the Dyson swarm at 4.39 and
+is a band 19 steps wide (it was twenty-one until the Radiator Swarm's lane went), and around the Sun that band has to fit between the Dyson swarm at 3.63 and
 Mercury's perihelion at 8.58. Capping the star's hardware rather than everyone's lets the
 fraction be three times what it could otherwise be: Earth's structures are 0.0485 world units
 across rather than 0.0156, and the Sun's are the same 0.060 as Jupiter's.
@@ -2236,8 +2268,7 @@ smaller, the same floor the swarm takes in `init_planets._sun_visual_mult()`.
 first idea. `ORBIT_RADIUS_MULT` is the one lever on how far apart the bodies are, and the Dyson
 swarm is placed in AU through the same log map — so the swarm moves out with Mercury, into the
 inner edge of the very band being made room for. The swarm reaches the band's inner lane at a
-multiplier of about 34.9, which is a 9% bump, long before the Sun's budget improves enough to
-matter.
+multiplier of about 42.3, a 32% bump, long before the Sun's budget improves enough to matter.
 
 **A moon is not a lane but it flies through them.** Every planet's first moon orbited at 1.3 scale
 units, through the middle of a band running 1.020 to 1.780 — eight or nine shells of hardware,

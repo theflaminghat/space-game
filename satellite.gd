@@ -332,10 +332,16 @@ func _lane_point(p: float) -> Vector3:
 	var r: float = a * (1.0 - e * e) / (1.0 + e * cos(theta))
 
 	var ang: float = _depart_angle + _sweep * p
-	# Out-of-plane: lanes are inclined, so lift the craft onto the slot's plane over the
-	# flight instead of dropping onto it at the end.
-	var plane_y: float = _arrive_rel.y * smoothstep(0.0, 1.0, p)
-	return _sun_pos + Vector3(sin(ang) * r, plane_y, cos(ang) * r)
+	# Out of the ecliptic: the swarm's rings are a Walker star, so a berth can stand anywhere up
+	# to the poles.  The craft climbs to the berth's latitude over the flight, round the Sun
+	# rather than straight up — so r above is still its distance from the Sun, falling to the
+	# lane's and no further, and the arc ends on the berth however steep its ring.  It used to
+	# lift the craft by the berth's height on top of r, which ended it beside a berth off the
+	# ecliptic (0.85 units from one on a polar ring) and, aimed at the horizontal radius
+	# instead, would have taken it inside the photosphere on the way.
+	var lat: float = asin(clampf(_arrive_rel.y / maxf(_arrive_radius, 1.0e-6), -1.0, 1.0)) \
+		* smoothstep(0.0, 1.0, p)
+	return _sun_pos + Vector3(sin(ang) * cos(lat) * r, sin(lat) * r, cos(ang) * cos(lat) * r)
 
 ## Hohmann half-ellipse from the departure point to the arrival point, both fixed at launch.
 ##

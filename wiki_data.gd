@@ -734,9 +734,14 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _li("Link capacity = %s + the smaller of total sending and total receiving capacity. Building only one side adds nothing." % Units.format_si(float(g.BASE_LINK_W), "W"))
 			t += _li("Power offered beyond link capacity is never collected.")
 		"swarm":
-			t += _p("Solar Deployment launches carry collector arrays to lanes inside Mercury's orbit. Each deployed array is %s collectors; one innermost-lane collector delivers %s at today's solar output, and each lane further out delivers less by the inverse square of its distance." % [
+			t += _p("Solar Deployment launches carry collector arrays to the swarm inside Mercury's orbit, and %s are built there. Each array is %s collectors; one level-I collector on the innermost ring delivers %s at today's solar output, and each ring further out delivers less by the inverse square of its distance." % [
+				_link("Buildings", DysonSwarm.BUILDING, "Swarm Collector Arrays"),
 				_n(float(g.SWARM_COLLECTORS_PER_PANEL)), Units.format_si(float(g.SWARM_SAT_POWER), "W")])
-			t += _li("Capacity: %d arrays across %d lanes. Deployed now: %d." % [int(g._swarm_max()), int(g.SWARM_LANES), int(g.swarm_panels())])
+			t += _li("The rings form a Walker star: %d rings through one axis in the plane of the planets, spread evenly through half a turn about it, so together they wrap the star. Each holds %d arrays. Capacity: %d. Deployed now: %d." % [
+				DysonSwarm.PLANES, DysonSwarm.PER_PLANE, int(g._swarm_max()), int(g.swarm_panels())])
+			t += _li("Arrays fill one ring at a time, spread out first and then closing in on the plane of the planets. The ring in that plane, which stands between the star and the planets, fills last.")
+			t += _li("Each level of an array is %s times the area of the one below and collects that much more. A launched array is level I. At level %s an array is as wide as its slot: a ring of them is closed, and a swarm of them is a closed shell. The largest arrays take the first rings." % [
+				_n(float(BuildingData.LEVEL_OUTPUT_MULT)), str(BuildingData.LEVEL_SUFFIX[DysonSwarm.top_level() - 1]).strip_edges()])
 			t += _li("Output scales with the Sun's luminosity: larger on the giant branches, almost nothing after the white dwarf forms.")
 			t += _li("All of it must cross the %s and be radiated as %s." % [_link("Mechanics", "transmission", "power-beam network"), _link("Mechanics", "heat", "waste heat")])
 		"matter":

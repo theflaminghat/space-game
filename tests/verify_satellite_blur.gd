@@ -383,13 +383,18 @@ func _run() -> void:
 	var r0: MeshInstance3D = planets._lane_rings[0]
 	var lb: Basis = planets._lane_basis[0]
 	var rv0: float = float(planets._lane_rvis[0]) * planets._sun_visual_mult()
-	# A collector stood at the lane's start in the lane's own frame, as the swarm stands one.
-	var stand: Basis = Basis(Vector3.BACK, Vector3.RIGHT, Vector3.UP) * planets._panel_scale
-	var pwant: Rect2 = _extent(planets._swarm_mm.mesh, stand, rv0)
+	# A collector stood at the lane's start in the lane's own frame, as the swarm stands one: as
+	# wide as its level makes it (these are launched, so level I), the thickness the model's.
+	var frac0: float = DysonSwarm.side_fraction(1)
+	var _stand := func(rv: float) -> Basis:
+		var face: float = planets._panel_scale * frac0 * DysonSwarm.closed_side(rv) / planets._panel_face
+		return Basis(Vector3.BACK * face, Vector3.RIGHT * planets._panel_scale, Vector3.UP * face)
+	var side0: float = frac0 * DysonSwarm.closed_side(rv0)
+	var pwant: Rect2 = _extent(planets._swarm_mm.mesh, _stand.call(rv0), rv0)
 	var pgot: Rect2 = _ring_extent(r0, lb.y, rv0)
 	check(_same_extent(pwant, pgot),
 		"the first lane's ring reaches as far as a panel does: %s, against %s" % [str(pgot), str(pwant)])
-	check(pgot.size.y > 0.9 * planets.PANEL_W and pgot.size.x < 0.1 * pgot.size.y,
+	check(pgot.size.y > 0.9 * side0 and pgot.size.x < 0.1 * pgot.size.y,
 		"a flat band as tall as a panel, not a tube: %.4f tall, %.4f thick" % [pgot.size.y, pgot.size.x])
 	check(_wound_wrong(r0) == 0, "every face of the band is wound to face out: %d not" % _wound_wrong(r0))
 	# The band's face toward the star is lit by it: its normals there point in, at the star.
@@ -420,7 +425,7 @@ func _run() -> void:
 	planets._swarm_lane_ring(0, built_f * 2.0)
 	var big: float = float(planets._lane_rvis[0]) * built_f * 2.0
 	check(is_equal_approx(r0.scale.x, 1.0) and is_equal_approx(float(planets._ring_sun_f[0]), built_f * 2.0)
-		and _same_extent(_extent(planets._swarm_mm.mesh, stand, big), _ring_extent(r0, lb.y, big)),
+		and _same_extent(_extent(planets._swarm_mm.mesh, _stand.call(big), big), _ring_extent(r0, lb.y, big)),
 		"twice the size, it is rebuilt round the bigger lane, a panel tall")
 	planets._swarm_lane_ring(0, built_f)
 

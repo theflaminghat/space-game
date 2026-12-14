@@ -74,11 +74,9 @@ const STELLAR_LEVERS: Array = [
 	"Star Lifter", "Sunshade Constellation", "Core Mixing Array",
 ]
 
-## Collectors in the Dyson swarm.  The swarm's real cap is Game._swarm_max(), which is lane
-## geometry rather than a constant, so it cannot be read from here — tests/verify_sandbox.gd
-## asserts this still matches it.  It was 1409 at the original lane spacing, 1116 once that was
-## halved, and 1155 after it was halved again and three more lanes were added.
-const SWARM_COLLECTORS: int = 1155
+## Collectors in the Dyson swarm: its rings times the slots on each, read from DysonSwarm as
+## Game._swarm_max() is.  tests/verify_sandbox.gd still checks the two agree.
+const SWARM_COLLECTORS: int = DysonSwarm.PLANES * DysonSwarm.PER_PLANE
 
 ## Write the sandbox save to disk (creating user://saves/ if needed).
 static func write(path: String = SAVE_PATH) -> void:

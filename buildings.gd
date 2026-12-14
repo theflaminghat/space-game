@@ -414,7 +414,7 @@ const DESCRIPTIONS: Dictionary = {
 	"Workshop": "Assembly halls and machine tools. Adds factory capacity to its world: the manufacturing work that recipes and construction draw on each day.",
 	"Nuclear Plant": "Pressurised-water reactor. Burns enriched uranium from Uranium Enrichment or Thorium Activation and emits no CO₂. Each reactor counts toward latent weapons capability, which raises the probability of nuclear war while humanity is concentrated on few worlds. The Arms Control policy puts most of that capability under safeguards.",
 	"Research Lab": "A world's instrumented laboratories. Adds fixed compute on top of the population's own thinking.",
-	"Swarm Collector Array": "One Dyson swarm collector array, assembled in solar orbit rather than launched from a surface. Identical to a deployed Solar Satellite: it occupies one slot in the innermost lane with a free slot, and the power it beams back is set by that lane's distance from the Sun and by the Sun's current output. The swarm's total capacity is fixed by lane geometry, so arrays built here and satellites flown here compete for the same slots.",
+	"Swarm Collector Array": "One Dyson swarm collector array, assembled in solar orbit rather than launched from a surface. At level I it is a deployed Solar Satellite: it takes the next free slot on the swarm's rings, and the power it beams back is set by that ring's distance from the Sun and by the Sun's current output. Each level is a larger array, collecting as much more as every structure's next level makes, and the top level fills its slot, so a ring of them is closed and a swarm of them encloses the star. The swarm's total capacity is fixed by its rings, so arrays built here and satellites flown here compete for the same slots.",
 	"Observatory": "Optical survey telescope. Adds signature-detection power, which sets how quickly alien civilisations are resolved once their light has reached Sol. Detection power is zero until Radio Astronomy is researched.",
 	"Radio Telescope Array": "Radio dishes and a correlator. Adds signature-detection power.",
 	"Space Telescope": "Observatory in orbit, above atmospheric absorption and noise. Adds signature-detection power.",
@@ -1072,6 +1072,12 @@ const BUILDINGS := [
 	# the Sun's current luminosity; an "energy" entry here would be that power counted a second
 	# time, at a flat rate, with no lane and no star behind it.  The marker below is what tells
 	# the swarm this building is one of its panels.
+	#
+	# Its tiers are bigger arrays, not more of them: a tier is still one panel, LEVEL_OUTPUT_MULT
+	# times the area of the one below (DysonSwarm.level_area), and collects that much more, as any
+	# other structure's tier yields.  The top tier is as wide as its slot on the ring, so the swarm
+	# closes as it is levelled up.  The tiers used to cost three and nine times as much and collect
+	# exactly what level I did.
 	#
 	# Filed under POWER, with every other generator, though nothing in `production` says so.  It
 	# sat in Support beside the Sunshade, which is where a player looking for the swarm's panels

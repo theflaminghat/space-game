@@ -2,43 +2,28 @@ extends Node3D
 
 ## Procedural orbital decoration attached to WorldRoot/Planets — the node that
 ## parents every planet — so it shares the planets' orbit-centered local space and
-## their log-scaled distance convention (r_vis = ln(a_AU + 1) · ORBIT_RADIUS_MULT).
+## their log-scaled distance convention (r_vis = ln(a_AU + 1) · DysonSwarm.ORBIT_RADIUS_MULT).
 ##
 ## It creates the asteroid belt and the Kuiper belt (an AsteroidBelt and a KuiperBelt — selectable,
-## buildable worlds with their own classes, see asteroid_belt.gd and kuiper_belt.gd) and draws the Dyson swarm: solar collectors
-## hugging the Sun across several tilted orbital lanes, one MultiMesh, advanced on
-## Keplerian-rate orbits and mirroring Planet visibility/pause.  Each collector is one
-## Solar Satellite the player has manufactured and launched to the Sun — so the swarm
-## literally grows around the star, lane by lane, as the megastructure is built out.
-
-# ── Scale constants (must match Planet.gd) ─────────────────────────────────────
-const ORBIT_RADIUS_MULT: float = 32.0
-const EARTH_ORBIT_DAYS:   float = 365.25
+## buildable worlds with their own classes, see asteroid_belt.gd and kuiper_belt.gd) and draws the
+## Dyson swarm: solar collectors hugging the Sun on the rings of a Walker star (DysonSwarm), one
+## MultiMesh, advanced on Keplerian-rate orbits and mirroring Planet visibility/pause.  Each
+## collector is one array the player has launched to the Sun or built there — so the swarm
+## literally grows around the star, ring by ring, and closes as its arrays are levelled up.
 
 # ── Dyson swarm ──────────────────────────────────────────────────────────────
-## A shell of flat solar collectors close to the Sun (inside Mercury's orbit),
-## spread across several circular lanes at increasing inclinations so the lanes
-## cross like a 3D swarm.  Each collector is one Solar Satellite the player has
-## manufactured and launched to the Sun: satellites fill the evenly-spaced slots of
-## one lane, and once a lane is full new arrivals spill into the next lane.
-## KEEP IN SYNC with Game.SWARM_LANES / SWARM_INNER_AU / SWARM_OUTER_AU, which price the swarm.
-## Lanes are 0.00235294 AU apart — a quarter of the original spacing — and the inner one is
-## fixed, so 21 of them reach 0.10 + 20 x 0.00235294 = 0.147059 AU.
-const SWARM_LANES:    int   = 21
-const SWARM_INNER_AU: float = 0.10   # hugs the Sun, inside Mercury's orbit
-const SWARM_OUTER_AU: float = 0.147059
-const PANEL_W:    float = 0.30   # collector panel width (game units)
-const PANEL_THIN: float = 0.04   # the fallback box's thickness (the model brings its own)
+## A shell of flat solar collectors close to the Sun, inside Mercury's orbit: the rings of a Walker
+## star, all through one axis in the ecliptic, each at its own radius.  Where the rings are, which
+## fills first and how big a panel of each level is are DysonSwarm's, which Game prices the swarm
+## by too.  Collectors fill one ring completely before the next, the ecliptic ring last, and the
+## biggest panels take the first slots, so as arrays are levelled up the rings close one by one.
+const PANEL_W:    float = 0.30   # what the panel model is normalised to (game units)
+const PANEL_THIN: float = 0.002  # the fallback box's thickness (the model brings its own)
 ## Each collector is this model: a square of solar tiles on a dark frame, a gold blanket behind.
 ## It faces the star along +X, so its outward axis is -X; merged and turned as the Blender lane
 ## models are (Planet._merge_model), and drawn in its own materials.
 const PANEL_MODEL: String = "res://dyson_swarm_panel.glb"
 const PANEL_MODEL_SPEC: Dictionary = {"up": Vector3.LEFT}
-## Arc length each panel occupies on its ring (panel width + a clear gap), so a lane fits
-## TAU·radius / this collectors without overlapping.  Bigger (outer) lanes hold more.
-const SWARM_PANEL_ARC: float = PANEL_W * 1.4
-## Golden angle (rad) — used to spread lane orbital planes evenly over the sphere.
-const GOLDEN_ANGLE: float = 2.399963229728653
 
 ## Per-lane capacities and the cumulative start index of each lane (built in _build_swarm).
 var _lane_cap:    PackedInt32Array = PackedInt32Array()
@@ -61,8 +46,18 @@ var _lane_motion: PackedFloat32Array = PackedFloat32Array()  # mean motion (rad/
 ## angle on top of its fixed slot, so the ring stays perfectly evenly spaced no matter
 ## when each panel was revealed (advancing per-panel independently desynchronised them).
 var _lane_angle:  PackedFloat32Array = PackedFloat32Array()
-var _lane_basis:  Array[Basis] = []                          # incl+node rotation per lane
+var _lane_basis:  Array[Basis] = []                          # the lane's ring, see DysonSwarm
 var _panel_scale: float = 1.0   # takes the panel mesh to PANEL_W across (see _panel_mesh)
+## The panel mesh's width along the ring, once at _panel_scale: what a panel's face is scaled from.
+var _panel_face:  float = PANEL_W
+## Each collector's width as a share of a closed ring's (DysonSwarm.side_fraction of its level), and
+## the panels of each level the swarm was last drawn with.
+var _sw_frac:     PackedFloat32Array = PackedFloat32Array()
+var _sw_levels:   PackedInt32Array   = PackedInt32Array()
+## Per lane: the share of a closed ring its widest panel is, which its blur ring is as tall as, and
+## the share its ring was last built at.
+var _lane_frac:   PackedFloat32Array = PackedFloat32Array()
+var _ring_frac:   PackedFloat32Array = PackedFloat32Array()
 ## Per lane: whether its collectors are drawn one by one (1) or as its blur ring (0), how many
 ## identical panels its pattern repeats as for the wagon-wheel test (_lane_pattern_count), its ring
 ## once built, and the Sun's size it was built at.  See _sync_lanes.
@@ -224,7 +219,7 @@ func _sync_lanes() -> bool:
 	var sun_f: float = -1.0
 	var changed: bool = false
 	var any_drawn: bool = false
-	for lane in range(SWARM_LANES):
+	for lane in range(DysonSwarm.PLANES):
 		var n: int = clampi(vis - _lane_start[lane], 0, _lane_cap[lane])
 		var drawn: bool = stopped or n <= 0 or SolarSystem.orbit_followable(
 			TAU / maxf(_lane_motion[lane], 1.0e-12), _lane_pattern[lane])
@@ -245,14 +240,16 @@ func _sync_lanes() -> bool:
 
 ## Lane `lane`'s blur ring, sized for a Sun drawn `sun_f` times its base size: the band its
 ## collectors sweep out (Planet.swept_profile) — a panel faces the star, a few thousandths thick and
-## PANEL_W square, so a ring of them going round too fast to see is a flat band as tall as a panel,
-## wrapped round the star like a hoop, not a tube.  In the collectors' blue: from outside its dark
-## back, across the lane its tiles, lit.  Built the first time it is wanted and scaled with the star
-## from there, uniformly about its centre, which widens the band with the radius; rebuilt once that
-## is five per cent out, as the Sun swells toward a red giant.
+## square, so a ring of them going round too fast to see is a flat band as tall as its widest
+## panel, wrapped round the star like a hoop, not a tube.  In the collectors' blue: from outside its
+## dark back, across the lane its tiles, lit.  Built the first time it is wanted and scaled with the
+## star from there, uniformly about its centre, which widens the band with the radius as it widens
+## the panels; rebuilt once that is five per cent out, as the Sun swells toward a red giant, or
+## when its widest panel changes size.
 func _swarm_lane_ring(lane: int, sun_f: float) -> MeshInstance3D:
 	var ring: MeshInstance3D = _lane_rings[lane]
-	if ring != null and absf(sun_f / _ring_sun_f[lane] - 1.0) <= 0.05:
+	if ring != null and absf(sun_f / _ring_sun_f[lane] - 1.0) <= 0.05 \
+			and is_equal_approx(_ring_frac[lane], _lane_frac[lane]):
 		ring.scale = Vector3.ONE * (sun_f / _ring_sun_f[lane])
 		return ring
 	var lb: Basis = _lane_basis[lane]
@@ -269,10 +266,12 @@ func _swarm_lane_ring(lane: int, sun_f: float) -> MeshInstance3D:
 		add_child(ring)
 		_lane_rings[lane] = ring
 	# A collector stood at the lane's start, in the lane's own frame: out along +X, the lane in XZ.
-	var stand: Basis = _panel_basis(Vector3.RIGHT, Vector3.BACK)
+	var stand: Basis = _panel_basis(Vector3.RIGHT, Vector3.BACK,
+		_lane_frac[lane] * DysonSwarm.closed_side(rv))
 	ring.mesh = Planet.blur_sweep_mesh(pts, lb.y, Planet.swept_profile(_swarm_mm.mesh, stand, rv))
 	ring.scale = Vector3.ONE
 	_ring_sun_f[lane] = sun_f
+	_ring_frac[lane] = _lane_frac[lane]
 	return ring
 
 
@@ -298,42 +297,29 @@ func _lane_pattern_count(lane: int, n: int) -> int:
 # ── Dyson swarm ────────────────────────────────────────────────────────────────
 
 func _build_swarm() -> void:
-	# Per-lane geometry: radius, mean motion, orbital-plane orientation, and a fit-based
-	# capacity — each ring holds as many panels as its circumference fits without overlap,
-	# so the bigger (outer) lanes carry more collectors than the inner ones.
+	# Per-lane geometry, all of it DysonSwarm's: radius, mean motion, the ring's plane, and the
+	# same number of slots on every ring.
 	_swarm_max = 0
-	for lane in range(SWARM_LANES):
-		var t: float = float(lane) / float(maxi(1, SWARM_LANES - 1))   # 0..1
-		var a_au: float = lerpf(SWARM_INNER_AU, SWARM_OUTER_AU, t)
-		var rv: float = log(a_au + 1.0) * ORBIT_RADIUS_MULT
-		_lane_rvis.append(rv)
-		_lane_motion.append(TAU / (EARTH_ORBIT_DAYS * pow(a_au, 1.5)))
+	for lane in range(DysonSwarm.PLANES):
+		_lane_rvis.append(DysonSwarm.lane_rvis(lane))
+		_lane_motion.append(DysonSwarm.lane_motion(lane))
 		_lane_angle.append(0.0)
-		# Spread each lane's orbital plane over the whole sphere (spherical-Fibonacci
-		# lattice of plane normals) so the rings wrap the Sun from every direction — a
-		# 3-D shell, not a flat disk.  Because every lane sits at its own radius and the
-		# panels are radially thin, rings in different planes never actually collide.
-		var yv: float = 1.0 - 2.0 * (float(lane) + 0.5) / float(SWARM_LANES)   # 1 → −1
-		var rr: float = sqrt(maxf(0.0, 1.0 - yv * yv))
-		var phi: float = GOLDEN_ANGLE * float(lane)
-		var normal := Vector3(rr * cos(phi), yv, rr * sin(phi)).normalized()   # plane normal
-		var ref := Vector3.UP if absf(normal.y) < 0.95 else Vector3.RIGHT
-		var u := normal.cross(ref).normalized()                               # in-plane axis
-		var w := normal.cross(u).normalized()                                 # in-plane axis
-		_lane_basis.append(Basis(u, normal, w))
-		var cap: int = maxi(1, int(TAU * rv / SWARM_PANEL_ARC))   # collectors that fit
-		_lane_cap.append(cap)
+		_lane_basis.append(DysonSwarm.lane_basis(lane))
+		_lane_cap.append(DysonSwarm.PER_PLANE)
 		_lane_drawn.append(1)
 		_lane_pattern.append(1)
 		_lane_rings.append(null)
 		_ring_sun_f.append(1.0)
+		_lane_frac.append(0.0)
+		_ring_frac.append(-1.0)
 		_lane_start.append(_swarm_max)
-		_swarm_max += cap
+		_swarm_max += DysonSwarm.PER_PLANE
 
 	# One shared panel mesh; a single MultiMesh → one draw call per material.
 	var panel: Mesh = _panel_mesh()
 	var pa: AABB = panel.get_aabb()
 	_panel_scale = PANEL_W / maxf(maxf(pa.size.x, pa.size.z), 0.0001)
+	_panel_face = maxf(pa.size.x * _panel_scale, 0.0001)
 
 	_swarm_mm = MultiMesh.new()
 	_swarm_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -347,7 +333,7 @@ func _build_swarm() -> void:
 	_swarm_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Size the culling box for the swarm at its LARGEST — the outer lane scaled by the Sun's
 	# peak red-giant size (visual_mult ≈ 16) — so it never culls as the lanes grow.
-	var ext: float = log(SWARM_OUTER_AU + 1.0) * ORBIT_RADIUS_MULT * 16.0 + 4.0
+	var ext: float = log(DysonSwarm.OUTER_AU + 1.0) * DysonSwarm.ORBIT_RADIUS_MULT * 16.0 + 4.0
 	_swarm_mmi.custom_aabb = AABB(
 		Vector3(-ext, -ext, -ext), Vector3(ext * 2.0, ext * 2.0, ext * 2.0))
 	add_child(_swarm_mmi)
@@ -358,9 +344,10 @@ func _build_swarm() -> void:
 	# the fill so a partly-filled ring still looks evenly distributed, never bunched.
 	_sw_lane.resize(_swarm_max)
 	_sw_phase.resize(_swarm_max)
+	_sw_frac.resize(_swarm_max)
 	_slot_seq.resize(_swarm_max)
 	var idx: int = 0
-	for lane in range(SWARM_LANES):
+	for lane in range(DysonSwarm.PLANES):
 		var cap: int = _lane_cap[lane]
 		var order: PackedInt32Array = _even_order(cap)
 		for fill in range(cap):
@@ -410,19 +397,10 @@ func _even_order(n: int) -> PackedInt32Array:
 	return order
 
 ## Base orbital phase (rad) of the `fill`-th collector to enter `lane` — its assigned
-## evenly-spaced slot, so panels never overlap (one per TAU/cap arc) and any partial
-## count is spread evenly around the ring.
+## evenly-spaced slot, with the Walker phasing of its ring (DysonSwarm.slot_phase), so panels never
+## overlap (one per TAU/cap arc) and any partial count is spread evenly around the ring.
 func _slot_phase(lane: int, fill: int) -> float:
-	var cap: int = _lane_cap[lane]
-	var slot: int = _slot_seq[_lane_start[lane] + fill]
-	return fposmod(TAU * float(slot) / float(cap) + float(lane) * 0.37, TAU)
-
-## Lane that holds collector `index` (lane-major), via the cumulative start offsets.
-func _lane_of_index(index: int) -> int:
-	for lane in range(SWARM_LANES - 1, -1, -1):
-		if index >= _lane_start[lane]:
-			return lane
-	return 0
+	return DysonSwarm.slot_phase(lane, _slot_seq[_lane_start[lane] + fill])
 
 ## World position of collector `index` at its base phase — the spot a rocket flies to
 ## before it transforms into a deployed panel.  Unrevealed slots hold this static
@@ -435,15 +413,15 @@ func _lane_of_index(index: int) -> int:
 func swarm_slot_world_pos(index: int, days: float = 0.0) -> Vector3:
 	if index < 0 or index >= _swarm_max:
 		return global_position
-	var lane: int = _lane_of_index(index)
+	var lane: int = DysonSwarm.lane_of_index(index)
 	var fill: int = index - _lane_start[lane]
 	var rv: float = _lane_rvis[lane] * _sun_visual_mult()   # track the growing Sun
 	var th: float = _slot_phase(lane, fill) + _lane_angle[lane] + _lane_motion[lane] * days
 	return to_global(_lane_basis[lane] * Vector3(rv * cos(th), 0.0, rv * sin(th)))
 
 ## The collector mesh: PANEL_MODEL turned so +Y points away from the star (its tiles facing
-## it) and lying across X and Z, or — if the model is missing or not yet imported — the flat
-## blue box the swarm was drawn with before it, so a fresh checkout still draws a swarm.
+## it) and lying across X and Z, or — if the model is missing or not yet imported — a flat
+## blue box, so a fresh checkout still draws a swarm.
 func _panel_mesh() -> Mesh:
 	if ResourceLoader.exists(PANEL_MODEL):
 		var packed := load(PANEL_MODEL) as PackedScene
@@ -475,29 +453,39 @@ func _update_swarm_transforms() -> void:
 		if _lane_drawn[lane] == 0:
 			_swarm_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
 			continue
-		var rv: float = _lane_rvis[lane] * sun_f
-		var th: float = _sw_phase[i] + _lane_angle[lane]   # fixed slot + shared lane rotation
-		var lb: Basis = _lane_basis[lane]
-		var pos: Vector3 = lb * Vector3(rv * cos(th), 0.0, rv * sin(th))
-		# Orient the panel so its width runs ALONG the ring (the orbit tangent) and its
-		# thin axis points at the Sun, so each panel's along-track footprint is exactly
-		# PANEL_W — narrower than the slot spacing, so neighbours never overlap.  Scaled the
-		# same on every axis: the model is a real panel, with its own depth.
-		var radial:  Vector3 = (lb * Vector3(cos(th), 0.0, sin(th)))
-		var tangent: Vector3 = (lb * Vector3(-sin(th), 0.0, cos(th)))
-		_swarm_mm.set_instance_transform(i, Transform3D(_panel_basis(radial, tangent), pos))
+		_swarm_mm.set_instance_transform(i, _panel_transform(i, sun_f))
+
+## Where collector `i` is now and how it stands, for a Sun drawn `sun_f` times its base size.  Its
+## own function so a test can read it: a headless run keeps no MultiMesh transforms.
+##
+## Oriented so its width runs ALONG the ring (the orbit tangent) and its thin axis points at the
+## Sun, and sized by its level: at the top level its along-track footprint is exactly its slot, so a
+## full ring of them is closed.  Grown with the ring as the Sun swells, so a closed ring stays
+## closed.
+func _panel_transform(i: int, sun_f: float) -> Transform3D:
+	var lane: int = _sw_lane[i]
+	var rv: float = _lane_rvis[lane] * sun_f
+	var th: float = _sw_phase[i] + _lane_angle[lane]   # fixed slot + shared lane rotation
+	var lb: Basis = _lane_basis[lane]
+	var radial:  Vector3 = lb * Vector3(cos(th), 0.0, sin(th))
+	var tangent: Vector3 = lb * Vector3(-sin(th), 0.0, cos(th))
+	return Transform3D(_panel_basis(radial, tangent, _sw_frac[i] * DysonSwarm.closed_side(rv)),
+		radial * rv)
 
 ## How a collector stands where its lane's direction out from the star is `radial` and along the
-## lane is `tangent`: width along the ring, thin axis at the star, scaled to PANEL_W.  The lane's
-## blur ring stands one the same way to find the band it sweeps out (_swarm_lane_ring).
+## lane is `tangent`: width along the ring, thin axis at the star, its face `side` across.  Only the
+## face is scaled to its level: the thickness stays the model's, a few thousandths, so the rings can
+## sit close.  The lane's blur ring stands one the same way to find the band it sweeps out
+## (_swarm_lane_ring).
 ##
 ## tangent x radial, so Basis(tangent, radial, across) is right-handed — see the note in
 ## Planet._update_infra.  Nothing visible changes here: a collector is a flat panel and mirroring
 ## one about its own plane gave the same quad in the same place — until the panel became a model
 ## with tiles on one face and a blanket on the other.
-func _panel_basis(radial: Vector3, tangent: Vector3) -> Basis:
+func _panel_basis(radial: Vector3, tangent: Vector3, side: float) -> Basis:
 	var across: Vector3 = tangent.cross(radial).normalized()
-	return Basis(tangent, radial, across).scaled(Vector3.ONE * _panel_scale)
+	var face: float = _panel_scale * side / _panel_face
+	return Basis(tangent * face, radial * _panel_scale, across * face)
 
 ## Current visual size multiple of the Sun (1.0 today, up to 16× at the red-giant tip), read
 ## exactly as the Sun's own appearance is (Planet._update_sun_appearance), so the swarm grows in
@@ -514,34 +502,48 @@ func _sun_visual_mult() -> float:
 	# it was built at (so it doesn't collapse into an overlapping knot around the white dwarf).
 	return maxf(1.0, float(look["visual_mult"]))
 
-## Show one collector per panel in the swarm, launched or built.  True when the count changed.
+## Show one collector per panel in the swarm, launched or built, each at its level's size.  True
+## when the count or any panel's level changed.
 func _refresh_swarm_count() -> bool:
 	if _swarm_mm == null:
 		return false
-	var n: int = clampi(_deployed_satellite_count(), 0, _swarm_max)
-	if n == _swarm_mm.visible_instance_count:
+	var levels: PackedInt32Array = _deployed_levels()
+	var n: int = 0
+	for k: int in levels:
+		n += k
+	n = clampi(n, 0, _swarm_max)
+	if n == _swarm_mm.visible_instance_count and levels == _sw_levels:
 		return false
+	_sw_levels = levels
 	_swarm_mm.visible_instance_count = n
-	for lane in range(SWARM_LANES):
+	# The biggest panels take the first slots (DysonSwarm.level_of_index), so each lane's widest
+	# panel is its first.
+	for i in range(n):
+		_sw_frac[i] = DysonSwarm.side_fraction(DysonSwarm.level_of_index(i, levels))
+	for lane in range(DysonSwarm.PLANES):
+		var start: int = _lane_start[lane]
+		_lane_frac[lane] = _sw_frac[start] if start < n else 0.0
 		_lane_pattern[lane] = _lane_pattern_count(lane,
-			clampi(n - _lane_start[lane], 0, _lane_cap[lane]))
+			clampi(n - start, 0, _lane_cap[lane]))
 	return true
 
 ## Total collector slots across all lanes (queried by Game for the swarm cap).
 func get_swarm_max() -> int:
 	return _swarm_max
 
-## How many swarm panels exist (read from Game): Solar Satellites that have arrived at the Sun
-## plus Swarm Collector Arrays built in solar orbit.  Game.swarm_panels() is the one accessor
-## that counts both; the raw field is the fallback for an older Game without it.
-func _deployed_satellite_count() -> int:
+## The swarm's panels by level, entry 0 level I (read from Game): Solar Satellites that have
+## arrived at the Sun, which are level I, plus Swarm Collector Arrays built in solar orbit at
+## whatever level they stand.  Game.swarm_panel_levels() is the one accessor that counts both; an
+## older Game without it gives a count, all of it level I.
+func _deployed_levels() -> PackedInt32Array:
 	var game := get_tree().current_scene
-	if game == null:
-		return 0
-	if game.has_method("swarm_panels"):
-		return int(game.swarm_panels())
-	var n: Variant = game.get("solar_satellites_deployed")
-	return int(n) if n != null else 0
+	if game != null and game.has_method("swarm_panel_levels"):
+		return game.swarm_panel_levels()
+	var out := PackedInt32Array([0])
+	if game != null:
+		var n: Variant = game.get("solar_satellites_deployed")
+		out[0] = int(n) if n != null else 0
+	return out
 
 ## The fallback box's material.
 func _make_panel_material() -> StandardMaterial3D:
