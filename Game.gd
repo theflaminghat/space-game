@@ -150,7 +150,7 @@ func _buildings_from_counts(raw: Dictionary) -> Dictionary:
 		var lst: Array = []
 		if v is Dictionary:
 			for b: String in v:
-				for _i in range(int(v[b])):
+				for _i in range(SaveSchema.whole(v[b], 0)):   # a count that is not a number: none
 					lst.append(b)
 		elif v is Array:
 			lst = (v as Array).duplicate()
@@ -1772,6 +1772,30 @@ func start_new_game() -> void:
 	_ai_cooldown_ms        = 0
 	_ai_capability         = 0.0
 	_ai_understood         = 0.0
+	# A load that fails partway leaves the scene holding what it had set by then, and _ready starts
+	# a new run on that scene, so anything a load sets and this function does not set again was
+	# the saved run's: its achievements and records, the clusters its neighbours held, what the
+	# alliance owed.  tests/verify_audit3_saves.gd fills every field of the save table and holds
+	# this function to clearing each one.
+	achievements_earned    = {}
+	peak_population        = 0.0
+	peak_population_year   = 0
+	peak_stars             = 0
+	peak_worlds            = 0
+	stars_at_front         = -1
+	_last_catastrophe      = {}
+	cluster_aliens         = {}
+	_punish_owed           = {}
+	allied_strikes         = []
+	_first_hostile         = {}
+	compute_forecast_share = 0.0
+	_extinction_checked_year = -1
+	# And what is worked out from the run and kept: the colonies' telescope reach, which the map's
+	# range never drops below, and the settled-tile cache, keyed on a year the new run may share.
+	_obs_sol               = Vector3(INF, INF, INF)   # counted afresh at the next push
+	_obs_colony_reach      = 0.0
+	_obs_counted           = {}
+	_tile_presence_year    = -1
 	_mark_prod_dirty()
 	_cached_storage_caps = _compute_storage_caps()   # set caps before first _process tick
 	SolarSystem.paused     = true
@@ -13619,7 +13643,13 @@ func save_game(path: String = "") -> bool:
 	if file == null:
 		push_warning("Could not write save: %s" % path)
 		return false
-	file.store_string(JSON.stringify(data, "\t"))
+	# Keys in the order the run holds them, not sorted.  A load rebuilds each map in the file's
+	# order, and the order is part of the run: the year-keyed rolls pick a star by its index in
+	# star_factions and star_polity, the sliced passes walk the worlds in it, and the evolution
+	# tree lays its lineages out in the order they diverged.  Sorted, a load named a different
+	# star for seven of nine picks and went on as a different game from the one saved.  Unsorted,
+	# a load continues as the run would have, and a second save writes the same file.
+	file.store_string(JSON.stringify(data, "\t", false))
 	file.close()
 	print("Saved to %s" % path)
 	return true
@@ -13695,17 +13725,24 @@ func load_game(path: String = "") -> bool:
 
 	var data: Dictionary = parsed
 
+	# A custom field's numbers and records below are read through SaveSchema.num, whole and flag,
+	# or checked for a record before they are used as one, never converted or cast outright: JSON
+	# writes a NaN as null, and float(null) or a number cast to a Dictionary is a script error that
+	# abandoned this function halfway.  _ready then started a new run on top of what had been set,
+	# and the save was lost for one figure.  A bad value takes its default; a bad entry is left out.
+
 	# The galaxy this run was played in, restored before anything reads a star or a cluster:
 	# every position, name and territory downstream is derived from it.  A save written before
 	# seeds existed has no key and gets 0, which reproduces exactly the sky it was written in.
-	galaxy_seed = int(data.get("galaxy_seed", 0))
+	galaxy_seed = SaveSchema.whole(data.get("galaxy_seed"), 0)
 	# Which stars fill Sol's cell.  A save from before the real sky has no key: its colonies,
 	# contacts and probes are at invented stars, and it keeps them.
 	StarMapPanel.set_home_sky(str(data.get("home_sky", "procedural")) == "real")
 	# How densely the clusters were packed.  A save from before they shrank has no key and keeps
 	# the old density: its clusters, the home cell and the real stars inside that cell are where
 	# its colonies and probes were named.
-	StarMapPanel.set_cluster_count(int(data.get("cluster_count", StarMapPanel.CLUSTER_COUNT_V1)))
+	StarMapPanel.set_cluster_count(
+		SaveSchema.whole(data.get("cluster_count"), StarMapPanel.CLUSTER_COUNT_V1))
 	StarMapPanel.set_galaxy_seed(galaxy_seed)
 	# The star is an autoload and outlives the run that shaped it, so it goes back to a pristine
 	# Sun before the saved one is applied.  Otherwise the last run's lifted total survived the
@@ -13713,10 +13750,10 @@ func load_game(path: String = "") -> bool:
 	# console's thrust multiplier, which is never saved, carried into a game that never set it.
 	SolarSystem.reset_star()
 	# A save from before stellar engineering has no star entry, and defaults to a pristine Sun.
-	SolarSystem.set_star_mass(float(data.get("star_mass_msun", 1.0)))
+	SolarSystem.set_star_mass(SaveSchema.num(data.get("star_mass_msun"), 1.0))
 	# The running total carries the slivers the mass itself is too coarse to hold.
 	SolarSystem.star_lifted_msun = maxf(SolarSystem.star_lifted_msun,
-		float(data.get("star_lifted_msun", 0.0)))
+		SaveSchema.num(data.get("star_lifted_msun"), 0.0))
 	_cluster_index_patch = -1
 
 	# Every field that is only a value, restored from the same table save_game() writes from.
@@ -13731,10 +13768,15 @@ func load_game(path: String = "") -> bool:
 	# A planet's switched-on counts are a { building -> count } and its build queue a list of
 	# jobs.  Anything else a damaged file holds under a planet is dropped here rather than read as
 	# one by production and construction for the rest of the run; no entry is what "all of it
-	# switched on" and "nothing queued" already mean.
+	# switched on" and "nothing queued" already mean.  So is a count that is not a number.
 	for pname: Variant in active_buildings.keys():
 		if active_buildings[pname] is not Dictionary:
 			active_buildings.erase(pname)
+			continue
+		var on: Dictionary = active_buildings[pname]
+		for b: Variant in on.keys():
+			if not SaveSchema.is_num(on[b]):
+				on.erase(b)
 	for pname: Variant in build_queue.keys():
 		if build_queue[pname] is not Array:
 			build_queue.erase(pname)
@@ -13748,7 +13790,9 @@ func load_game(path: String = "") -> bool:
 	GameSession.setup = {}
 	if data.get("setup_choices") is Dictionary:
 		for id: Variant in (data["setup_choices"] as Dictionary):
-			GameSession.setup[str(id)] = int((data["setup_choices"] as Dictionary)[id])
+			var pick: Variant = (data["setup_choices"] as Dictionary)[id]
+			if SaveSchema.is_num(pick):   # an option left out restarts on its default
+				GameSession.setup[str(id)] = int(pick)
 
 	_refresh_launch_endpoints()       # the launch panels stop offering worlds that are gone
 	# The sky and the cluster patch go where the save's Sol is now, rather than waiting for the
@@ -13776,14 +13820,15 @@ func load_game(path: String = "") -> bool:
 	# The renderer already clamps what it draws, so without this the count simply read as more
 	# than the maximum for the rest of the run.
 	solar_satellites_deployed = clampi(
-		int(data.get("solar_satellites_deployed", 0)), 0, _swarm_max())
+		SaveSchema.whole(data.get("solar_satellites_deployed"), 0), 0, _swarm_max())
 
 	ResearchTree.load_tree(ResearchTreeData.build())
 	if data.has("research") and data["research"] is Dictionary:
 		ResearchTree.load_state(data["research"])
 
-	stats["current_population"] = float(data.get("population", stats.get("current_population", EARTH_NATURAL_K)))
-	_people_ever_lived = float(data.get("people_ever_lived", PEOPLE_EVER_LIVED_1945))
+	stats["current_population"] = SaveSchema.num(data.get("population"),
+		float(stats.get("current_population", EARTH_NATURAL_K)))
+	_people_ever_lived = SaveSchema.num(data.get("people_ever_lived"), PEOPLE_EVER_LIVED_1945)
 
 	if data.has("planet_buildings") and data["planet_buildings"] is Dictionary:
 		planet_buildings = _buildings_from_counts(data["planet_buildings"])
@@ -13878,19 +13923,20 @@ func load_game(path: String = "") -> bool:
 
 	# Standing storage limits.  Values are re-floated because JSON restores them as untyped
 	# numbers, and _enforce_keep_limits compares them against gram floats every tick.
-	contact_doctrine = str(data.get("contact_doctrine", DoctrineData.DEFAULT_ID))
+	var cd: Variant = data.get("contact_doctrine")
+	contact_doctrine = str(cd) if cd is String else DoctrineData.DEFAULT_ID
 	# Older saves predate the setting: one of each, which is what the launch dialog always began at.
 	weapon_defaults = {"Missile": 1, "Berserker": 1, "Warship": 1}
 	var wd: Variant = data.get("weapon_defaults")
 	if wd is Dictionary:
 		for item: String in weapon_defaults.keys():
-			weapon_defaults[item] = clampi(int((wd as Dictionary).get(item, 1)), 1, WEAPON_DEFAULT_MAX)
+			weapon_defaults[item] = clampi(SaveSchema.whole((wd as Dictionary).get(item), 1),
+				1, WEAPON_DEFAULT_MAX)
+	# _vn_resume_idx and _vn_resume_year are the table's, and decoded above.
 	_vn_seeds = {}
-	_vn_resume_idx = 0
 	_vn_pending.clear()
 	_vn_head = 0
 	_vn_freed.clear()
-	_vn_resume_year = -1.0e18
 	if data.has("vn_seeds") and data["vn_seeds"] is Array:
 		for k in data["vn_seeds"]:
 			_vn_seeds[str(k)] = true
@@ -13900,6 +13946,10 @@ func load_game(path: String = "") -> bool:
 		# _vn_replicate simply finds them nothing to do.
 		for k: String in _vn_orders:
 			_vn_seeds[k] = true
+	# Each sliced pass resumes where the save left it, inside the list it walks.  The lists are
+	# the saved ones in the saved order, so this only moves a cursor a damaged or hand-edited file
+	# put past the end.
+	_vn_resume_idx = clampi(_vn_resume_idx, 0, maxi(_vn_seeds.size() - 1, 0))
 	# The work queues: lineages waiting to send their next generation, and systems freed by our
 	# weapons or newly formed that wait for the nearest colony.  Nothing rebuilds either.
 	# _vn_resume brings back a few seeds a pass, and a freed system lies inside settled space
@@ -13918,7 +13968,9 @@ func load_game(path: String = "") -> bool:
 
 	if data.has("resources") and data["resources"] is Dictionary:
 		for key in data["resources"]:
-			ResearchTree.resources[key] = float(data["resources"][key])
+			# One that is not a number keeps what the research tree's own copy of the pool said.
+			if SaveSchema.is_num(data["resources"][key]):
+				ResearchTree.resources[key] = float(data["resources"][key])
 	_laser_charge = 0.0       # saved inside the reserve; the first frame charges the array again
 	_laser_charged_year = INF
 
@@ -13935,8 +13987,8 @@ func load_game(path: String = "") -> bool:
 				var dk: String = side + "_day"
 				if not (rec.has(mk) or rec.has(dk)):
 					continue
-				var cal: Array = _calendar_date(int(rec.get(side + "_year", year)),
-					int(rec.get(mk, 0)), int(rec.get(dk, 0)))
+				var cal: Array = _calendar_date(SaveSchema.whole(rec.get(side + "_year"), year),
+					SaveSchema.whole(rec.get(mk), 0), SaveSchema.whole(rec.get(dk), 0))
 				if rec.has(mk):
 					rec[mk] = cal[1]
 				if rec.has(dk):
@@ -13945,19 +13997,18 @@ func load_game(path: String = "") -> bool:
 	# Reserved swarm slots = Solar Deployment crafts still in flight.
 	_pending_swarm = 0
 	for _l in active_launches:
-		if _l.get("status", "") == "active" and int(_l.get("payload", 0)) > 0:
-			_pending_swarm += int(_l.get("payload", 0))
+		if str(_l.get("status", "")) == "active" and SaveSchema.whole(_l.get("payload"), 0) > 0:
+			_pending_swarm += SaveSchema.whole(_l.get("payload"), 0)
 
-	if data.has("next_launch_id"):
-		_next_launch_id = int(data["next_launch_id"])
-	else:
-		_next_launch_id = active_launches.size() + 1
+	_next_launch_id = SaveSchema.whole(data.get("next_launch_id"), active_launches.size() + 1)
 
 	colonized_stars = []
 	if data.has("colonized_stars") and data["colonized_stars"] is Array:
 		for sname in data["colonized_stars"]:
 			colonized_stars.append(str(sname))
 	_resync_colonized_stars()
+	_allegiance_cursor = clampi(_allegiance_cursor, 0, maxi(colonized_stars.size() - 1, 0))
+	_econ_cursor = clampi(_econ_cursor, 0, maxi(colonized_stars.size() - 1, 0))
 	_recheck_sol_cell()
 	_migrate_compute_alloc()
 	_migrate_star_drift()
@@ -13968,8 +14019,10 @@ func load_game(path: String = "") -> bool:
 	# saved headcount to Earth plus a seed on each colony.
 	world_pop = {}
 	if data.has("world_pop") and data["world_pop"] is Dictionary:
+		# A world whose figure is not a number (a NaN, written as null) gets the seed an older save
+		# gives each colony below, rather than being left a colony with nobody on it.
 		for k: String in data["world_pop"]:
-			world_pop[k] = float(data["world_pop"][k])
+			world_pop[k] = SaveSchema.num(data["world_pop"][k], COLONY_SEED_POP)
 	else:
 		world_pop["earth"] = float(stats.get("current_population", 2_300_000_000.0))
 		for cp in colonized_planets:
@@ -13983,11 +14036,13 @@ func load_game(path: String = "") -> bool:
 	_regions = {}
 	if data.has("regions") and data["regions"] is Dictionary:
 		for k: String in data["regions"]:
+			if data["regions"][k] is not Dictionary:
+				continue
 			var rec: Dictionary = data["regions"][k]
 			_regions[k] = {
-				"colonized":   float(rec.get("colonized", 0.0)),
-				"pop":         float(rec.get("pop", 0.0)),
-				"colonizable": float(rec.get("colonizable", 0.0)),
+				"colonized":   SaveSchema.num(rec.get("colonized"), 0.0),
+				"pop":         SaveSchema.num(rec.get("pop"), 0.0),
+				"colonizable": SaveSchema.num(rec.get("colonizable"), 0.0),
 			}
 	star_factions = {}
 	if data.has("star_factions") and data["star_factions"] is Dictionary:
@@ -14000,28 +14055,37 @@ func load_game(path: String = "") -> bool:
 	# fall back to fresh epochs so their signals are still en route.
 	_alien_since = {}
 	if data.has("alien_since") and data["alien_since"] is Dictionary:
+		# A signature epoch that is not a number is worked out afresh, as an older save's are.
 		for k: String in data["alien_since"]:
-			_alien_since[k] = float(data["alien_since"][k])
+			var since: Variant = data["alien_since"][k]
+			_alien_since[k] = float(since) if SaveSchema.is_num(since) else \
+				float(year) - _star_distance_ly(k) - _roll_range("alien_epoch", 0.0, 800.0, k.hash())
 	else:
 		for k: String in star_factions:
 			_alien_since[k] = float(year) - _star_distance_ly(k) - _roll_range("alien_epoch", 0.0, 800.0, k.hash())
 	_alien_fired = {}
 	if data.has("alien_fired") and data["alien_fired"] is Dictionary:
 		for k: String in data["alien_fired"]:
+			if data["alien_fired"][k] is not Dictionary:
+				continue
 			var rec: Dictionary = data["alien_fired"][k]
 			_alien_fired[k] = {
-				"missiles":   int(rec.get("missiles", 0)),
-				"berserkers": int(rec.get("berserkers", 0)),
+				"missiles":   SaveSchema.whole(rec.get("missiles"), 0),
+				"berserkers": SaveSchema.whole(rec.get("berserkers"), 0),
 			}
 
+	# An entry that is not a number is left out, as if the save predated it: Earth and the planets
+	# are back-filled below as an older save's are.
 	_colonized_year   = {}
 	_split_thresholds = {}
 	if data.has("colonized_year") and data["colonized_year"] is Dictionary:
 		for k: String in data["colonized_year"]:
-			_colonized_year[k] = int(data["colonized_year"][k])
+			if SaveSchema.is_num(data["colonized_year"][k]):
+				_colonized_year[k] = int(data["colonized_year"][k])
 	if data.has("split_thresholds") and data["split_thresholds"] is Dictionary:
 		for k: String in data["split_thresholds"]:
-			_split_thresholds[k] = int(data["split_thresholds"][k])
+			if SaveSchema.is_num(data["split_thresholds"][k]):
+				_split_thresholds[k] = int(data["split_thresholds"][k])
 	# Earth's lineage clock starts at the 1945 game epoch.
 	if not _colonized_year.has("earth"):
 		_colonized_year["earth"]   = 1945
@@ -14040,8 +14104,12 @@ func load_game(path: String = "") -> bool:
 	if data.has("policies") and data["policies"] is Dictionary:
 		for key: String in data["policies"]:
 			# Only policies that still exist: older saves carry retired ones (the space policies).
+			# A setting of the wrong sort keeps its default: the politics page reads each one as
+			# the toggle or slider it is.
 			if policies.has(key):
-				policies[key] = data["policies"][key]
+				var pv: Variant = data["policies"][key]
+				policies[key] = SaveSchema.flag(pv, policies[key]) if policies[key] is bool \
+					else SaveSchema.num(pv, float(policies[key]))
 	_pop_cap_mult_cache = -1.0
 	politics_page.load_policies(policies)
 
@@ -14069,14 +14137,14 @@ func load_game(path: String = "") -> bool:
 				continue
 			var r: Dictionary = rv
 			_colony_news[star] = {
-				"at": float(r.get("at", year)),
-				"pop": maxf(float(r.get("pop", 0.0)), 0.0),
-				"loyalty": clampf(float(r.get("loyalty", 1.0)), 0.0, 1.0),
-				"gone": bool(r.get("gone", false)),
-				"tx": float(r.get("tx", -1.0)),
-				"tx_pop": maxf(float(r.get("tx_pop", 0.0)), 0.0),
-				"tx_loyalty": clampf(float(r.get("tx_loyalty", 1.0)), 0.0, 1.0),
-				"tx_gone": bool(r.get("tx_gone", false)),
+				"at": SaveSchema.num(r.get("at"), float(year)),
+				"pop": maxf(SaveSchema.num(r.get("pop"), 0.0), 0.0),
+				"loyalty": clampf(SaveSchema.num(r.get("loyalty"), 1.0), 0.0, 1.0),
+				"gone": SaveSchema.flag(r.get("gone"), false),
+				"tx": SaveSchema.num(r.get("tx"), -1.0),
+				"tx_pop": maxf(SaveSchema.num(r.get("tx_pop"), 0.0), 0.0),
+				"tx_loyalty": clampf(SaveSchema.num(r.get("tx_loyalty"), 1.0), 0.0, 1.0),
+				"tx_gone": SaveSchema.flag(r.get("tx_gone"), false),
 			}
 	# The removal ledger, validated rather than copied: it is nested two deep and a hand-edited
 	# or truncated file must not leave a layer holding a string where grams should be.
@@ -14093,7 +14161,7 @@ func load_game(path: String = "") -> bool:
 					continue
 				var m: Dictionary = {}
 				for compound: String in (compounds as Dictionary):
-					var g: float = float((compounds as Dictionary)[compound])
+					var g: float = SaveSchema.num((compounds as Dictionary)[compound], 0.0)
 					if g > 0.0:
 						m[compound] = g
 				if not m.is_empty():
@@ -14117,7 +14185,7 @@ func load_game(path: String = "") -> bool:
 			_world_stock[w] = StockData.normalise((data["world_stock"] as Dictionary)[w])
 	if not _world_stock.has(HOME_WORLD):
 		_world_stock[HOME_WORLD] = StockData.baseline()
-	_adapt_cursor = 0
+	_adapt_cursor = clampi(_adapt_cursor, 0, maxi(_world_stock.size() - 1, 0))
 	var order: Dictionary = StockData.normalise(data.get("colony_stock", null))
 	colony_stock = {"founders": str(order["founders"]),
 		"traits": (order["traits"] as Array).duplicate()}
@@ -14137,16 +14205,17 @@ func load_game(path: String = "") -> bool:
 	_pop_weighted_compute = 0.0
 	_pop_weighted_compute_sol = 0.0
 	_pop_weighted_life = 1.0
-	# Rebuild the evolution tree from the saved lineage map.  variant_parent is an
-	# ordered { world → parent world } dict; replaying it in insertion order
-	# guarantees each parent lineage exists before its descendant is added.
+	# Rebuild the evolution tree from the saved lineage map, { world → the world it descends from,
+	# or "" for the baseline }.  Kept in the file's order, which is the order the lineages diverged
+	# in; the tree is replayed parents first whatever that order is (add_planet_variants), because
+	# a file written with sorted keys does not keep it.
 	_variant_parent = {}
 	evolution_ui.reset_to_baseline()
 	if data.has("variant_parent") and data["variant_parent"] is Dictionary:
 		for world: String in data["variant_parent"]:
-			var parent_world: String = str(data["variant_parent"][world])
-			_variant_parent[world] = parent_world
-			evolution_ui.add_planet_variant(world, parent_world)
+			var pv: Variant = data["variant_parent"][world]
+			_variant_parent[world] = str(pv) if pv is String else ""
+		evolution_ui.add_planet_variants(_variant_parent)
 	_check_population_splits()
 
 	if data.has("stats_history") and data["stats_history"] is Dictionary:
@@ -14157,21 +14226,25 @@ func load_game(path: String = "") -> bool:
 	compound_inventory = {}
 	if data.has("compound_inventory") and data["compound_inventory"] is Dictionary:
 		var saved_inv: Dictionary = data["compound_inventory"]
-		var is_per_planet: bool = false
-		for v in saved_inv.values():
-			if v is Dictionary:
-				is_per_planet = true
-			break
+		# Per planet if any entry is a planet's store, not only the first: a damaged entry first in
+		# the file read the whole inventory as the flat format, and every other world's store as a
+		# compound.  A world whose store is not a record, and an amount that is not a number, are
+		# left out.
+		var is_per_planet: bool = saved_inv.values().any(func(v: Variant) -> bool: return v is Dictionary)
 		if is_per_planet:
 			for pname: String in saved_inv:
+				if saved_inv[pname] is not Dictionary:
+					continue
 				var pinv: Dictionary = {}
 				for compound in (saved_inv[pname] as Dictionary):
-					pinv[compound] = float(saved_inv[pname][compound])
+					if SaveSchema.is_num(saved_inv[pname][compound]):
+						pinv[compound] = float(saved_inv[pname][compound])
 				compound_inventory[pname] = pinv
 		else:
 			var earth_inv: Dictionary = {}
 			for compound in saved_inv:
-				earth_inv[compound] = float(saved_inv[compound])
+				if SaveSchema.is_num(saved_inv[compound]):
+					earth_inv[compound] = float(saved_inv[compound])
 			compound_inventory["earth"] = earth_inv
 
 	if data.has("production_jobs") and data["production_jobs"] is Array:
@@ -14217,17 +14290,17 @@ func load_game(path: String = "") -> bool:
 		stats["current_population"] = _total_population()
 
 	# Asteroid-impact schedule (old saves: schedule a fresh one from the current year).
-	_next_impact_year = int(data.get("next_impact_year",
-		year + _roll_int("impact_schedule", _impact_gap_min(), _impact_gap_max(), year)))
+	_next_impact_year = SaveSchema.whole(data.get("next_impact_year"),
+		year + _roll_int("impact_schedule", _impact_gap_min(), _impact_gap_max(), year))
 	_impact_cooldown_ms = 0
-	_next_pandemic_year = int(data.get("next_pandemic_year",
-		year + _roll_int("pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX, year)))
+	_next_pandemic_year = SaveSchema.whole(data.get("next_pandemic_year"),
+		year + _roll_int("pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX, year))
 	_pandemic_cooldown_ms = 0
-	_next_nuclear_year = int(data.get("next_nuclear_year",
-		year + _roll_int("nuclear_schedule", NUCLEAR_GAP_MIN, NUCLEAR_GAP_MAX, year)))
+	_next_nuclear_year = SaveSchema.whole(data.get("next_nuclear_year"),
+		year + _roll_int("nuclear_schedule", NUCLEAR_GAP_MIN, NUCLEAR_GAP_MAX, year))
 	_nuclear_cooldown_ms = 0
-	_next_ai_year = int(data.get("next_ai_year",
-		year + _roll_int("ai_schedule", AI_GAP_MIN, AI_GAP_MAX, year)))
+	_next_ai_year = SaveSchema.whole(data.get("next_ai_year"),
+		year + _roll_int("ai_schedule", AI_GAP_MIN, AI_GAP_MAX, year))
 	_ai_cooldown_ms = 0
 	_pending_event_notifications = []
 
@@ -14266,6 +14339,9 @@ func load_game(path: String = "") -> bool:
 	var seen_ly: Variant = data.get("observation_range_ly", 0.0)
 	if seen_ly is float or seen_ly is int:
 		StarMapPanel.set_observation_range(float(seen_ly))
+	# The colony reach is kept between pushes, and the colonies it was counted over were the last
+	# run's: a load into a scene that had held another run went on seeing as far as that one did.
+	_obs_sol = Vector3(INF, INF, INF)
 	_push_observation_range()
 	_sync_human_intel()
 	# Start paused so the player can orient before time begins running.

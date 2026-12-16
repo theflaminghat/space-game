@@ -155,6 +155,30 @@ func add_planet_variant(planet: String, parent_planet: String = "") -> bool:
 	tree.unlock_node(node_id)
 	return true
 
+## Add every lineage in a saved { world → the world it descends from, or "" } map, each one's
+## parent before it.
+##
+## add_planet_variant puts a lineage whose parent is not in the tree yet under the baseline, and a
+## load used to replay the map in the file's order on the strength of that order being the order
+## the lineages diverged in.  A save written with sorted keys does not keep it: "Alpha Centauri A"
+## came before "earth", and the colony's lineage was hung off Homo sapiens instead of Earth's.  So
+## a lineage's ancestors in the map are added first wherever they stand in it, and a map already
+## in order is added in that order.  A parent the map does not hold, or a loop in a damaged file,
+## leaves the baseline as the parent, as before.
+func add_planet_variants(parents: Dictionary) -> void:
+	var placed: Dictionary = {}
+	for world_v: Variant in parents:
+		# Up the line to the oldest ancestor not yet placed, then back down it, eldest first.
+		# Walked rather than recursed: a deep-time run can stack colonies of colonies a long way.
+		var line: Array[String] = []
+		var w: String = str(world_v)
+		while w != "" and parents.has(w) and not placed.has(w):
+			placed[w] = true
+			line.append(w)
+			w = str(parents[w])
+		for i in range(line.size() - 1, -1, -1):
+			add_planet_variant(line[i], str(parents[line[i]]))
+
 ## Highest compute (FLOP/s per individual) across all currently unlocked lineages.
 ## The baseline is always unlocked, so this never drops below the neocortex floor.
 func get_unlocked_compute_per_individual() -> float:

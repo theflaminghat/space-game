@@ -97,6 +97,9 @@ static func build() -> Dictionary:
 		"year":               1945,
 		# A fresh start, so the real stars in Sol's cell, as a new game has them.
 		"home_sky":           "real",
+		# And the clusters packed as a new game packs them.  Without the key the load took the file
+		# for one written before they shrank, and the sandbox started in the old, sparser galaxy.
+		"cluster_count":      StarMapPanel.CLUSTER_COUNT,
 		"month":              0,
 		"day":                0,
 		"population":         EARTH_POP,
@@ -121,8 +124,6 @@ static func build() -> Dictionary:
 		"stats_history":      {},
 		"compound_inventory": _inventory(),
 		"atmospheric_co2":    {},
-		"fired_events":       [],
-		"fired_event_years":  {},
 		"next_impact_year":   1995,
 		"next_pandemic_year": 1995,
 		"next_nuclear_year":  1995,

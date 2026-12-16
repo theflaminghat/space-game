@@ -563,7 +563,8 @@ at the sphere would make what is kept depend on where Sol is — so a cold shell
 `CLUSTER_COUNT_V1` (`set_cluster_count`, before `set_galaxy_seed`). Density moves every cluster
 and resizes the home cell, which decides which real stars are home ground, so an old save at the
 new density would find its colonies and probes named after places that had moved or gone.
-`verify_cluster_density` pins positions the old generator gave. Game's cache of clusters found by
+The sandbox save writes today's `CLUSTER_COUNT`, as a new game sets it; without the key it loaded
+as an old save, at the old density. `verify_cluster_density` pins positions the old generator gave. Game's cache of clusters found by
 name beyond the shell (`_far_cluster_tiles`) is keyed on the density as well as the seed.
 
 `tile_of()` / `tile_center()` / `tile_neighbours()` live in `StarMapPanel` and `Game` delegates
@@ -931,6 +932,13 @@ over Alpha. Every way a run begins goes through that function — the setup scre
 restart, and a load that failed, which starts a new run rather than leaving a scene with none.
 A run loaded from the sandbox slot is unnamed too, since the start menu rewrites that file.
 
+**A new run sets again everything a load sets.** A load that fails partway has already written
+part of the saved run into the scene, and `_ready` starts the new run on that same scene, so a
+field `start_new_game()` left alone was the saved run's: its achievements, record population,
+the clusters its neighbours held, what the alliance owed, its colonies' telescope reach.
+`verify_audit3_saves` puts a probe in every field of the save table and holds the function to
+clearing each one, so a field added to the table without a reset here fails it.
+
 Two smaller things `save_game()` gained, because a player-facing button needs them and a test
 that can look at the disk itself did not: it **creates the save directory** (on a fresh install
 `user://saves` does not exist, and `FileAccess.open(WRITE)` into a missing directory fails
@@ -953,6 +961,27 @@ entry and gets the default. `tests/fixtures/` holds four genuine saves from earl
 runs each one. `save_version` is stamped on every new save and nothing reads it yet — it exists so
 that the day a field has to *change* meaning rather than merely appear, there is something to
 branch on, which defaults alone can never express.
+
+**A bad value costs that value alone.** JSON writes a NaN as `null`, and a hand-edited or
+truncated file can hold anything; `float(null)` and a number cast to a `Dictionary` are script
+errors, and one of them used to abandon `load_game` halfway, after which `_ready` started a 1945
+run and the save was gone for one figure. The codecs give a value of the wrong sort the field's
+default and leave a map's bad entry out, and the hand-written fields read their numbers through
+`SaveSchema.num()`, `whole()` and `flag()` and check a record is one before using it, so they
+do the same. The research tree's and the statistics graph's own loaders skip a bad node or series
+and load the rest.
+
+**Keys are written in the run's order, not sorted.** A load rebuilds every map in the file's
+order, and the order is part of the run: the year-keyed rolls pick a star by its index in
+`star_factions` and `star_polity`, and the sliced passes walk their lists by index. A sorted file
+named a different star for most of those picks after a load. Written unsorted, a load continues
+as the run would have, and saving a loaded run writes the same file again. The cursors of the
+sliced passes (allegiance, colony economy, lineages, the swarm's resume pass) are saved for the
+same reason, and put back inside their lists on load; unsaved, a load started each at the top
+and the colonies visited just before the save were credited a second sweep at once. Every save
+written before this is sorted, so the evolution tree is not replayed in the file's order but
+parents first (`EvolutionTreeUI.add_planet_variants`): from a sorted file the asteroid belt came
+before Earth and its lineage was hung off the baseline instead of Earth's.
 
 ---
 
