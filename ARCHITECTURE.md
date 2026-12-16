@@ -1873,11 +1873,23 @@ charge reaching a shot. With no grid either, no shot can be charged, and the war
 **Arrivals a frame reaches together happened years apart.** `_charge_to_year` brings the charge up
 to a given year from the grid's output since `_laser_charged_year`. The impact check charges to
 the year the rock was due, and `_check_incoming_attacks` takes the projectiles due this frame in
-arrival order, charging to each one's year. One intercept decision is allowed per arrival year,
-not per pass: a salvo of six arriving over centuries used to lose all but the first to the "one
-decision per pass" rule, each hit wiping a third of Earth's buildings and the lasers with them.
-Two in the same year are still one decision. Without a standing order the first raises the
-warning, and what arrives in a later year waits in the list for the answer rather than landing.
+arrival order, charging to each one's year. Each arrival year gets a shot per laser, not one per
+pass: a salvo of six arriving over centuries used to lose all but the first to the "one decision
+per pass" rule, each hit wiping a third of Earth's buildings and the lasers with them. It was then
+one shot per arrival year whatever the array, so three charged lasers let three of a four-missile
+salvo land — and a fast-mode frame launches everything it fires in one year, so salvos arrive
+together far more often at speed. `_strike_shots` counts the shots fired at one year's arrivals,
+by a standing order or the warning's Fire, and lasts between passes. Without a standing order the
+first raises the warning; another arriving that year while a laser is left, and anything arriving
+later, waits in the list for the answer rather than landing.
+
+**Every card names what struck.** A projectile that lands is reported by kind — "Laser strike",
+"Berserker swarm" or "Relativistic impact" — and with the reason the array let it through
+(`_why_not_intercepted`): a laser strike arrives with the light that announces it and nothing can
+intercept one, it was let through, no laser stood, every laser had fired at that year's arrivals,
+or there was not a shot's charge. Every landing used to read "Relativistic impact", so in deep time,
+where every hostile has lasers and a laser is two in five of what it fires, Earth was sterilised
+again and again under a standing order with the array charged, and the cards blamed a missile.
 
 **What is in orbit is out of reach.** `_orbiting_structures` names the buildings on a world whose
 lane (`Planet.lane_type_of`) is one of `Planet.INFRA_LANES`, except ground lanes on rocky worlds.

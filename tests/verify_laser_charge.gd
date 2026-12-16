@@ -76,6 +76,15 @@ func _titles(g: Node, from: int, title: String) -> int:
 			n += 1
 	return n
 
+## The text of the last card titled `title` since index `from`, or "".
+func _desc(g: Node, from: int, title: String) -> String:
+	var out: String = ""
+	var notes: Array = g._pending_event_notifications
+	for i in range(from, notes.size()):
+		if str(notes[i].get("title", "")) == title:
+			out = str(notes[i].get("desc", ""))
+	return out
+
 func _run() -> void:
 	root.get_node("GameSession").should_load_on_start = false
 	change_scene_to_file("res://node_3d.tscn")
@@ -216,6 +225,86 @@ func _run() -> void:
 	check(_titles(g, n0, "Projectile destroyed") == 1 and not g.colonized_planets.has("mars"),
 		"two in the same year are one decision, and the other lands: %d destroyed, colonies %s, pending %d, threat %s" % [
 			_titles(g, n0, "Projectile destroyed"), str(g.colonized_planets), g.incoming_attacks.size(), str(g._pending_threat.get("kind", ""))])
+	var lost_card: String = _desc(g, n0, "Relativistic impact — colony lost")
+	check(lost_card.contains("relativistic impactor from Test Source")
+		and lost_card.contains("The array had already fired at another arriving that year"),
+		"and its card says what struck and why the array did not stop it: %s" % lost_card)
+
+	# ── A shot per laser ──
+	# Each laser holds a shot of its own, so a salvo arriving in one year meets as many shots as
+	# there are lasers.  It was one a year whatever the array: three charged lasers let three of
+	# a four-missile salvo land.
+	_set_lasers(g, 3)
+	g._strike_shots = {}
+	g.colonized_planets = ["mars"]
+	g.world_pop["mars"] = 1.0e6
+	rt.resources["energy"] = cost * 10.0
+	g.incoming_attacks = []
+	for _i in range(4):
+		g.incoming_attacks.append({"source": "Test Source", "target": "mars", "kind": "missile",
+			"start_year": g.year - 2000, "end_year": g.year - 40})
+	n0 = g._pending_event_notifications.size()
+	g._check_incoming_attacks()
+	check(_titles(g, n0, "Projectile destroyed") == 3 and not g.colonized_planets.has("mars")
+		and g.incoming_attacks.is_empty(),
+		"four in one year against three lasers: three shot down, one lands: %d destroyed, colonies %s" % [
+			_titles(g, n0, "Projectile destroyed"), str(g.colonized_planets)])
+	check(_desc(g, n0, "Relativistic impact — colony lost").contains("All 3 lasers had already fired"),
+		"and says the lasers were all spent: %s" % _desc(g, n0, "Relativistic impact — colony lost"))
+
+	# Asked rather than ordered: the second of the year waits for the answer to the first, and is
+	# offered in turn while a laser is left.
+	g._automation_rules = []
+	_set_lasers(g, 2)
+	g._strike_shots = {}
+	g.colonized_planets = ["mars"]
+	g.world_pop["mars"] = 1.0e6
+	for _i in range(2):
+		g.incoming_attacks.append({"source": "Test Source", "target": "mars", "kind": "missile",
+			"start_year": g.year - 2000, "end_year": g.year - 30})
+	g._check_incoming_attacks()
+	check(str(g._pending_threat.get("kind", "")) == "strike" and g.incoming_attacks.size() == 2
+		and g.colonized_planets.has("mars"),
+		"two in one year, two lasers, no order: the first is offered and the second waits: %d pending" % g.incoming_attacks.size())
+	g._on_threat_fire()
+	g._check_incoming_attacks()
+	check(str(g._pending_threat.get("kind", "")) == "strike" and g.incoming_attacks.size() == 1,
+		"and the second is offered once the first is answered: %d pending" % g.incoming_attacks.size())
+	g._on_threat_fire()
+	check(g.incoming_attacks.is_empty() and g.colonized_planets.has("mars"),
+		"both shot down, Mars stands: %s" % str(g.colonized_planets))
+	# With one laser, the shot the answer spent is the year's: the second lands.
+	_set_lasers(g, 1)
+	g._strike_shots = {}
+	for _i in range(2):
+		g.incoming_attacks.append({"source": "Test Source", "target": "mars", "kind": "missile",
+			"start_year": g.year - 2000, "end_year": g.year - 25})
+	g._check_incoming_attacks()
+	g._on_threat_fire()
+	n0 = g._pending_event_notifications.size()
+	g._check_incoming_attacks()
+	check(g._pending_threat.is_empty() and g.incoming_attacks.is_empty() and not g.colonized_planets.has("mars"),
+		"one laser: once it has fired at the first, the second of the year lands: threat %s, colonies %s" % [
+			str(g._pending_threat.get("kind", "")), str(g.colonized_planets)])
+	g.colonized_planets = ["mars"]
+	g.world_pop["mars"] = 1.0e6
+
+	# ── A laser strike says it is one ──
+	# Nothing can intercept it, and its card used to call it a relativistic impact, which read as
+	# a missile the array had let through.
+	g._automation_rules = [{"id": 1, "type": "defend", "planet": g.sidebar.automation_panel.DEFEND_ANY,
+		"asteroids": false, "weapons": true, "enabled": true}]
+	g.incoming_attacks = [{"source": "Test Source", "target": "mars", "kind": "laser",
+		"start_year": g.year - 2000, "end_year": g.year - 20}]
+	n0 = g._pending_event_notifications.size()
+	g._check_incoming_attacks()
+	var laser_card: String = _desc(g, n0, "Laser strike — colony lost")
+	check(not g.colonized_planets.has("mars") and laser_card.contains("a laser strike from Test Source")
+		and laser_card.contains("nothing can intercept one") and _titles(g, n0, "Projectile destroyed") == 0,
+		"a laser strike lands under a standing order and its card says why: %s" % laser_card)
+	_set_lasers(g, 1)
+	g._automation_rules = [{"id": 1, "type": "defend", "planet": "earth",
+		"asteroids": false, "weapons": true, "enabled": true}]
 	g.colonized_planets = []
 
 	g._automation_rules = []
@@ -235,7 +324,9 @@ func _run() -> void:
 	check(g.incoming_attacks.size() == 2, "shot down, it goes; the others are still to come")
 	g.incoming_attacks = []
 	# Behind the one the warning is up for, a laser pulse that cannot be shot down: it arrives
-	# later, so it waits for the answer rather than land first.
+	# later, so it waits for the answer rather than land first.  A fresh year's shots: the one
+	# just fired was at a projectile arriving the year this one is set to.
+	g._strike_shots = {}
 	g._laser_charge = cost
 	g.incoming_attacks = [
 		{"source": "Test Source", "target": "earth", "kind": "missile", "start_year": g.year - 2000, "end_year": g.year - 900},

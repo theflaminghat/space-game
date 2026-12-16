@@ -11189,12 +11189,13 @@ func _check_incoming_attacks() -> void:
 	if incoming_attacks.is_empty():
 		return
 	var still: Array = []
-	var earth_hit: bool = false
+	var earth_by: Dictionary = {}        # what struck Earth this tick, and why it was not stopped
 	var worlds_lost: Array = []          # in-system + interstellar colonies destroyed this tick
-	# Taken in the order they arrive, one intercept decision per year of arrival.  A fast-mode
-	# frame reaches projectiles spread over millions of years in one pass, and allowing one
-	# decision per pass let the array take the first of a salvo and the rest of it, arriving
-	# years apart, land together.  The array recharges from the grid between them (_charge_to_year).
+	var lost_by: Array = []              # and what struck each, the same way
+	# Taken in the order they arrive, a shot per laser per year of arrival.  A fast-mode frame
+	# reaches projectiles spread over millions of years in one pass, and allowing one decision per
+	# pass let the array take the first of a salvo and the rest of it, arriving years apart, land
+	# together.  The array recharges from the grid between them (_charge_to_year).
 	var due: Array = []
 	for a in incoming_attacks:
 		if float(year) < float(a.get("end_year", INF)):
@@ -11203,7 +11204,6 @@ func _check_incoming_attacks() -> void:
 			due.append(a)
 	due.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
 		return float(x.get("end_year", 0.0)) < float(y.get("end_year", 0.0)))
-	var decided_year: float = -INF       # the arrival year the last intercept decision was for
 	var asked_year: float = INF          # a warning is up for one arriving this year
 	for a in due:
 		var arrives: float = floorf(float(a.get("end_year", 0.0)))
@@ -11213,39 +11213,49 @@ func _check_incoming_attacks() -> void:
 			still.append(a)
 			continue
 		_charge_to_year(arrives)
-		# One shot, one kill: the array can be brought to bear on a single projectile as it comes
-		# in, so if several land in the same year the rest get through while the player answers
-		# for the first.  An offered attack stays in the list — _on_threat_fire removes it,
-		# _on_threat_accept flags it and lets this loop take it next tick — unless a standing
-		# order shot it down on the spot, in which case it is simply not carried over.  Nothing
+		# One shot, one kill, and a shot per laser: each laser can be brought to bear on one
+		# projectile as it comes in, so a salvo of more than there are lasers, arriving in the
+		# same year, gets the rest through.  It was one shot a year whatever the array, so five
+		# charged lasers let two of a three-missile salvo land — and in fast mode, where every
+		# launch of a frame leaves in the same year, salvos arrive together far more often.
+		# An offered attack stays in the list — _on_threat_fire removes it, _on_threat_accept flags
+		# it and lets this loop take it next tick — unless a standing order shot it down on the
+		# spot, in which case it is simply not carried over; one arriving the same year while the
+		# warning is up waits for the answer with it (_raise_strike_threat holds it).  Nothing
 		# here erases from incoming_attacks while walking it: that skipped the next projectile,
 		# and `still` then put the destroyed one back, to be shot and paid for again every tick.
-		if arrives > decided_year and _can_intercept(a):
-			decided_year = arrives
-			if not _raise_strike_threat(a):
+		var shots_left: bool = _strike_shots_left(arrives) > 0
+		if shots_left and _can_intercept(a):
+			if _raise_strike_threat(a):
+				_spend_strike_shot(arrives)
+			else:
 				still.append(a)
 				if not _pending_threat.is_empty():
 					asked_year = arrives
 			continue
+		var why: String = _why_not_intercepted(a, not shots_left)
 		# Remember who fired.  Every doctrine except Appeasement owes this system an answer,
 		# and Grim Trigger never stops owing it.
 		var atk_src: String = str(a.get("source", ""))
 		if atk_src != "" and DoctrineData.answers(contact_doctrine):
 			_grudges[atk_src] = int(_grudges.get(atk_src, 0)) + 1
 		var tgt: String = str(a.get("target", "earth"))
+		var by: Dictionary = {"kind": str(a.get("kind", "missile")), "source": atk_src, "why": why}
 		if tgt == "earth":
-			if not _world_gone(HOME_WORLD):
-				earth_hit = true                      # the home world specifically
+			if not _world_gone(HOME_WORLD) and earth_by.is_empty():
+				earth_by = by                         # the home world specifically
 		elif colonized_planets.has(tgt):
 			# An in-system colony world: all life on it killed, and what it had built with it,
 			# or the roster would go on producing and housing people on a sterilised world.
 			_clear_world_holdings(tgt)
 			worlds_lost.append(tgt)
+			lost_by.append(by)
 		elif _col_star_set.has(tgt):
 			_uncolonize_star(tgt)                     # an interstellar colony world
 			world_pop.erase(tgt)
 			_end_vn_lineage(tgt)
 			worlds_lost.append(tgt)
+			lost_by.append(by)
 		# else: that world was already gone before impact — the mass strikes empty space.
 	var resolved: bool = still.size() != incoming_attacks.size()
 	incoming_attacks = still
@@ -11257,28 +11267,111 @@ func _check_incoming_attacks() -> void:
 	# of individually-simulated worlds this used to consult.  A civilisation spread across six
 	# hundred star clusters and a swathe of the galaxy was being declared extinct because the
 	# home planet died, which is the exact opposite of the point of having gone.
-	if earth_hit:
+	# Each card says what struck and why the array did not stop it.  Every one used to read as a
+	# relativistic impact, so a laser strike — which nothing can intercept — looked like a missile
+	# the array had let through, and a standing order over charged lasers looked ignored.
+	if not earth_by.is_empty():
 		world_pop["earth"] = 0.0                       # everyone on Earth is killed
 		_devastate_home()
 		stats["current_population"] = _total_population()
 		var elsewhere: int = _holdings_beyond_earth()
+		var struck: String = "Earth is struck by %s and sterilised." % _strike_text(earth_by)
+		var why_e: String = str(earth_by["why"])
 		if elsewhere <= 0:
 			trigger_game_over("Relativistic bombardment",
-				"Earth is struck by a relativistic kinetic impactor and sterilised. Inhabited worlds: 0.")
+				"%s%s Inhabited worlds: 0." % [struck, "" if why_e == "" else " " + why_e])
 		else:
 			# Survived, which is the whole achievement: being hit is not the hard part.
 			grant_achievement("killing_star")
-			_announce("Relativistic impact — Earth",
-				"Earth is struck and sterilised. The species endures in %d settled place%s beyond it." % [
-					elsewhere, "" if elsewhere == 1 else "s"],
+			_announce("%s — Earth" % _strike_title(str(earth_by["kind"])),
+				"%s%s The species endures in %d settled place%s beyond it." % [
+					struck, "" if why_e == "" else " " + why_e, elsewhere, "" if elsewhere == 1 else "s"],
 				"rkkv_hit_earth_%d" % year)
 	if not worlds_lost.is_empty():
-		var desc: String = "%s is annihilated by a relativistic impact." % _body_display_name(str(worlds_lost[0])) \
-			if worlds_lost.size() == 1 \
-			else "%d worlds are annihilated by relativistic impacts." % worlds_lost.size()
-		_announce("Relativistic impact — colony lost", desc, "rkkv_hit_world_%d" % year)
+		var first: Dictionary = lost_by[0]
+		var same: bool = true
+		for b: Dictionary in lost_by:
+			same = same and str(b["kind"]) == str(first["kind"])
+		var desc: String
+		if worlds_lost.size() == 1:
+			desc = "%s is annihilated by %s." % [_body_display_name(str(worlds_lost[0])), _strike_text(first)]
+			if str(first["why"]) != "":
+				desc += " " + str(first["why"])
+		elif same:
+			desc = "%d worlds are annihilated by %s%s." % [worlds_lost.size(),
+				_strike_plural(str(first["kind"])),
+				", which nothing can intercept" if str(first["kind"]) == "laser" else ""]
+		else:
+			var lasers: int = 0
+			for b: Dictionary in lost_by:
+				if str(b["kind"]) == "laser":
+					lasers += 1
+			desc = "%d worlds are annihilated by strikes%s." % [worlds_lost.size(),
+				", %d of them by laser, which nothing can intercept" % lasers if lasers > 0 else ""]
+		_announce("%s — colony lost" % _strike_title(str(first["kind"])) if same else "Colonies lost",
+			desc, "rkkv_hit_world_%d" % year)
 	if resolved:
 		_star_map_changed()
+
+## Shots the array still has for projectiles arriving in year `arrives`: one per laser, less those
+## already fired at that year's arrivals.  Kept between passes, so one arriving with a warning up
+## and offered once it is answered finds the shot the answer spent.
+func _strike_shots_left(arrives: float) -> int:
+	var spent: int = int(_strike_shots.get("n", 0)) \
+		if float(_strike_shots.get("year", -INF)) == arrives else 0
+	return _orbital_laser_count() - spent
+
+## A shot fired at a projectile arriving in year `arrives`.
+func _spend_strike_shot(arrives: float) -> void:
+	if float(_strike_shots.get("year", -INF)) != arrives:
+		_strike_shots = {"year": arrives, "n": 0}
+	_strike_shots["n"] = int(_strike_shots["n"]) + 1
+
+## The arrival year shots were last fired at, and how many: see _strike_shots_left.  Not saved:
+## nor is the warning it lasts across.
+var _strike_shots: Dictionary = {}
+
+## Why the array let `a` through, as a sentence for the card that reports what it struck; "" when
+## there is nothing to add.  `spent` when every laser had already fired at that year's arrivals.
+## Asked as it lands, before anything else spends the energy it names.
+func _why_not_intercepted(a: Dictionary, spent: bool) -> String:
+	if str(a.get("kind", "missile")) == "laser":
+		return "A laser strike arrives with the light that announces it: nothing can intercept one."
+	if bool(a.get("no_intercept", false)):
+		return "It was let through."
+	if not _has_orbital_laser():
+		return "No Orbital Laser stood to meet it."
+	if spent:
+		var n: int = _orbital_laser_count()
+		return "The array had already fired at another arriving that year." if n == 1 \
+			else "All %d lasers had already fired at others arriving that year." % n
+	if _defence_energy() < StarMapPanel.laser_energy(0.0):
+		return "The array and the reserve held less than a shot's charge."
+	return ""
+
+## What struck, said in a sentence: "a laser strike from Vega".
+func _strike_text(by: Dictionary) -> String:
+	var what: String
+	match str(by.get("kind", "missile")):
+		"laser":     what = "a laser strike"
+		"berserker": what = "a berserker swarm"
+		_:           what = "a relativistic impactor"
+	var src: String = str(by.get("source", ""))
+	return what if src == "" else "%s from %s" % [what, src]
+
+## The same, several of them.
+static func _strike_plural(kind: String) -> String:
+	match kind:
+		"laser":     return "laser strikes"
+		"berserker": return "berserker swarms"
+	return "relativistic impacts"
+
+## The same, as a card's title.
+static func _strike_title(kind: String) -> String:
+	match kind:
+		"laser":     return "Laser strike"
+		"berserker": return "Berserker swarm"
+	return "Relativistic impact"
 
 ## A relativistic impact on the home system destroys a chunk of Earth's infrastructure,
 ## durably lowering its energy/mineral output — and therefore carrying capacity — until the
@@ -15023,6 +15116,7 @@ func _on_threat_fire() -> void:
 	_spend_defence_energy(cost)
 	_resume_after_threat()
 	var a: Dictionary = t["attack"]
+	_spend_strike_shot(floorf(float(a.get("end_year", 0.0))))
 	incoming_attacks.erase(a)
 	var kind: String = str(a.get("kind", "missile"))
 	_announce("Projectile destroyed",
