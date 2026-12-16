@@ -212,8 +212,45 @@ func _fill_request_picker() -> void:
 		pick.select(0)
 
 
+## How often the open panel asks Game again.  It is open while the clock runs, and a reply that
+## lands meanwhile, an energy reserve that fills, or a standing that changes all decide what Send
+## does.  Read once on opening, a panel left open past its own reply kept Send shut, saying a
+## message was in transit that had arrived.
+const LIVE_SEC: float = 0.5
+var _live_accum: float = 0.0
+
+func _process(delta: float) -> void:
+	if not visible or _game == null or _star == "":
+		return
+	_live_accum += delta
+	if _live_accum < LIVE_SEC:
+		return
+	_live_accum = 0.0
+	var fresh: Dictionary = _game.trade_context(_star)
+	var held: Dictionary = _game.trade_holdings(_world)
+	if fresh == _ctx and held == _holdings:
+		return
+	_ctx = fresh
+	_values = _ctx.get("values", {})
+	_holdings = held
+	_refresh_verdict()
+
+
 func _refresh() -> void:
-	# Context line.
+	_refresh_lists()
+	_refresh_verdict()
+
+
+## The two bundles, row by row.  Rebuilt only when the proposal itself changes.
+func _refresh_lists() -> void:
+	for side: String in ["offer", "request"]:
+		_fill_side(side)
+
+
+## The context line, the forecast and whether Send is open: everything that moves with the
+## game rather than with the proposal, so the live refresh does not rebuild the rows under the
+## pointer.
+func _refresh_verdict() -> void:
 	var align: String = str(_ctx.get("attitude", "unknown"))
 	var status: String = str(_ctx.get("status", ""))
 	_info.text = "%.1f ly · reply in ~%s (round trip at light speed) · relations: %s · attitude to us: %s · their supply capacity ≈ %s (light-delayed estimate) · transmission %s" % [
@@ -222,51 +259,18 @@ func _refresh() -> void:
 		Units.format_si(float(_ctx.get("capacity", 0.0)), "J"),
 		Units.format_si(float(_ctx.get("transmit_cost", 0.0)), "J")]
 
-	for side: String in ["offer", "request"]:
-		var w: Dictionary = _sides[side]
-		var list: VBoxContainer = w["list"]
-		for c in list.get_children():
-			c.queue_free()
-		var bundle: Dictionary = _offer if side == "offer" else _request
-		if bundle.is_empty():
-			var none := Label.new()
-			none.text = "Nothing added."
-			none.modulate = COL_DIM
-			list.add_child(none)
-		for k: String in bundle:
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 8)
-			var name_l := Label.new()
-			name_l.text = TradeData.display_name(k)
-			name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			row.add_child(name_l)
-			var amt_l := Label.new()
-			amt_l.text = TradeData.format_amount(k, float(bundle[k]))
-			amt_l.custom_minimum_size = Vector2(110, 0)
-			amt_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			row.add_child(amt_l)
-			var val_l := Label.new()
-			val_l.text = Units.format_si(float(bundle[k]) * float(_values.get(k, 0.0)), "J")
-			val_l.custom_minimum_size = Vector2(100, 0)
-			val_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			val_l.modulate = COL_DIM
-			row.add_child(val_l)
-			var rm := Button.new()
-			rm.text = "×"
-			rm.flat = true
-			rm.pressed.connect(_remove.bind(side, k))
-			UISound.mark(rm, UISound.SELECT)
-			row.add_child(rm)
-			list.add_child(row)
-		(w["total"] as Label).text = "Value: %s" % Units.format_si(TradeData.bundle_value(bundle, _values), "J")
-
 	# The forecast, from what is known of the partner.
 	var ov: float = TradeData.bundle_value(_offer, _values)
 	var rv: float = TradeData.bundle_value(_request, _values)
 	var assumed: String = "friendly" if align == "unknown" else align
 	var v: Dictionary = TradeData.assess(ov, rv, status, assumed, float(_ctx.get("capacity", 0.0)))
 	var lines: Array = []
-	if align == "unknown":
+	if bool(_ctx.get("own_colony", false)):
+		# A colony of ours does not negotiate (Game._resolve_own_colony_trade): what is sent is
+		# delivered, and what is asked for comes back as far as its stores can fill it.
+		v = {"reason": "own"}
+		lines.append("[color=#74e08c]A consignment to a colony of ours: what is sent is delivered, and what is asked for comes back as far as the colony's own stores can fill it.[/color]")
+	elif align == "unknown":
 		lines.append("[color=#ffd24a]Attitude to us unknown. A hostile civilisation refuses every proposal and neutral and unfriendly ones ask more; the forecast below assumes a friendly one.[/color]")
 	match str(v["reason"]):
 		"hostile":
@@ -304,7 +308,10 @@ func _refresh() -> void:
 			Units.format_si(energy_need - float(_offer.get("energy", 0.0)), "J"),
 			Units.format_si(float(_ctx.get("transmit_cost", 0.0)), "J"), Units.format_si(freight, "J")])
 	var reason: String = ""
-	if bool(_ctx.get("in_transit", false)):
+	var own_bad: String = str(_game.own_consignment_refusal(_star, _offer)) if _game else ""
+	if own_bad != "":
+		reason = own_bad
+	elif bool(_ctx.get("in_transit", false)):
 		reason = "A message to %s is already in transit; a new proposal can be sent once its reply arrives." % _star
 	elif _offer.is_empty() and _request.is_empty():
 		reason = "Add something to either side."
@@ -315,6 +322,46 @@ func _refresh() -> void:
 	_verdict.text = "\n".join(lines)
 	_send.disabled = reason != ""
 	_send.tooltip_text = reason
+
+
+## One side's rows and its total.
+func _fill_side(side: String) -> void:
+	var w: Dictionary = _sides[side]
+	var list: VBoxContainer = w["list"]
+	for c in list.get_children():
+		c.queue_free()
+	var bundle: Dictionary = _offer if side == "offer" else _request
+	if bundle.is_empty():
+		var none := Label.new()
+		none.text = "Nothing added."
+		none.modulate = COL_DIM
+		list.add_child(none)
+	for k: String in bundle:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var name_l := Label.new()
+		name_l.text = TradeData.display_name(k)
+		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(name_l)
+		var amt_l := Label.new()
+		amt_l.text = TradeData.format_amount(k, float(bundle[k]))
+		amt_l.custom_minimum_size = Vector2(110, 0)
+		amt_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(amt_l)
+		var val_l := Label.new()
+		val_l.text = Units.format_si(float(bundle[k]) * float(_values.get(k, 0.0)), "J")
+		val_l.custom_minimum_size = Vector2(100, 0)
+		val_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		val_l.modulate = COL_DIM
+		row.add_child(val_l)
+		var rm := Button.new()
+		rm.text = "×"
+		rm.flat = true
+		rm.pressed.connect(_remove.bind(side, k))
+		UISound.mark(rm, UISound.SELECT)
+		row.add_child(rm)
+		list.add_child(row)
+	(w["total"] as Label).text = "Value: %s" % Units.format_si(TradeData.bundle_value(bundle, _values), "J")
 
 
 func _world_display() -> String:

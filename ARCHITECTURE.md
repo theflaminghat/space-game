@@ -2791,8 +2791,12 @@ built, which is the thing the whole model exists to deny.
 **The politics page shows both numbers**: `72% → 0%`, where it is now and where the settings
 take it. The stocks walk towards a setting over centuries, so a page showing only the settled
 figure would report a slider as having already worked — and the lag between moving it and the
-stock answering is the whole of the decision. Game pushes `ai_exposure()` into the page from the
-throttled UI pass; `PoliticsData.existential_risk` is the settled figure and says so.
+stock answering is the whole of the decision. Game pushes `ai_exposure()` and both stocks into
+the page from the throttled UI pass, and the settled figure is `PoliticsData.settled_risk` from
+where the stocks stand: capability never falls, so a cut budget settles at the capability already
+built, and any alignment budget at all closes the gap in the end. (`existential_risk`, the same
+sum from nothing, showed investment cut to zero settling at 18% while the live figure sat at 78%
+for ever.)
 
 **It is the one ending that holdings do not blunt.** A war is fought between Earth powers, an
 impactor hits one world, a plague crosses on traffic — every other threat in this game is
@@ -3558,13 +3562,22 @@ parallel key array to slice a Dictionary and running totals with a periodic resy
 weighted compute and life sums need every world. That is a different kind of change and has not
 been made.
 
-**A consignment is not a negotiation.** `is_own_colony()` branches the whole trade path: there
-is no alignment to reveal, no standing to earn and no accept ratio, because there is nobody over
-there to haggle with. A proposal records `own` when it is sent, so one to a colony destroyed or
-seceded while it was in transit still comes back as a consignment, to a colony that is gone. `_resolve_own_colony_trade()` moves both halves for real — what was
-escrowed at home is unloaded into the colony's store, and what was asked for comes out of that
-store. A request larger than the colony can fill is **filled as far as it goes** rather than
-refused: nobody over there decided anything, and a short delivery is the honest outcome.
+**A consignment is not a negotiation.** Whether the star is a colony of ours branches the whole
+trade path: there is no alignment to reveal, no standing to earn and no accept ratio, because
+there is nobody over there to haggle with. It goes by what Sol believes (`_believed_colony`), as
+the map does, so a colony that seceded before the news is in is still shipped to as ours. A
+proposal records `own` when it is sent, so one to a colony destroyed or seceded while it was in
+transit still comes back as a consignment, to a colony that is gone or no longer answers.
+
+**It is settled when it lands, one crossing out** (`_deliver_consignment`), not when the reply is
+home: the colony takes what is sent, its loyalty answers, and the request is filled from its
+stores as they are that day — both halves for real, the request **filled as far as it goes**
+rather than refused, because nobody over there decided anything. A colony that seceded or died
+after the goods landed still sends back what was collected; one that was gone first returns them.
+The reply home (`_resolve_own_colony_trade`) only unloads. Energy, science and minerals cannot
+be sent (`own_consignment_refusal`): they are pools the whole civilisation shares, so a
+"consignment" of them landed back in the pool it left, and bought loyalty for the price of the
+transmission.
 
 **Mass costs energy to move, and that is what stops this being teleportation.** A message is
 cheap; a consignment is kinetic energy per gram at a fraction of *c*.
@@ -3697,7 +3710,7 @@ faster than one of unedited stock: what loosens the tie is the light-lag, and a 
 genome does not lengthen it. (It once did, by the Jaccard distance over spliced traits; that
 made splicing a political liability it had no business being.)
 
-**The lever is supply.** A consignment landing restores `CONSIGNMENT_GAIN`, which is what gives
+**The lever is supply.** A consignment landing with something in it restores `CONSIGNMENT_GAIN`, which is what gives
 the colony economy a purpose beyond the materials it moves — a civilisation that trades with its
 frontier keeps it. Nothing here is a hard timer: a supplied colony never falls and an ignored one
 always does, and the distance decides how much attention "not ignored" means.

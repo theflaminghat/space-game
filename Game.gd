@@ -2958,7 +2958,7 @@ func _process(delta: float) -> void:
 		# The politics page's risk row carries the LIVE exposure beside the settled one, so the
 		# centuries between moving the alignment slider and the stock answering are visible.
 		if politics_page and politics_page.visible:
-			politics_page.set_live_risk(ai_exposure())
+			politics_page.set_live_risk(ai_exposure(), _ai_capability, _ai_understood)
 		_update_hud()
 		# Keep the star map's energy readout and roster live while it's open — THROTTLED, the
 		# same way the panel refresh below is, and for a stronger reason.
@@ -4342,6 +4342,20 @@ func founding_stock(origin: String, booked: Variant = null) -> Dictionary:
 	return StockData.found(str(order["founders"]), order["traits"] as Array, stock_of(origin))
 
 
+## The stock a von Neumann probe from `origin` founds a colony with: the launching lineage's own
+## sequences, with the standing order's added — the order is civilisation-wide, and the lineage is
+## what the machine was built from.  Through _settle_stock it took the order's traits alone, so
+## a sequence a colony worked out for itself never left it with the swarm.
+func _vn_founding_stock(origin: String) -> Dictionary:
+	var order: Dictionary = StockData.normalise(colony_stock)
+	var parent: Dictionary = stock_of(origin)
+	var traits: Array = (parent["traits"] as Array).duplicate()
+	for t: Variant in (order["traits"] as Array):
+		if not traits.has(t):
+			traits.append(t)
+	return StockData.found(str(order["founders"]), traits, parent)
+
+
 ## Record the stock of a world just settled from `origin`, and hand it back.
 func _settle_stock(world: String, origin: String, booked: Variant = null) -> Dictionary:
 	var st: Dictionary = founding_stock(origin, booked)
@@ -4487,6 +4501,15 @@ func request_lineage(world: String) -> String:
 	return ""
 
 
+## Whether `world` was still a living world of ours when a request reached it in year `reach`.
+## Judged by the secession's own date where there is one, so a check made late (a fast frame
+## that crossed the whole round trip) still gets a colony that left after the request right.
+func _lineage_answers(world: String, reach: float) -> bool:
+	if _seceded.has(world):
+		return float(_seceded[world]) > reach
+	return _world_stock.has(world) and float(world_pop.get(world, 0.0)) > 0.0
+
+
 ## Deliver any lineage data whose round trip is up.
 func _check_lineage_transfers() -> void:
 	if lineage_transfers.is_empty():
@@ -4494,8 +4517,20 @@ func _check_lineage_transfers() -> void:
 	var still: Array = []
 	for t in lineage_transfers:
 		var m: Dictionary = t
+		# Whether anyone was there to answer is settled when the request arrives, halfway round:
+		# a colony that seceded or died before then sends nothing back, whatever it held when
+		# the request left.  A lineage goes with a colony that leaves.
+		var reach: float = 0.5 * (float(m.get("start_year", 0.0)) + float(m.get("end_year", INF)))
+		if not m.has("answered") and float(year) >= reach:
+			m["answered"] = _lineage_answers(str(m.get("world", "")), reach)
 		if float(year) < float(m.get("end_year", INF)):
 			still.append(m)
+			continue
+		if not bool(m.get("answered", true)):
+			_announce("No answer from %s" % _body_display_name(str(m.get("world", ""))),
+				"The request to %s for its sequence data has gone unanswered." % \
+					_body_display_name(str(m.get("world", ""))),
+				"lineage_none_%s_%d" % [str(m.get("world", "")), year])
 			continue
 		var got: Array = []
 		for v in (m.get("traits", []) as Array):
@@ -4522,6 +4557,68 @@ func _on_star_selected_info(star: String) -> void:
 	if sidebar and sidebar.star_map:
 		sidebar.star_map.set_lineage_state(lineage_ui_state(star))
 		sidebar.star_map.set_colony_intel(_selected_colony_intel(star))
+		_push_action_refusals()
+
+
+## The map's refusals for the selected star and for the open dialog's target, which can differ.
+func _push_action_refusals() -> void:
+	var sm: StarMapPanel = sidebar.star_map
+	var out: Dictionary = {}
+	for st: String in [str(sm.selected_star()), sm.dialog_target()]:
+		if st != "" and not out.has(st):
+			out[st] = action_refusals(st)
+	sm.set_action_refusals(out)
+
+
+## Why each order the star map can give at `star` would be refused now, by the tests the order's
+## own handler makes: action → reason, and no entry where it would go ahead.
+##
+## The map gates its buttons on research and stock, which it is told, but not on what is already
+## in the air, which it is not: a second colony ship, a probe to a system already probed or one
+## already on its way, a message while the last one awaits its reply, a laser while a strike is
+## in flight.  Each of those handlers returns without a word, so the button pressed and nothing
+## happened.  The reasons come from here so that the button and the handler cannot disagree.
+##
+## Keys: "colonize", "vnprobe", "probe" (and "probed" as well when it is refused for having been
+## probed already), "message" (contact, alliance and war: one transmission at a time), "transmit"
+## (contact and alliance, which cost energy where a declaration does not), "war", "laser",
+## "fleet".
+func action_refusals(star: String) -> Dictionary:
+	var out: Dictionary = {}
+	if star == "":
+		return out
+	for m in interstellar_missions:
+		if str(m.get("target", "")) == star:
+			var craft: String = "von Neumann probe" if bool(m.get("vn", false)) else "colony ship"
+			var why: String = "A %s is already on its way to %s." % [craft, star]
+			out["colonize"] = why
+			out["vnprobe"] = why
+			break
+	if _infra_probed.has(star):
+		out["probe"] = "%s has been probed: everything there is already on record." % star
+		out["probed"] = out["probe"]
+	else:
+		for m in probe_missions:
+			if str(m.get("target", "")) == star:
+				out["probe"] = "A recon probe is already on its way to %s." % star
+				break
+	for m in outgoing_messages:
+		if str(m.get("target", "")) == star:
+			out["message"] = "A message to %s is already in transit; nothing more can be sent until its reply is in, %s." % [
+				star, FactionIntel.fmt_year(float(m.get("end_year", year)))]
+			break
+	if float(ResearchTree.resources.get("energy", 0.0)) < MSG_ALLY_ENERGY:
+		out["transmit"] = "A transmission takes %s; the reserve holds %s." % [
+			Units.format_si(MSG_ALLY_ENERGY, "J"),
+			Units.format_si(float(ResearchTree.resources.get("energy", 0.0)), "J")]
+	match str(_diplo_status.get(star, "")):
+		"war":
+			out["war"] = "Already at war with %s." % star
+		"allied":
+			out["fleet"] = "%s is already allied to us." % star
+	if _attack_in_flight(star):
+		out["laser"] = "A strike of ours is already on its way to %s; the laser fires again once it lands." % star
+	return out
 
 
 ## The info box asked a colony for its lineage data.
@@ -4603,8 +4700,14 @@ func lineage_ui_state(world: String) -> Dictionary:
 	if splicing != "":
 		var left: float = maxf(StockData.splice_years_needed(st)
 			- float(st.get("splice_done", 0.0)), 0.0)
-		line += "\n%s is going into its people — ~%s to go." % [
-			StockData.trait_label(splicing), Units.format_si(left, "yr")]
+		var done: float = float(st.get("splice_done", 0.0))
+		if done < 0.0:
+			line += "\nThe order for %s is on its way — ~%s until it arrives, then ~%s of work." % [
+				StockData.trait_label(splicing), Units.format_si(-done, "yr"),
+				Units.format_si(StockData.splice_years_needed(st), "yr")]
+		else:
+			line += "\n%s is going into its people — ~%s to go." % [
+				StockData.trait_label(splicing), Units.format_si(left, "yr")]
 	# What could be spliced into this world: everything the civilisation can write that it is
 	# not already carrying and is not already taking up.
 	var targets: Array = []
@@ -4667,7 +4770,10 @@ func splice_trait(world: String, trait_id: String) -> String:
 		return why
 	var st: Dictionary = stock_of(world)
 	st["splice"] = trait_id
-	st["splice_done"] = 0.0
+	# The order is a transmission, and a colony light-centuries out starts work when it arrives:
+	# the clock starts that far behind.  It was taking effect the moment it was given, so a
+	# colony 860 ly away carried the sequence forty-five years after the order left Sol.
+	st["splice_done"] = -_lineage_distance(world)
 	_world_stock[world] = st
 	return ""
 
@@ -4842,12 +4948,15 @@ func _tick_colony_news(star: String, dist: float, loy: float, is_gone: bool) -> 
 	var pop: float = float(world_pop.get(star, 0.0))
 	var rec: Variant = _colony_news.get(star)
 	if not (rec is Dictionary):
-		# Founded now.  You know what you sent, and nothing is crossing yet.
-		_colony_news[star] = {
-			"at": float(year), "pop": pop, "loyalty": loy, "gone": is_gone,
+		# First asked about.  What you know is what you sent: a loyal colony, dated from its
+		# founding.  How it is today goes out below and crosses like any other report — the
+		# record used to start with today's figures, so one fast frame that drained a far colony
+		# had it read "in open secession" at Sol with no delay at all.
+		rec = {
+			"at": minf(float(_colony_year.get(star, year)), float(year)), "pop": pop,
+			"loyalty": AllegianceData.FOUNDED_AT, "gone": false,
 			"tx": -1.0, "tx_pop": 0.0, "tx_loyalty": 0.0, "tx_gone": false,
 		}
-		return
 	var r: Dictionary = rec
 	var tx: float = float(r.get("tx", -1.0))
 	if tx >= 0.0 and float(year) >= tx + dist:
@@ -4898,6 +5007,8 @@ func _secede_colony(star: String) -> void:
 	_col_star_set.erase(star)
 	world_pop.erase(star)
 	_world_stock.erase(star)
+	_split_thresholds.erase(star)
+	compound_inventory.erase(star)      # its stores are its own now
 	_end_vn_lineage(star)               # and so do its probe works
 	_invalidate_pop_parts()
 	_mark_prod_dirty()
@@ -4910,6 +5021,10 @@ func _secede_colony(star: String) -> void:
 		"name": "Earth", "alignment": "peaceful"}
 	var splinter: Dictionary = Polities.splinter_of(parent, _star_pos(star),
 		galaxy_seed, _next_polity_serial(), _hostile_share(), "friendly")
+	# Where it came from, as a breakaway alien state keeps it, for its page.  No parent_id: it is
+	# not any government's offshoot, and that is how an old save tells one of ours apart.
+	splinter["parent_name"] = "our colony at %s" % star
+	splinter["founded"] = float(year)
 	_factions[str(splinter["id"])] = splinter
 	_attach_star_to_polity(star, str(splinter["id"]))
 	_alien_since[star] = float(year)   # its signature begins here, en route to Sol like any other
@@ -6572,6 +6687,10 @@ func _record_removed(body: String, layer: String, compound: String, grams: float
 	var m: Dictionary = byl.get(layer, {})
 	m[compound] = float(m.get(compound, 0.0)) + grams
 	byl[layer] = m
+	# "Mine a world down to its mantle": the first gram out of a mantle, or a core under it.  It
+	# was granted only when the whole world was gone, which is the far side of the mantle.
+	if layer == "mantle" or layer == "core":
+		grant_achievement("core_sample")
 
 
 ## What is left of one layer: compound → grams, with anything exhausted dropped.
@@ -8420,7 +8539,9 @@ func _on_colonize_requested(star_name: String, gamma_max: float, accel: float) -
 	if dist <= 0.0:
 		return
 	var plan: Dictionary = StarMapPanel.plan_flight(dist, gamma_max, accel)
-	var cost: float = float(plan["energy"])
+	# The founders are the payload: ten million people weigh more than a hundred thousand, as
+	# the in-system colony ship already charges (StockData.mass_mult_of).
+	var cost: float = float(plan["energy"]) * StockData.mass_mult_of(colony_stock)
 	if ResearchTree.resources.get("energy", 0.0) < cost:
 		return
 	ResearchTree.resources["energy"] = maxf(0.0,
@@ -8558,9 +8679,14 @@ func _check_interstellar_arrivals() -> void:
 				if tpos.distance_to(SolarSystem.sol_position()) > DETAILED_RADIUS_LY:
 					# Far colony — folded into the statistical region; no individual world, and no
 					# individual replication (the region spreads statistically from here on).
-					# Silent — the autonomous swarm's per-region events would flood the timeline;
-					# progress is summarised by _vn_check_milestone instead.
+					# Silent for the swarm — its per-region events would flood the timeline, and
+					# progress is summarised by _vn_check_milestone instead.  A crewed ship the
+					# player sent is one landing, and is told like any other.
 					_region_colonize(tpos)
+					if not vn:
+						_announce("Interstellar Colony",
+							"A self-sustaining human colony is established around %s, far enough out that it is counted with its region of the galaxy." % target,
+							"interstellar_arrival_%s_%d" % [target, year])
 				else:
 					_colonize_star(target)
 					_colony_year[target] = year   # start its infrastructure clock
@@ -8580,6 +8706,9 @@ func _check_interstellar_arrivals() -> void:
 						var o: Dictionary = StockData.normalise(order)
 						st = StockData.found(str(o["founders"]), o["traits"] as Array,
 							stock_of(from_world))
+						_world_stock[target] = st
+					elif vn:
+						st = _vn_founding_stock(from_world)
 						_world_stock[target] = st
 					else:
 						st = _settle_stock(target, from_world)
@@ -9582,6 +9711,33 @@ func _uncolonize_star(star_name: String) -> void:
 	colonized_stars.erase(star_name)
 	_col_star_set.erase(star_name)
 
+## A colony of ours destroyed outright: struck, not seceded.  Everything that was its goes, and
+## the star is free again.
+##
+## The strike path only took it off the roster and ended its probe works, so the dead colony's
+## stores, genome, loyalty and news stayed keyed to the star — a colony founded there later
+## began with them — and the star was never offered back to the swarm, which settles a cleared
+## system only when told it is clear (_vn_freed, as _wipe_system does for anyone else's).
+func _lose_colony_star(star: String) -> void:
+	_uncolonize_star(star)
+	world_pop.erase(star)
+	_end_vn_lineage(star)
+	_forget_colony_records(star)
+	if not _vn_freed.has(star):
+		_vn_freed.append(star)
+	_invalidate_pop_parts()
+
+
+## The per-colony records that belong to the colony and not to the star: what it held, who
+## its people were, how loyal they were and the last that was heard of them.
+func _forget_colony_records(star: String) -> void:
+	compound_inventory.erase(star)
+	_world_stock.erase(star)
+	_split_thresholds.erase(star)
+	colony_loyalty.erase(star)
+	_colony_news.erase(star)
+	_colony_year.erase(star)
+
 ## Rebuild the mirror from the list — for the two places that replace the list wholesale.
 func _resync_colonized_stars() -> void:
 	_col_star_set = {}
@@ -9612,12 +9768,13 @@ func _region_taken(pos: Vector3) -> bool:
 ## and a foothold in a cluster must not stop spreading just because nothing else has been
 ## claimed yet.
 func _settle_clusters() -> void:
-	if cluster_colonized.is_empty():
-		return
+	# The clock moves while there is nothing to grow, too.  It returned first, and the first
+	# foothold then grew by every year since the run began: one landing two hundred thousand
+	# years in was settled outright the year after.
 	var dyears: float = float(year) - _cluster_last_year
-	if dyears <= 0.0:
+	_cluster_last_year = maxf(_cluster_last_year, float(year))
+	if cluster_colonized.is_empty() or dyears <= 0.0:
 		return
-	_cluster_last_year = float(year)
 	for cname: String in cluster_colonized:
 		var frac: float = float(cluster_colonized[cname])
 		if frac >= 1.0:
@@ -9632,12 +9789,12 @@ func _settle_clusters() -> void:
 
 func _update_regions() -> void:
 	_settle_clusters()
-	if _regions.is_empty():
-		return
+	# As for the clusters: the clock runs while no region is held, or the first one inherits the
+	# whole run's growth on its first tick.
 	var dyears: float = float(year) - _region_last_year
-	if dyears <= 0.0:
+	_region_last_year = maxf(_region_last_year, float(year))
+	if _regions.is_empty() or dyears <= 0.0:
 		return
-	_region_last_year = float(year)
 	var r_growth: float = POP_GROWTH_PER_YEAR * PoliticsData.pop_growth_mult(policies)
 	var decay: float = exp(-r_growth * dyears)
 	var to_seed: Array = []   # defer neighbour seeding so we don't mutate _regions mid-iteration
@@ -10034,6 +10191,7 @@ func refresh_star_map() -> void:
 	# shows on the open info box rather than on the next click.
 	sidebar.star_map.set_lineage_state(
 		lineage_ui_state(str(sidebar.star_map.selected_star())))
+	_push_action_refusals()
 	# Who else lives in each cluster, so the readout can say before the player aims at it.
 	#
 	# Only the ones the player can actually be told about: Sol's own neighbourhood, whatever is
@@ -10136,6 +10294,7 @@ func refresh_star_map() -> void:
 	sidebar.star_map.set_arsenal(_item_stock("Missile"), _item_stock("Berserker"), _item_stock("Warship"))
 	sidebar.star_map.set_weapon_defaults(weapon_defaults)
 	sidebar.star_map.set_vn_stock(_item_stock("VNProbe"))
+	sidebar.star_map.set_colony_mass_mult(StockData.mass_mult_of(colony_stock))
 	sidebar.star_map.set_year(float(year))
 	_push_observation_range()
 	sidebar.star_map.set_front(front_map_cells())
@@ -10957,10 +11116,9 @@ func _spread_aliens(dyears: float) -> void:
 				_factions[str(splinter["id"])] = splinter
 				_attach_star_to_polity(tgt, str(splinter["id"]))
 				holdings[str(splinter["id"])] = 1
-				_announce("A state breaks away",
-					"%s has declared itself independent of %s. Both are %s." % [
-						str(splinter["name"]), str(parent["name"]), str(splinter["race_name"])],
-					"splinter_%s" % str(splinter["id"]))
+				# Not announced.  Its first system is a fresh colony nobody has detected, and it
+				# is met like one, its origin on its page then.  A card here named governments
+				# nobody had seen, the moment they formed, up to two hundred a call.
 			else:
 				_attach_star_to_polity(tgt, pid)
 				holdings[pid] = int(holdings.get(pid, 0)) + 1
@@ -10976,11 +11134,22 @@ func _conquer_system(tgt: String, src: String, pid: String) -> void:
 	# neither — and the answer recorded it as the one we struck first.
 	_close_punishment(tgt, "taken")
 	_grudges.erase(tgt)
+	# So does every standing we had with it, and what contact told us.  Only an alliance was
+	# cleared before: a system we were at war with stayed at war under a conqueror that is our
+	# friend, and fired on us with its arsenal, and the conqueror's traits read as confirmed
+	# there without anyone having spoken to it.  What we know of the conqueror is what we know
+	# of its government, wherever we learned it.
+	var was: String = str(_diplo_status.get(tgt, ""))
+	_diplo_status.erase(tgt)
+	var known: Variant = _faction_known.get(pid)
+	if known is Dictionary and bool((known as Dictionary).get("aligned", false)):
+		_known_alignments[tgt] = true
+	else:
+		_known_alignments.erase(tgt)
 	# An ally taken by force.  The alliance was with the government that held it, which no longer
 	# does — left in place, the standing made the conqueror's new system one of our allies, and a
 	# punisher of itself.  The taking is an aggression the rest punish.
-	if str(_diplo_status.get(tgt, "")) == "allied":
-		_diplo_status.erase(tgt)
+	if was == "allied":
 		_record_aggression(src, "took the allied system %s by force" % tgt, false)
 	# A conquered system is a damaged one: its development is set back, which also means its
 	# captured arsenal is not immediately turned on the next neighbour.
@@ -11118,13 +11287,16 @@ func _launch_alien_attacks(dyears: float) -> void:
 	# launch rate.  The larger the player's arsenal, the harder the throttle (down to a floor); it
 	# never stops entirely.  Edge-announced so the player understands the lull (and its return).
 	var deter_strength: float = _player_deterrent_strength()
-	var deterred: bool = deter_strength > 0.0 and not hostiles.is_empty()
+	# Held while the stockpile is, whoever is out there: it went with the last hostile too, and
+	# the card that said so claimed the stockpile was empty when it was not, then announced it
+	# again when the next hostile appeared.
+	var deterred: bool = deter_strength > 0.0
+	# The moment a hostile has to take the arsenal seriously: it is what cuts their strike rate.
+	if deterred and not hostiles.is_empty():
+		grant_achievement("deterrence")
 	if deterred != _deterrent_active:
 		_deterrent_active = deterred
 		if deterred:
-			# The moment a hostile has to take the arsenal seriously: it is what cuts their
-			# strike rate.
-			grant_achievement("deterrence")
 			_announce("Deterrence established",
 				"Berserker stockpile: %d. Hostile strike rate: %d%% of baseline." % [
 					_item_stock("Berserker"),
@@ -11161,6 +11333,7 @@ func _launch_alien_attacks(dyears: float) -> void:
 	count = mini(count, RKKV_MAX_INFLIGHT - incoming_attacks.size())
 	if count <= 0:
 		return
+	var launched: int = 0
 	for _i in range(count):
 		var src: String = str(hostiles[_roll_pick("rkkv_src", hostiles.size(), year, _i)])
 		var tgt: String = str(targets[_roll_pick("rkkv_tgt", targets.size(), year, _i)])
@@ -11205,8 +11378,10 @@ func _launch_alien_attacks(dyears: float) -> void:
 			grant_achievement("dark_forest")
 		incoming_attacks.append({
 			"source": src, "target": tgt, "kind": kind,
+			"source_pid": str(star_polity.get(src, "")),   # who fired it, if the star changes hands
 			"start_year": float(year), "end_year": float(year) + dist / beta,
 		})
+		launched += 1
 		# Fired at us: an aggression the alliance punishes — unless we struck first.
 		_record_aggression(src, "fired %s at %s" % [FactionIntel.weapon_text(kind),
 			_body_display_name(tgt) if PLANET_TYPES.has(tgt) else tgt], true)
@@ -11215,11 +11390,13 @@ func _launch_alien_attacks(dyears: float) -> void:
 			FactionIntel.weapon_text(kind),
 			_body_display_name(tgt) if PLANET_TYPES.has(tgt) else tgt, src,
 			FactionIntel.fmt_year(float(year) + dist / beta)])
-	# One throttled "inbound" notice (not one per missile) — impacts are always reported.
-	if float(year) - _rkkv_notice_year >= RKKV_LAUNCH_NOTICE_GAP:
+	# One throttled "inbound" notice (not one per missile) — impacts are always reported.  What
+	# actually left, not what was planned: a source with nothing to fire is skipped above, and a
+	# young civilisation's empty magazine reported projectiles that were never launched.
+	if launched > 0 and float(year) - _rkkv_notice_year >= RKKV_LAUNCH_NOTICE_GAP:
 		_rkkv_notice_year = float(year)
-		var note: String = "%d relativistic projectiles are tracked inbound toward human worlds." % count \
-			if count > 1 else "A relativistic projectile is tracked inbound toward a human world."
+		var note: String = "%d relativistic projectiles are tracked inbound toward human worlds." % launched \
+			if launched > 1 else "A relativistic projectile is tracked inbound toward a human world."
 		_announce("Relativistic projectiles inbound", note, "rkkv_notice_%d" % year)
 
 ## Resolve relativistic missiles whose arrival year has passed.  A colony strike wipes that
@@ -11276,8 +11453,14 @@ func _check_incoming_attacks() -> void:
 		var why: String = _why_not_intercepted(a, not shots_left)
 		# Remember who fired.  Every doctrine except Appeasement owes this system an answer,
 		# and Grim Trigger never stops owing it.
+		# Owed by the government that fired it, not by whoever holds the star when it lands: a
+		# system taken in the meantime — by a conqueror, or by our own fleet for a client of ours
+		# — was being answered for its old holder's shot, and the answer marked us as the one
+		# that struck the new government first.
 		var atk_src: String = str(a.get("source", ""))
-		if atk_src != "" and DoctrineData.answers(contact_doctrine):
+		var fired_by: String = str(a.get("source_pid", star_polity.get(atk_src, "")))
+		if atk_src != "" and DoctrineData.answers(contact_doctrine) \
+				and str(star_polity.get(atk_src, "")) == fired_by and not _allied_to_us(atk_src):
 			_grudges[atk_src] = int(_grudges.get(atk_src, 0)) + 1
 		var tgt: String = str(a.get("target", "earth"))
 		var by: Dictionary = {"kind": str(a.get("kind", "missile")), "source": atk_src, "why": why}
@@ -11291,9 +11474,7 @@ func _check_incoming_attacks() -> void:
 			worlds_lost.append(tgt)
 			lost_by.append(by)
 		elif _col_star_set.has(tgt):
-			_uncolonize_star(tgt)                     # an interstellar colony world
-			world_pop.erase(tgt)
-			_end_vn_lineage(tgt)
+			_lose_colony_star(tgt)                    # an interstellar colony world
 			worlds_lost.append(tgt)
 			lost_by.append(by)
 		# else: that world was already gone before impact — the mass strikes empty space.
@@ -11475,9 +11656,10 @@ func _deterrence_mult(strength: float) -> float:
 	return clampf(DETERRENCE_MULT * pow(DETERRENCE_STACK, strength - 1.0), DETERRENCE_FLOOR, 1.0)
 
 ## Fire the Orbital Laser at a star system: a light-speed white pulse that crosses the
-## distance over the light-travel time, then obliterates whatever force is there.  Energy
-## cost grows with distance² (the beam spreads).
-func _on_laser_requested(star_name: String, power: float) -> void:
+## distance over the light-travel time, then obliterates whatever force is there.  The energy is
+## flat (StarMapPanel.laser_energy).  There is no power setting: a pulse that lands destroys what
+## is there however strong it was, so a dearer one bought nothing.
+func _on_laser_requested(star_name: String) -> void:
 	if game_over or star_name == "" or not _has_orbital_laser():
 		return
 	if _attack_in_flight(star_name):
@@ -11485,14 +11667,13 @@ func _on_laser_requested(star_name: String, power: float) -> void:
 	var dist: float = _star_distance_ly(star_name)
 	if dist <= 0.0:
 		return
-	var pw: float = maxf(power, 1.0)
-	var cost: float = StarMapPanel.laser_energy(dist) * pw
+	var cost: float = StarMapPanel.laser_energy(dist)
 	if ResearchTree.resources.get("energy", 0.0) < cost:
 		return
 	ResearchTree.resources["energy"] = maxf(0.0,
 		float(ResearchTree.resources.get("energy", 0.0)) - cost)
 	interstellar_attacks.append({
-		"target": star_name, "kind": "laser", "power": pw,
+		"target": star_name, "kind": "laser",
 		"start_year": float(year), "end_year": float(year) + dist,   # light speed: 1 ly/yr
 	})
 	_note_our_hostility(star_name)
@@ -11722,6 +11903,9 @@ func _apply_doctrine() -> void:
 		if owed <= 0 or not star_factions.has(src):
 			_grudges.erase(src)
 			continue
+		if _allied_to_us(src):
+			_grudges.erase(src)             # on our side now: the doctrine does not fire on allies
+			continue
 		if in_flight.has(src):
 			continue                        # the answer is already on its way
 		if missiles < 1.0 or _energy_reserve() < cost:
@@ -11812,6 +11996,19 @@ func _allied_systems() -> Array:
 			out.append(star)
 	return out
 
+## Whether `star`'s government is allied with us, at this star or at any other it holds: the
+## standing is recorded per star, and an alliance is with the government.
+func _allied_to_us(star: String) -> bool:
+	if str(_diplo_status.get(star, "")) == "allied":
+		return true
+	var pid: String = str(star_polity.get(star, ""))
+	if pid == "":
+		return false
+	for s2: String in _allied_systems():
+		if str(star_polity.get(s2, "")) == pid:
+			return true
+	return false
+
 ## The alliance, as far as `offender` is concerned: every ally (`allied`, from _allied_systems,
 ## when the caller already has it) that is not of the offender's own government.  A government
 ## does not punish itself.
@@ -11832,6 +12029,10 @@ func _punishers_of(offender: String, allied: Variant = null) -> Array:
 ## and waits on the strike already owed.
 func _record_aggression(src: String, what: String, against_us: bool) -> void:
 	if src == "" or not star_factions.has(src):
+		return
+	# One ally against another is not the alliance's to punish: it would have the rest strike
+	# and wipe out a system that is on our side.  A government can be aggressive and our friend.
+	if _allied_to_us(src):
 		return
 	if against_us:
 		var k: String = _hostility_key(src)
@@ -11872,6 +12073,9 @@ func _apply_alliance_punishment() -> void:
 	for off: String in _punish_owed.keys():
 		if not star_factions.has(off):
 			_close_punishment(off, "gone")   # removed by somebody else: there is nothing to punish
+			continue
+		if _allied_to_us(off):
+			_close_punishment(off, "allied") # it has joined us since: the alliance does not strike its own
 			continue
 		if under_fire.has(off):
 			continue                        # the strike owed is on its way
@@ -11964,15 +12168,20 @@ func _close_punishment(off: String, how: String, by: String = "", what: String =
 			"punish_done_%s_%d" % [off, year], {"star": off})
 	elif how == "taken":
 		_chronicle_known_at(off, "The alliance stands down at %s: the government that attacked it no longer holds the system." % off)
+	elif how == "allied":
+		_chronicle_known_at(off, "The alliance stands down at %s: it is allied with us now." % off)
 	else:
 		_chronicle_known_at(off, "The alliance stands down: nobody is left at %s to punish." % off)
 
 ## Seed a star with a crafted von Neumann Probe.  This replaces the old automation toggle: the
 ## fleet is no longer a switch you flip but an object you build, launch, and then cannot recall
 ## — on arrival it colonises and assembles fresh probes that leave on their own.
+## `doctrine` is recorded with the orders and read by nothing: how anyone found is treated is the
+## Contact Doctrine's (_apply_doctrine).  Left as a parameter for the callers that pass one.
 func _on_vn_probe_requested(star_name: String, gamma_max: float, accel: float,
-		mission: String = DoctrineData.DEFAULT_MISSION,
-		doctrine: String = DoctrineData.DEFAULT_ID) -> void:
+		mission: String = DoctrineData.DEFAULT_MISSION, doctrine: String = "") -> void:
+	if doctrine == "":
+		doctrine = contact_doctrine
 	if game_over or star_name == "" or _col_star_set.has(star_name):
 		return
 	# Only a mission that CLAIMS the system is refused.  A surveyor or a relay threatens nobody,
@@ -12119,6 +12328,10 @@ func _check_message_arrivals() -> void:
 		return
 	var still: Array = []
 	for m in outgoing_messages:
+		# A consignment to a colony of ours is settled when it gets there, halfway round.
+		if bool(m.get("own", false)) and not bool(m.get("delivered", false)) \
+				and float(year) >= 0.5 * (float(m.get("start_year", 0.0)) + float(m.get("end_year", INF))):
+			_deliver_consignment(m)
 		if float(year) >= float(m.get("end_year", INF)):
 			if str(m.get("kind", "")) == "trade" and (m as Dictionary).has("offer"):
 				_resolve_trade(m)
@@ -12129,31 +12342,37 @@ func _check_message_arrivals() -> void:
 	outgoing_messages = still
 	_star_map_changed()
 
-## A shipment between two of our own worlds, arriving.
+## A consignment to one of our own colonies reaching it, one light-crossing after it was sent.
+##
+## This is where it is settled, not when the reply gets home: the colony takes what is sent and
+## fills the request from its stores as they are on the day the ship arrives, and its loyalty
+## answers then.  Settled at the reply, a whole crossing late, the colony was supplied by a ship
+## that had not reached it, and one that seceded after the goods had landed sent them back.
 ##
 ## Both halves move for real: what was escrowed at home is unloaded into the colony's own store,
-## and what was asked for comes out of that store and lands at `world`. A colony that has spent
-## the intervening centuries shipping its stock elsewhere simply has less than it did, and the
+## and what was asked for comes out of that store and starts home.  A colony that has spent the
+## intervening centuries shipping its stock elsewhere simply has less than it did, and the
 ## request is filled as far as it goes — refusing outright would be stranger, because nobody
 ## over there decided anything.
-func _resolve_own_colony_trade(m: Dictionary, star: String, world: String, where: String,
-		offer: Dictionary, request: Dictionary) -> void:
+func _deliver_consignment(m: Dictionary) -> void:
+	m["delivered"] = true
+	var star: String = str(m.get("target", ""))
 	if not is_own_colony(star):
-		_trade_transfer(offer, world)
-		_announce("Nothing left at %s" % star,
-			"The consignment to %s came back: the colony is gone. Returned to %s: %s." % [
-				star, where, TradeData.bundle_text(offer)],
-			"ship_lost_%s_%d" % [star, year])
+		m["landed"] = false
+		m["refused_by"] = "seceded" if _seceded.has(star) else "gone"
 		return
-	# Delivered: the outbound half lands in the colony's own store.
+	m["landed"] = true
+	var offer: Dictionary = m.get("offer", {})
 	for k: String in offer:
 		_add_stockpile(k, float(offer[k]), star)
-	# And somebody at home still cares, which the far end can tell — see _supply_allegiance.
-	_supply_allegiance(star)
-	# Collected: the inbound half, as far as the colony can actually fill it.
+	# And somebody at home still cares, which the far end can tell — see _supply_allegiance.  Only
+	# for something that arrived: a ship that came only to collect is not a supply run.
+	if not offer.is_empty():
+		_supply_allegiance(star)
 	var got: Dictionary = {}
 	var short: Dictionary = {}
 	var inv: Dictionary = _planet_inv(star)
+	var request: Dictionary = m.get("request", {})
 	for k: String in request:
 		var want: float = float(request[k])
 		if k in GLOBAL_POOLS:
@@ -12167,6 +12386,31 @@ func _resolve_own_colony_trade(m: Dictionary, star: String, world: String, where
 			got[k] = take
 		if take < want - 1.0:
 			short[k] = want - take
+	m["got"] = got
+	m["short"] = short
+
+
+## The reply to a consignment to one of our own colonies, home: what it sent back is unloaded at
+## `world`, or, if the ship found the colony gone or no longer ours, what was sent comes back.
+func _resolve_own_colony_trade(m: Dictionary, star: String, world: String, where: String,
+		offer: Dictionary, _request: Dictionary) -> void:
+	if not bool(m.get("delivered", false)):
+		_deliver_consignment(m)        # a save from before the crossing was settled on arrival
+	if not bool(m.get("landed", false)):
+		_trade_transfer(offer, world)
+		if str(m.get("refused_by", "")) == "seceded":
+			_announce("Consignment refused at %s" % star,
+				"The consignment to %s came back: it has declared independence and takes no consignments from us. Returned to %s: %s." % [
+					star, where, TradeData.bundle_text(offer)],
+				"ship_lost_%s_%d" % [star, year])
+		else:
+			_announce("Nothing left at %s" % star,
+				"The consignment to %s came back: the colony is gone. Returned to %s: %s." % [
+					star, where, TradeData.bundle_text(offer)],
+				"ship_lost_%s_%d" % [star, year])
+		return
+	var got: Dictionary = m.get("got", {})
+	var short: Dictionary = m.get("short", {})
 	_trade_transfer(got, world)
 	var text: String = TradeData.bundle_text(got) if not got.is_empty() else "nothing"
 	var tail: String = ""
@@ -12295,13 +12539,20 @@ func trade_holdings(world: String) -> Dictionary:
 ## What the trade panel shows about a partner — what this civilisation KNOWS: its attitude to us
 ## only if contact has revealed it, and a supply capacity read from light-delayed intel.
 func trade_context(star: String) -> Dictionary:
-	var intel: Dictionary = _alien_intel().get(star, {})
 	var dist: float = _star_distance_ly(star)
+	# This system's intel alone: the panel asks again while it is open, and building every
+	# detected system's to read one was the whole of the cost.
+	var intel: Dictionary = {}
+	if star_factions.has(star) and _detected_aliens.has(star):
+		intel = _alien_intel_for(star, _telescope_power(), dist)
 	var in_transit: bool = false
 	for m in outgoing_messages:
 		if str((m as Dictionary).get("target", "")) == star:
 			in_transit = true
-	var ours: bool = is_own_colony(star)
+	# Ours as far as Sol knows: a colony that has seceded is still ours here until the word
+	# arrives, as the map draws it.  Judged on the truth, the panel opened on our own colony as a
+	# trade with an unknown alien and gave away the secession before its news had landed.
+	var ours: bool = _believed_colony(star)
 	return {
 		"star":          star,
 		"dist_ly":       dist,
@@ -12320,6 +12571,20 @@ func trade_context(star: String) -> Dictionary:
 		"values":        TradeData.values(self),
 	}
 
+## Why `offer` cannot be shipped to `star` as a consignment to a colony of ours, or "".  The
+## trade panel shuts Send on the same answer.
+func own_consignment_refusal(star: String, offer: Dictionary) -> String:
+	if not _believed_colony(star):
+		return ""
+	var pooled: Array = []
+	for k: String in offer:
+		if k in GLOBAL_POOLS and float(offer[k]) > 0.0:
+			pooled.append(TradeData.display_name(k))
+	if pooled.is_empty():
+		return ""
+	return "%s %s shared by the whole civilisation: there is nothing to ship to a colony of ours." % [
+		" and ".join(pooled), "is" if pooled.size() == 1 else "are"]
+
 ## Energy a proposal's goods cost to move, both ways.  Mass costs energy to move, and a
 ## consignment to our own colony is mostly mass.  Both directions are paid up front: the far end
 ## cannot be asked to find the energy, because by the time it hears the request this
@@ -12335,7 +12600,7 @@ func trade_freight(star: String, offer: Dictionary, request: Dictionary) -> floa
 func propose_trade(star: String, world: String, offer: Dictionary, request: Dictionary) -> String:
 	if game_over:
 		return "The run has ended."
-	if not is_own_colony(star) \
+	if not _believed_colony(star) \
 			and (not star_factions.has(star) or not _detected_aliens.has(star)):
 		return "No known civilisation at %s." % star
 	for m in outgoing_messages:
@@ -12349,6 +12614,13 @@ func propose_trade(star: String, world: String, offer: Dictionary, request: Dict
 		return "%s is not a world that can trade." % _body_display_name(world)
 	if offer.is_empty() and request.is_empty():
 		return "The proposal is empty."
+	# Energy, science and minerals are pools the whole civilisation shares (GLOBAL_POOLS): there
+	# is nothing to carry to a colony of ours, and what was "delivered" landed straight back in
+	# the pool it left — a free supply run that bought the colony's loyalty for the price of the
+	# transmission.
+	var own_bad: String = own_consignment_refusal(star, offer)
+	if own_bad != "":
+		return own_bad
 	var vals: Dictionary = TradeData.values(self)
 	var clean_offer: Dictionary = {}
 	var clean_request: Dictionary = {}
@@ -12377,9 +12649,10 @@ func propose_trade(star: String, world: String, offer: Dictionary, request: Dict
 	var dist: float = _star_distance_ly(star)
 	outgoing_messages.append({
 		"target": star, "kind": "trade", "world": world,
-		# Whether this was a consignment to one of our own colonies.  Asked again on arrival it
-		# can no longer be told: a colony lost meanwhile is either nobody's or somebody else's.
-		"own": is_own_colony(star),
+		# Whether this was a consignment to one of our own colonies, as Sol believed when it was
+		# sent.  Asked again on arrival it can no longer be told: a colony lost meanwhile is
+		# either nobody's or somebody else's.
+		"own": _believed_colony(star),
 		"offer": clean_offer, "request": clean_request,
 		"start_year": float(year), "end_year": float(year) + 2.0 * dist,
 	})
@@ -13020,8 +13293,12 @@ func _grant_ending_achievement(cause: String) -> void:
 				"asteroid": grant_achievement("lucifers_hammer")
 				"nuclear":  grant_achievement("canticle")
 			grant_achievement("last_man")
-	# Earned the wrong way: the title, for a run that ended without ever reaching orbit.
-	if not achievements_earned.has("small_step"):
+	# Earned the wrong way: the title, for a run that ended without ever reaching orbit.  A
+	# landing in the system is not the only way off Earth: a colony ship to another star, or a
+	# von Neumann probe, went through orbit too, and a run that had settled Barnard's Star was
+	# being told it never left the ground.
+	if not (achievements_earned.has("small_step") or achievements_earned.has("foothold")
+			or achievements_earned.has("we_are_bob")):
 		grant_achievement("kardashev")
 
 

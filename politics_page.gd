@@ -23,6 +23,8 @@ var _effect_labels: Dictionary = {}
 
 ## Live exposure from Game, or -1 before it has said. See _set_risk.
 var _live_risk: float = -1.0
+var _live_cap: float = -1.0       # the capability stock behind it, or -1 before a run
+var _live_und: float = -1.0       # and the understanding
 
 ## The page's two tabs: the policies, and the governments the player knows of.
 var _tabs: TabContainer = null
@@ -310,7 +312,7 @@ func _refresh_effects() -> void:
 	_set_effect_years("life_exp", PoliticsData.life_expectancy_bonus(_state))
 	# CO₂: a multiplier below 1.0 is the beneficial direction.
 	_set_effect("co2",        PoliticsData.co2_mult(_state),           true)
-	_set_risk(PoliticsData.existential_risk(_state))
+	_set_risk(_settled_risk())
 
 ## Update one effect label's text and colour.  `lower_is_better` flips the
 ## green/red sense (used for CO₂, where less is good).
@@ -363,8 +365,20 @@ func _set_risk(settled: float) -> void:
 
 ## What the exposure actually IS right now, pushed in by Game. Negative means "not told yet",
 ## which is what the page shows before a run is under way.
-func set_live_risk(now: float) -> void:
-	if is_equal_approx(now, _live_risk):
+## `cap` and `und` are the two stocks behind it, so the settled figure can be forecast from
+## where they stand rather than from nothing: they are ratchets, and a forecast that ignored
+## them showed investment cut to zero settling at 18% while the live figure stayed at 78%.
+func set_live_risk(now: float, cap: float = -1.0, und: float = -1.0) -> void:
+	if is_equal_approx(now, _live_risk) and is_equal_approx(cap, _live_cap) \
+			and is_equal_approx(und, _live_und):
 		return
 	_live_risk = now
-	_set_risk(PoliticsData.existential_risk(_state))
+	_live_cap = cap
+	_live_und = und
+	_set_risk(_settled_risk())
+
+## Where the exposure settles at the page's settings — see PoliticsData.settled_risk.
+func _settled_risk() -> float:
+	if _live_cap < 0.0:
+		return PoliticsData.existential_risk(_state)
+	return PoliticsData.settled_risk(_state, _live_cap, maxf(_live_und, 0.0))

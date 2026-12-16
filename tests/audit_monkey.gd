@@ -242,7 +242,7 @@ func _act() -> void:
 			var which: int = rng.randi_range(0, 2)
 			elog.action += " %d at %s" % [which, star]
 			match which:
-				0: g._on_laser_requested(star, float(rng.randi_range(1, 10)))
+				0: g._on_laser_requested(star)
 				1: g._on_missile_requested(star, 1.0 + rng.randf() * 0.5, 9.81 * rng.randf_range(1.0, 100.0), rng.randi_range(1, 5))
 				2: g._on_berserker_requested(star, 1.0 + rng.randf() * 0.5, 9.81 * rng.randf_range(1.0, 100.0), rng.randi_range(1, 5))
 		"message":

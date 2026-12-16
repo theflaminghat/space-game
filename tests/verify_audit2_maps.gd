@@ -103,9 +103,9 @@ func _run() -> void:
 	sm.colonize_requested.connect(func(n: String, _g: float, _a: float) -> void: fired.append(n))
 	sm.missile_requested.connect(func(n: String, _g: float, _a: float, _c: int) -> void: fired.append(n))
 	sm.berserker_requested.connect(func(n: String, _g: float, _a: float, _c: int) -> void: fired.append(n))
-	sm.laser_requested.connect(func(n: String, _p: float) -> void: fired.append(n))
+	sm.laser_requested.connect(func(n: String) -> void: fired.append(n))
 	var vn_fired: Array = []
-	sm.vn_probe_requested.connect(func(n: String, _g: float, _a: float, m: String, _d: String) -> void:
+	sm.vn_probe_requested.connect(func(n: String, _g: float, _a: float, m: String) -> void:
 		vn_fired.append([n, m]))
 	for kind: String in ["probe", "colonize", "missile", "berserker", "laser"]:
 		fired.clear()

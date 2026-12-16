@@ -841,8 +841,14 @@ static func _mechanics_page(key: String, game: Node) -> String:
 					SolarSystem.star_mass_msun, SolarSystem.star_mass_msun * 100.0,
 					("%.3f" % StarModel.luminosity_mult(SolarSystem.star_mass_msun)),
 					1.0 / StarModel.lifetime_stretch(SolarSystem.star_mass_msun)])
-			t += _li("Any planet whose orbit lies inside the photosphere is destroyed with its moons, structures and people. The photosphere peaks at %.3f AU around year %s (Earth orbits at 1.000 AU)." % [
-				peak, _n(SolarSystem.star_year_of_age(peak_age))])
+			# The giant track's peak exists only for a star that has a giant phase.  Scaled by
+			# mass alone it was printed for a Sol lifted past helium ignition too, a red giant at
+			# half an AU on the same page that said the star never becomes one.
+			if SolarSystem.sun_fate_dates_known():
+				t += _li("Any planet whose orbit lies inside the photosphere is destroyed with its moons, structures and people. The photosphere peaks at %.3f AU around year %s (Earth orbits at 1.000 AU)." % [
+					peak, _n(SolarSystem.star_year_of_age(peak_age))])
+			else:
+				t += _li("Any planet whose orbit lies inside the photosphere is destroyed with its moons, structures and people. At its present mass Sol has no giant phase, and its photosphere never reaches a planet.")
 			# A star with no giant phase never ejects an envelope, and has no year to print.
 			if SolarSystem.sun_fate_dates_known():
 				t += _li("In year %s Sol ejects its envelope; ultraviolet flux ends all life remaining in the system." % _n(float(g.sun_nebula_year())))
@@ -881,8 +887,8 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			for m: Dictionary in DoctrineData.PROBE_MISSIONS:
 				t += _li("[b]%s[/b] — %s Launch energy ×%s of a colony ship's; %s." % [str(m["name"]), _esc(str(m["desc"])),
 					_n(float(m["mass_frac"])), "claims the system" if bool(m["claims"]) else "claims nothing"])
-			t += _li("At most %d probes are in flight at once; existing lineages retry every %s years, so a stalled frontier resumes on its own. Each launch is paid from the energy reserve." % [
-				int(g.VN_MAX_INFLIGHT), _n(float(g.VN_RESUME_INTERVAL))])
+			t += _li("There is no limit on how many are in flight at once. Existing lineages retry every %s years, so a stalled frontier resumes on its own. The probe launched from Sol is paid from the energy reserve; the copies a colony builds cost nothing." % [
+				_n(float(g.VN_RESUME_INTERVAL))])
 		"aliens":
 			t += _p("A number of civilisations, set by the Neighbours option, occupy stars near Sol. Each is hidden until detected, and what it is like is unknown until contact. A government has two traits, rolled independently. Its temperament is how it behaves among the stars, and its name gives it away: aggressive (a Dominion, a Hegemony), guarded (a Directorate, a Bastion), neutral (a Federation, a Republic) or peaceful (a Compact, a Concord). About half are aggressive. Its attitude is how it regards you: hostile, unfriendly, neutral or friendly. The Neighbours option decides how many are hostile to you; the rest are split roughly evenly among the other three. An aggressive government can be friendly to you, and a peaceful one hostile.")
 			t += _li("A civilisation can be detected only once its light has reached Sol. Each year the chance is %s × detection power ÷ distance in ly." % _n(float(g.ALIEN_DETECT_BASE)))

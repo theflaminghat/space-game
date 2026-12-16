@@ -17,7 +17,7 @@ signal lineage_direct_requested(world: String, trait_id: String)
 signal colonize_requested(star_name: String, gamma_max: float, accel: float)
 ## Fire the orbital laser at a star system (a light-speed white pulse crosses to it).
 ## `power` is the energy multiplier the player dialled in (≥1).
-signal laser_requested(star_name: String, power: float)
+signal laser_requested(star_name: String)
 ## Launch `count` von Neumann berserker seeds at a star system, at a chosen max γ / acceleration
 ## (same flight model as a colony ship).
 signal berserker_requested(star_name: String, gamma_max: float, accel: float, count: int)
@@ -35,7 +35,7 @@ signal probe_requested(star_name: String, gamma_max: float, accel: float)
 ## Send a crafted von Neumann Probe to seed a star.  Unlike a colony ship this one replicates
 ## on arrival and keeps going, so it is a decision about the whole galaxy, not one system.
 signal vn_probe_requested(star_name: String, gamma_max: float, accel: float,
-		mission: String, doctrine: String)
+		mission: String)
 ## Transmit a diplomatic message to a detected alien system.
 ## kind ∈ {"contact", "ally", "war"}.
 signal message_requested(star_name: String, kind: String)
@@ -45,8 +45,8 @@ signal trade_requested(star_name: String)
 ## Aim the Shkadov thruster at the selected star (see Game.aim_star_thruster).
 signal thrust_aim_requested(star_name: String)
 
-## Laser cost is a FLAT base energy (independent of distance) — scaled only by the power
-## multiplier the player dials in.  Shared with Game for the cost readout.
+## Laser cost is a FLAT base energy, independent of distance.  Shared with Game for the cost
+## readout.
 const LASER_BASE_ENERGY: float = 1.0e9
 ## Berserker swarm cruise speed (fraction of c) — slow, but self-replicating on arrival.
 const BERSERKER_BETA: float = 0.3
@@ -2755,7 +2755,6 @@ var _missile_btn: Button = null
 var _probe_btn: Button = null
 var _vn_btn:         Button = null
 var _dlg_mission_row:  HBoxContainer = null
-var _dlg_doctrine_row: HBoxContainer = null
 var _contact_btn: Button = null
 var _ally_btn: Button = null
 var _trade_btn: Button = null
@@ -2776,13 +2775,12 @@ var _speed_slider:  HSlider = null
 var _accel_slider:  HSlider = null   # log₁₀ of max acceleration in m/s²
 var _action_hint:   Label   = null   # what the buttons below it do, in the panel they do it in
 var _launch_btn:    Button  = null
-var _laser_power_slider: HSlider = null   # laser energy multiplier (≥1)
 var _laser_btn:     Button  = null
 var _berserker_btn: Button  = null
 var _fleet_btn:     Button  = null
 
-## Modal configuration dialog — a launchable/laser button opens it to edit speed, acceleration,
-## number to send (weapons) or energy output (laser), with a live cost readout and a confirm.
+## Modal configuration dialog — a launchable/laser button opens it to edit speed, acceleration
+## and the number to send (weapons), with a live cost readout and a confirm.
 var _dialog_backdrop: ColorRect      = null   # dims the map + eats clicks while the dialog is up
 var _action_dialog:  PanelContainer  = null
 var _dlg_kind:       String          = ""     # "colonize" | "probe" | "vnprobe" | "berserker" | "missile" | "fleet" | "laser"
@@ -2794,10 +2792,8 @@ var _dlg_title:      Label           = null
 var _dlg_speed_row:  HBoxContainer    = null
 var _dlg_accel_row:  HBoxContainer    = null
 var _dlg_count_row:  HBoxContainer    = null
-var _dlg_energy_row: HBoxContainer    = null
 var _dlg_speed_val:  Label            = null
 var _dlg_accel_val:  Label            = null
-var _dlg_energy_val: Label            = null
 var _dlg_count:      SpinBox          = null
 ## The default salvo for the weapon the dialog is open on: how many go at ANY system unless the
 ## player says otherwise.  Game holds it and uses it for every launch of that weapon, the contact
@@ -3383,7 +3379,7 @@ func _build_launch_ui() -> void:
 	vb.add_child(_breed_opt)
 
 	# Each action button opens the configuration dialog for that action (speed / acceleration /
-	# number to send, or laser output) with a live cost readout and a confirm — nothing fires on
+	# number to send) with a live cost readout and a confirm — nothing fires on
 	# the button press itself.
 	_launch_btn = Button.new()
 	_launch_btn.text = "Launch colony ship…"
@@ -3537,15 +3533,10 @@ func _build_action_dialog() -> void:
 	_dlg_default_row.add_child(_dlg_default)
 	vb.add_child(_dlg_default_row)
 
-	# Energy output (laser only) — the flat-cost power multiplier.
-	_dlg_energy_row = _dlg_slider_row("Energy output", 1.0, 10.0, 0.5, 1.0)
-	_laser_power_slider = _dlg_energy_row.get_meta("slider")
-	_dlg_energy_val = _dlg_energy_row.get_meta("value")
-	vb.add_child(_dlg_energy_row)
-
-	# Probe orders (von Neumann only): what it does on arrival, and how it treats what it finds.
+	# Probe orders (von Neumann only): what it does on arrival.  How it treats whoever it finds
+	# is the Contact Doctrine's, which is civilisation-wide: there was a Doctrine row here, and
+	# nothing ever read what it set.
 	_dlg_mission_row  = _make_option_row(vb, "Mission", DoctrineData.PROBE_MISSIONS)
-	_dlg_doctrine_row = _make_option_row(vb, "Doctrine", DoctrineData.DOCTRINES)
 
 	_dlg_info = Label.new()
 	_dlg_info.add_theme_font_size_override("font_size", 11)
@@ -3597,8 +3588,8 @@ func _dlg_slider_row(label: String, lo: float, hi: float, step: float, val: floa
 	row.set_meta("value", v)
 	return row
 
-## An option row for the dialog: a label and a dropdown, used for a probe's mission and its
-## contact doctrine.  Both re-cost the flight when changed, since mission decides probe mass.
+## An option row for the dialog: a label and a dropdown, used for a probe's mission.  It
+## re-costs the flight when changed, since the mission decides the probe's mass.
 func _make_option_row(parent: Control, label: String, entries: Array) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -3633,13 +3624,10 @@ func _open_action_dialog(kind: String, target: String = "") -> void:
 	_dlg_accel_row.visible  = not is_laser
 	_dlg_count_row.visible  = wants_count
 	_dlg_default_row.visible = wants_count
-	_dlg_energy_row.visible = is_laser
-	# A von Neumann probe carries its ORDERS: what to do on arrival, and how to behave toward
-	# whoever it meets.  Both are copied into every probe it goes on to build, so this is the
-	# last moment either can be chosen.
+	# A von Neumann probe carries its ORDERS: what to do on arrival.  They are copied into every
+	# probe it goes on to build, so this is the last moment they can be chosen.
 	var is_vn := kind == "vnprobe"
 	_dlg_mission_row.visible  = is_vn
-	_dlg_doctrine_row.visible = is_vn
 	if wants_count:
 		var stock: int = {"berserker": _berserker_stock, "fleet": _fleet_stock}.get(kind, _missile_stock)
 		var dflt: int = _weapon_default(_weapon_item(kind))
@@ -3796,12 +3784,10 @@ func _update_dialog_info() -> void:
 		_dlg_speed_val.text = _fmt_speed(_selected_gamma())
 	if _dlg_accel_val:
 		_dlg_accel_val.text = _fmt_accel(_selected_accel())
-	if _dlg_energy_val:
-		_dlg_energy_val.text = "×%.1f" % _laser_power()
 	var affordable := true
 	var text := ""
 	if _dlg_kind == "laser":
-		var lc := StarMapPanel.laser_energy(dist) * _laser_power()
+		var lc := StarMapPanel.laser_energy(dist)
 		affordable = lc <= _avail_energy
 		text = "Light-speed pulse  ·  %s energy%s" % [
 			Units.format_si(lc, "J"), "" if affordable else "   ✗ insufficient energy"]
@@ -3824,6 +3810,8 @@ func _update_dialog_info() -> void:
 				count = int(_dlg_count.value)
 			"probe":
 				per *= PROBE_MASS_FRAC
+			"colonize":
+				per *= _colony_mass_mult
 			"vnprobe":
 				per *= DoctrineData.mission_mass_frac(_selected_mission())
 		var total := per * float(count)
@@ -3834,10 +3822,15 @@ func _update_dialog_info() -> void:
 		var tail := "" if count <= 1 else "  ·  ×%d = %s total" % [count, Units.format_si(total, "J")]
 		# The loss risk, next to the speed that sets it. Stated flatly and with no advice: the
 		# player can read a percentage and the slider is right there (VOICE.md).
-		var risk: float = loss_chance(dist, float(plan["peak_gamma"]))
-		var risk_str: String = "<0.1% loss risk" if risk < 0.001 \
-			else "%.1f%% loss risk" % (risk * 100.0)
-		text = "%s  ·  %s  ·  %s travel  ·  %s each%s  ·  %s%s" % [
+		# Only for the craft Game rolls it for (Game._flight_survives): a colony ship and either
+		# kind of probe.  Weapons are not rolled, and quoting them a risk that never came steered
+		# the player to a slower salvo for nothing.
+		var risk_str: String = ""
+		if _dlg_kind in ["colonize", "probe", "vnprobe"]:
+			var risk: float = loss_chance(dist, float(plan["peak_gamma"]))
+			risk_str = "  ·  " + ("<0.1% loss risk" if risk < 0.001 \
+				else "%.1f%% loss risk" % (risk * 100.0))
+		text = "%s  ·  %s  ·  %s travel  ·  %s each%s%s%s" % [
 			speed_str, _fmt_accel(a), _fmt_years(years), Units.format_si(per, "J"),
 			tail, risk_str, "" if affordable else "   ✗ insufficient energy"]
 		if _dlg_kind == "fleet":
@@ -3845,14 +3838,14 @@ func _update_dialog_info() -> void:
 		if _dlg_kind == "vnprobe":
 			# Say what the orders actually commit to — a probe cannot be recalled or re-tasked.
 			var mi: Dictionary = DoctrineData.get_mission(_selected_mission())
-			var dd: Dictionary = DoctrineData.get_doctrine(_selected_doctrine())
-			text += "
-%s  %s" % [str(mi["name"]), str(mi["desc"])]
-			text += "
-On contact: %s  %s" % [str(dd["name"]), str(dd["desc"])]
+			text += "\n%s  %s" % [str(mi["name"]), str(mi["desc"])]
+	# Something already in flight, or a standing that has changed under the open dialog.
+	var refused: String = _refusal(_dlg_target, _dlg_kind)
+	if refused != "":
+		text += "\n✗ " + refused
 	_dlg_info.text = text
 	if _dlg_confirm:
-		_dlg_confirm.disabled = not affordable
+		_dlg_confirm.disabled = not affordable or refused != ""
 
 ## The probe orders currently selected in the dialog.
 func _selected_mission() -> String:
@@ -3860,12 +3853,6 @@ func _selected_mission() -> String:
 		return DoctrineData.DEFAULT_MISSION
 	var i: int = (_dlg_mission_row.get_meta("opt") as OptionButton).selected
 	return str((DoctrineData.PROBE_MISSIONS[maxi(i, 0)] as Dictionary)["id"])
-
-func _selected_doctrine() -> String:
-	if _dlg_doctrine_row == null:
-		return DoctrineData.DEFAULT_ID
-	var i: int = (_dlg_doctrine_row.get_meta("opt") as OptionButton).selected
-	return str((DoctrineData.DOCTRINES[maxi(i, 0)] as Dictionary)["id"])
 
 ## Offer only the missions Game will fly to the dialog's target.  At a system holding a known
 ## civilisation a mission that claims it is refused (Game._on_vn_probe_requested), while a
@@ -3900,7 +3887,7 @@ func _on_dialog_confirm() -> void:
 		"probe":
 			probe_requested.emit(star, g, a)
 		"vnprobe":
-			vn_probe_requested.emit(star, g, a, _selected_mission(), _selected_doctrine())
+			vn_probe_requested.emit(star, g, a, _selected_mission())
 		"berserker":
 			berserker_requested.emit(star, g, a, int(_dlg_count.value))
 		"missile":
@@ -3908,7 +3895,7 @@ func _on_dialog_confirm() -> void:
 		"fleet":
 			fleet_requested.emit(star, g, a, int(_dlg_count.value))
 		"laser":
-			laser_requested.emit(star, _laser_power())
+			laser_requested.emit(star)
 	_close_action_dialog()
 
 ## Animate the in-transit dashed lines + attack pulses while the map is visible.
@@ -4255,6 +4242,13 @@ func set_vn_stock(n: int) -> void:
 	_vn_stock = n
 	_update_launch_ui()
 
+## How much the standing order's founder group weighs against the standard one: a colony ship's
+## launch energy is scaled by it (Game._on_colonize_requested), so the dialog quotes it too.
+var _colony_mass_mult: float = 1.0
+
+func set_colony_mass_mult(m: float) -> void:
+	_colony_mass_mult = maxf(m, 0.01)
+
 func set_arsenal(missiles: int, berserkers: int, warships: int = 0) -> void:
 	_missile_stock = missiles
 	_berserker_stock = berserkers
@@ -4347,6 +4341,7 @@ func _update_launch_ui() -> void:
 		_target_text = "A human colony orbits this star.\n%s" % _colony_infra_block(star)
 		_launch_btn.disabled = true
 		_launch_btn.text = "Colonised"
+		_launch_btn.tooltip_text = "%s is a colony of ours." % star
 		# Game seeds no probe at a star that is already ours, so the button is shut here too
 		# rather than left as the previous selection had it.
 		if _vn_btn:
@@ -4377,6 +4372,10 @@ func _update_launch_ui() -> void:
 		_launch_btn.disabled = true
 		_launch_btn.text = "Colony ship — research Relativistic Navigation"
 		_launch_btn.tooltip_text = ""
+	elif _refusal(star, "colonize") != "":
+		_launch_btn.disabled = true
+		_launch_btn.text = "Colony ship — one already en route"
+		_launch_btn.tooltip_text = _refusal(star, "colonize")
 	else:
 		_launch_btn.disabled = false
 		_launch_btn.text = "Launch colony ship…"
@@ -4385,15 +4384,38 @@ func _update_launch_ui() -> void:
 		# Open at an inhabited system too: the mission is chosen in the dialog, and Game refuses
 		# only a mission that claims the system — a recon or relay probe still flies.  The
 		# dialog greys the claiming missions there (_gate_vn_missions).
-		_vn_btn.disabled = _vn_stock <= 0
+		_vn_btn.disabled = _vn_stock <= 0 or _refusal(star, "vnprobe") != ""
 		_vn_btn.text = "Seed von Neumann probe…"
 		if _vn_stock <= 0:
 			_vn_btn.tooltip_text = "No von Neumann Probes built. Assemble one in the Production panel."
+		elif _refusal(star, "vnprobe") != "":
+			_vn_btn.tooltip_text = _refusal(star, "vnprobe")
 		elif inhabited:
 			_vn_btn.tooltip_text = "Send a crafted von Neumann Probe (%d in stock). %s holds a civilisation: a colonisation probe is refused, recon and relay are not." % [_vn_stock, star]
 		else:
 			_vn_btn.tooltip_text = "Send a crafted von Neumann Probe (%d in stock)." % _vn_stock
 	_update_weapon_buttons(dist, false)
+
+## Why Game would refuse each order at the selected star and at the open dialog's target, as
+## star → {action → reason} (see Game.action_refusals).  What is already in flight is Game's to
+## know, not the map's, and a button the map left open for an order Game drops without a word
+## was a press that did nothing.
+var _refusals: Dictionary = {}
+
+func set_action_refusals(r: Dictionary) -> void:
+	if r == _refusals:
+		return
+	_refusals = r
+	_update_launch_ui()
+
+## Why `action` would be refused at `star`, or "".
+func _refusal(star: String, action: String) -> String:
+	return str((_refusals.get(star, {}) as Dictionary).get(action, ""))
+
+## The star or cluster the open dialog or weapon picker is aimed at, or "" with neither open.
+## Game sends this one's refusals as well as the selection's, since the two can differ.
+func dialog_target() -> String:
+	return _dlg_target if _dialog_backdrop and _dialog_backdrop.visible else ""
 
 ## Game's answer about the selected world's lineage — see Game.lineage_ui_state.
 func set_lineage_state(state: Dictionary) -> void:
@@ -4474,13 +4496,26 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 			else [_contact_btn, _ally_btn, _trade_btn, _war_btn]:
 		if db:
 			db.disabled = colonised or not has_intel
+	# One transmission to a system at a time, and only contact and alliance cost energy: a
+	# declaration of war is free.  The trade button stays open, since its panel says the same.
+	# Cleared first: the cluster's note below and these reasons belong to the system they were
+	# written for, not to whatever is selected next.
+	for db: Button in [_contact_btn, _ally_btn, _war_btn]:
+		if db:
+			db.tooltip_text = ""
+	if has_intel and not colonised:
+		var talk: Array = [[_contact_btn, "message"], [_contact_btn, "transmit"],
+			[_ally_btn, "message"], [_ally_btn, "transmit"], [_war_btn, "message"], [_war_btn, "war"]]
+		for pair: Array in talk:
+			var why: String = _refusal(star, str(pair[1]))
+			var b: Button = pair[0]
+			if b and why != "" and not b.disabled:
+				b.disabled = true
+				b.tooltip_text = why
 	# A cluster is a volume holding thousands of stars, not a polity.  There is nobody in
 	# particular to trade with or ally to, so those are refused outright rather than quietly
 	# doing something that could not mean anything.  Weapons still work: they hit a share.
-	# The Alliance button has no tooltip of its own, so the cluster's is cleared for anything else
-	# rather than left explaining a cluster that is no longer selected.
 	if _ally_btn:
-		_ally_btn.tooltip_text = ""
 		# Already an ally: another overture would only spend the energy to hear the same answer.
 		if not colonised and str(_factions.get(star, "")) == "allied":
 			_ally_btn.disabled = true
@@ -4491,13 +4526,27 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 				db2.disabled = true
 				db2.tooltip_text = "A cluster is thousands of stars, not a government. There is nobody here to come to terms with."
 	if _probe_btn:
-		_probe_btn.disabled = colonised or not _can_missile
-		_probe_btn.text = "Send recon probe…" if _can_missile else "Recon probe — research"
+		var probe_why: String = "" if colonised else _refusal(star, "probe")
+		_probe_btn.disabled = colonised or not _can_missile or probe_why != ""
+		_probe_btn.tooltip_text = probe_why
+		if not _can_missile:
+			_probe_btn.text = "Recon probe — research"
+		elif probe_why == "":
+			_probe_btn.text = "Send recon probe…"
+		elif _refusal(star, "probed") != "":
+			_probe_btn.text = "Recon probe — already probed"
+		else:
+			_probe_btn.text = "Recon probe — one already en route"
 	# The chooser's rows say what each weapon needs, from research and stock alone: the chooser
 	# never opens on a colony of ours, and closes if its target becomes one.
+	_laser_btn.tooltip_text = ""
 	if not _can_laser:
 		_laser_btn.disabled = true
 		_laser_btn.text = "Laser — build one"
+	elif _refusal(star, "laser") != "":
+		_laser_btn.disabled = true
+		_laser_btn.text = "Laser — a strike is in flight"
+		_laser_btn.tooltip_text = _refusal(star, "laser")
 	else:
 		_laser_btn.disabled = false
 		_laser_btn.text = "Fire laser…"
@@ -4620,10 +4669,6 @@ func _colony_infra_block(star_name: String) -> String:
 	if alle != "":
 		out += "\n  • Allegiance: %s" % alle
 	return out
-
-## Laser energy multiplier from the power slider (≥1).
-func _laser_power() -> float:
-	return _laser_power_slider.value if _laser_power_slider else 1.0
 
 ## Speed readout from γ as a fraction of c (cruise is capped at 99.99% c).
 func _fmt_speed(g: float) -> String:

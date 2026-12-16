@@ -230,6 +230,17 @@ static func ai_autonomy(s: Dictionary) -> float:
 static func ai_alignment_level(s: Dictionary) -> float:
 	return clampf(float(s.get("ai_alignment", 0.0)) / 100.0, 0.0, 1.0)
 
+## Where the exposure SETTLES under settings `s`, from the capability `cap` and understanding
+## `und` the run has now.  Both are ratchets in the simulation (Game._check_ai_runaway):
+## capability climbs to what the settings ask and never falls, and understanding grows at any
+## alignment budget above nothing until it is complete.  So cutting investment does not undo
+## capability already built, and any alignment work closes the gap in the end.  existential_risk
+## is the figure for a run that starts from nothing; the politics page forecasts with this one.
+static func settled_risk(s: Dictionary, cap: float, und: float) -> float:
+	var c: float = maxf(cap, ai_autonomy(s))
+	var u: float = 1.0 if ai_alignment_level(s) > 0.0 else und
+	return clampf(c - u, 0.0, 1.0)
+
 ## Capability nobody understands [0,1] — what the run is actually exposed to.
 ##
 ## This used to be `autonomy x 0.6`: a number that rose with AI investment, had no counter-move,

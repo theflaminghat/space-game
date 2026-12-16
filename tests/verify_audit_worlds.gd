@@ -411,22 +411,26 @@ func _run() -> void:
 		var cstar: String = str(stars[9] if variant == "destroyed" else stars[10])
 		g._colonize_star(cstar)
 		g.world_pop[cstar] = 1.0e6
-		rt.resources["science"] = 1.0e6
-		var why: String = g.propose_trade(cstar, "earth", {"science": 1000.0}, {})
+		# Goods, not science: the shared pools cannot be shipped to a colony of ours.
+		rt.resources["energy"] = 1.0e20
+		g._add_stockpile("Steel", 1000.0, "earth")
+		var why: String = g.propose_trade(cstar, "earth", {"Steel": 1000.0}, {})
 		check(why == "", "a consignment to our colony at %s is sent: '%s'" % [cstar, why])
 		if variant == "destroyed":
 			g._uncolonize_star(cstar)
 			g.world_pop.erase(cstar)
 		else:
 			g._secede_colony(cstar)
-		var sci_before: float = float(rt.resources["science"])
+		var held_before: float = float(g._planet_inv("earth").get("Steel", 0.0))
 		var cn0: int = g._pending_event_notifications.size()
 		g.year += int(ceil(2.0 * g._star_distance_ly(cstar))) + 1
 		g._check_message_arrivals()
-		check(_announced(g, cn0, "Nothing left at %s" % cstar),
-			"a consignment to a %s colony reports the colony gone" % variant)
-		check(float(rt.resources["science"]) >= sci_before + 999.0,
-			"and the goods come back: %s vs %s" % [str(rt.resources["science"]), str(sci_before)])
+		var told: String = "Nothing left at %s" if variant == "destroyed" else "Consignment refused at %s"
+		check(_announced(g, cn0, told % cstar),
+			"a consignment to a %s colony reports it: %s" % [variant, told % cstar])
+		check(float(g._planet_inv("earth").get("Steel", 0.0)) >= held_before + 999.0,
+			"and the goods come back: %s vs %s" % [
+				str(g._planet_inv("earth").get("Steel", 0.0)), str(held_before)])
 
 
 	# ── Moons are named by their names ──
