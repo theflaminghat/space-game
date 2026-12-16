@@ -1,5 +1,5 @@
 extends SceneTree
-## A human settlement is shown friendly or aggressive as soon as word of it reaches Sol.
+## A human settlement is shown for how it stands with us as soon as word of it reaches Sol.
 ##
 ## ── What was wrong ──
 ##
@@ -11,10 +11,11 @@ extends SceneTree
 ## ── What is checked ──
 ##
 ## SECESSION. Before the word lands the colony is still believed ours and shown as no faction at
-## all; once it lands, it is detected and shown with its own temperament, one peaceful and one
-## aggressive, and the map carries that through set_star_factions.  A seceded state destroyed
-## before the word lands is not shown.
-## OFFSHOOTS. A system a human state settles is shown with its temperament the moment it is
+## all; once it lands, it is detected and shown friendly — a colony parts friendly, one with a
+## peaceful government and one with an aggressive one alike — and the map carries that through
+## set_star_factions.  Once at war with us it is shown hostile.  A seceded state destroyed before
+## the word lands is not shown.
+## OFFSHOOTS. A system a human state settles is shown with its attitude the moment it is
 ## detected, where an alien system detected the same way stays unknown.
 ## OLDER SAVES. _sync_human_intel puts back the alignment of a secession already heard and of a
 ## human system already detected.
@@ -91,24 +92,29 @@ func _run() -> void:
 	check(not g.believed_colonies().has(calm) and not g.believed_colonies().has(angry),
 		"once it lands they are not ours")
 	shown = g._displayed_factions()
-	check(str(shown.get(calm, "")) == "peaceful", "the peaceful one is shown friendly: '%s'" % shown.get(calm, ""))
-	check(str(shown.get(angry, "")) == "aggressive", "the hostile one is shown aggressive: '%s'" % shown.get(angry, ""))
+	check(str(shown.get(calm, "")) == "friendly", "the peaceful one is shown friendly: '%s'" % shown.get(calm, ""))
+	check(str(shown.get(angry, "")) == "friendly",
+		"and so is the aggressive one, which parted friendly all the same: '%s'" % shown.get(angry, ""))
+	check(not g._hostile_systems().has(angry), "and does not fire on us")
 	check(not shown.has(lost) and not g._detected_aliens.has(lost),
 		"one destroyed before the word landed is not shown")
 	check(bool((g._faction_known.get(pid_calm, {}) as Dictionary).get("aligned", false)),
 		"its government's temperament is known too")
+	# At war with us, it is shown hostile like anyone.
+	g._diplo_status[angry] = "war"
 	g.sidebar.show_star_map()
 	g.refresh_star_map()
-	check(str(sm._factions.get(calm, "")) == "peaceful" and str(sm._factions.get(angry, "")) == "aggressive",
-		"and the map draws them so: '%s' / '%s'" % [sm._factions.get(calm, ""), sm._factions.get(angry, "")])
+	check(str(sm._factions.get(calm, "")) == "friendly" and str(sm._factions.get(angry, "")) == "hostile",
+		"and the map draws them so, the one at war hostile: '%s' / '%s'" % [
+			sm._factions.get(calm, ""), sm._factions.get(angry, "")])
 
 	# ── A human state's offshoot is shown with its temperament on detection; an alien is not ──
 	var offshoot: String = str(stars[3])
 	g._alien_since[offshoot] = float(g.year)
 	g._attach_star_to_polity(offshoot, pid_calm)
 	g._note_detected(offshoot, "test signature")
-	check(str(g._displayed_factions().get(offshoot, "")) == "peaceful",
-		"a system the human state settled shows its temperament on detection: '%s'" % g._displayed_factions().get(offshoot, ""))
+	check(str(g._displayed_factions().get(offshoot, "")) == "friendly",
+		"a system the human state settled shows its attitude on detection: '%s'" % g._displayed_factions().get(offshoot, ""))
 	var alien: String = str(stars[4])
 	var alien_pid: String = ""
 	var human: String = load("res://allegiance.gd").HUMAN_RACE
@@ -130,9 +136,9 @@ func _run() -> void:
 	g._known_alignments.erase(offshoot)
 	check(not g._displayed_factions().has(calm), "the old save had lost the seceder")
 	g._sync_human_intel()
-	check(str(g._displayed_factions().get(calm, "")) == "peaceful",
+	check(str(g._displayed_factions().get(calm, "")) == "friendly",
 		"the sync puts the heard secession back: '%s'" % g._displayed_factions().get(calm, ""))
-	check(str(g._displayed_factions().get(offshoot, "")) == "peaceful",
+	check(str(g._displayed_factions().get(offshoot, "")) == "friendly",
 		"and the detected offshoot's alignment: '%s'" % g._displayed_factions().get(offshoot, ""))
 	if alien_pid != "":
 		check(str(g._displayed_factions().get(alien, "")) == "unknown", "but not the alien's")

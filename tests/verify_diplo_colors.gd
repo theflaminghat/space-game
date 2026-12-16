@@ -3,9 +3,10 @@ extends SceneTree
 ## The star map colours a star by WHO IS THERE, and past STATUS_COLOR_LY (100 ly) that colour is
 ## all it says — so the colour has to be right for distant systems, which is every seeded
 ## civilisation in a fresh run.  Diplomatic standing is the one fact that does not decay with
-## range, so it outranks alignment: allies are the allied cyan at any distance, and anyone we are
-## at war with is hostile red even if we never confirmed what they were.  A trade partner shows its
-## temperament, which its reply revealed.
+## range, so it outranks attitude: allies are the allied cyan at any distance, and anyone we are
+## at war with is hostile red even if we never confirmed what they thought of us.  A trade partner
+## shows its attitude, which its reply revealed.  What a government IS — its temperament — never
+## colours it: an aggressive one that is friendly to us is drawn friendly.
 
 var fails := 0
 func check(ok: bool, msg: String) -> void:
@@ -46,16 +47,17 @@ func _run() -> void:
 	for c in civs:
 		det[str(c)] = true
 
-	# Pick one peaceful and one aggressive civilisation to work with.
+	# Pick one civilisation not hostile to us to work with, and make it friendly.  Named for what
+	# it is to us; its government's temperament is set aggressive, which must change nothing here.
 	var peaceful := ""
-	var aggressive := ""
 	for c in civs:
-		var a: String = str(g.star_factions[str(c)])
-		if a == "peaceful" and peaceful == "":
+		if not g._hostile_to_us(str(c)) and peaceful == "":
 			peaceful = str(c)
-		elif a == "aggressive" and aggressive == "":
-			aggressive = str(c)
-	check(peaceful != "", "found a peaceful civilisation")
+	check(peaceful != "", "found a civilisation not hostile to us")
+	var gov: Dictionary = g.faction_of(peaceful)
+	gov["attitude"] = "friendly"
+	gov["alignment"] = "aggressive"
+	g.star_factions[peaceful] = "aggressive"
 
 	# ── Undetermined: detected but unconfirmed is still yellow ──
 	var disp: Dictionary = g._displayed_factions()
@@ -73,36 +75,42 @@ func _run() -> void:
 	check(not known.has(peaceful),
 		"the ally's alignment was never revealed, so standing alone carried the colour")
 
-	# ── Trading: its temperament — peaceful if never confirmed, as before replies revealed it ──
+	# ── Trading: its attitude — friendly if never confirmed, as before replies revealed it ──
 	diplo[peaceful] = "trading"
 	disp = g._displayed_factions()
-	check(str(disp.get(peaceful, "")) == "peaceful", "an unconfirmed trade partner reads peaceful")
+	check(str(disp.get(peaceful, "")) == "friendly", "an unconfirmed trade partner reads friendly")
 	known[peaceful] = true
-	g.star_factions[peaceful] = "neutral"
+	gov["attitude"] = "neutral"
 	disp = g._displayed_factions()
 	check(str(disp.get(peaceful, "")) == "neutral",
 		"a confirmed neutral trade partner reads neutral: '%s'" % disp.get(peaceful, ""))
-	g.star_factions[peaceful] = "peaceful"
+	gov["attitude"] = "friendly"
+	diplo.erase(peaceful)
+	disp = g._displayed_factions()
+	check(str(disp.get(peaceful, "")) == "friendly",
+		"an aggressive government that is friendly to us reads friendly: '%s'" % disp.get(peaceful, ""))
+	check(panel._status_color_of(false, str(disp[peaceful])) == panel.STATUS_COL_PEACEFUL,
+		"and is drawn in the friendly blue")
 	known.erase(peaceful)
 
-	# ── War with a peaceful civilisation: red, not blue ──
+	# ── War with a friendly civilisation: red, not blue ──
 	# This is the case a first strike ordered by doctrine creates.
 	diplo[peaceful] = "war"
 	known[peaceful] = true
 	disp = g._displayed_factions()
-	check(str(disp.get(peaceful, "")) == "aggressive",
-		"a peaceful civilisation we are at war with reads hostile")
+	check(str(disp.get(peaceful, "")) == "hostile",
+		"a friendly civilisation we are at war with reads hostile")
 	check(panel._status_color_of(false, str(disp[peaceful])) == panel.STATUS_COL_HOSTILE,
 		"it is drawn in the hostile red")
 
 	# ── War without ever confirming alignment: still red ──
 	known.erase(peaceful)
 	disp = g._displayed_factions()
-	check(str(disp.get(peaceful, "")) == "aggressive",
-		"war outranks an unconfirmed alignment")
+	check(str(disp.get(peaceful, "")) == "hostile",
+		"war outranks an unconfirmed attitude")
 
 	# ── A colony outranks everything: it is ours ──
-	check(panel._status_color_of(true, "aggressive") == panel.STATUS_COL_HUMAN,
+	check(panel._status_color_of(true, "hostile") == panel.STATUS_COL_HUMAN,
 		"our own holding stays green whatever the standing")
 
 	# ── Undetected civilisations are still hidden entirely ──

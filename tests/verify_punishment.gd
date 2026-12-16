@@ -81,8 +81,11 @@ func _run() -> void:
 			"race_name": id}
 	g.star_factions = {X: "aggressive", A: "peaceful", B: "peaceful", Y: "peaceful", Y2: "peaceful"}
 	g.star_polity = {X: "pX", A: "pA", B: "pB", Y: "pY", Y2: "pY"}
+	# How each regards us is its government's (Game._attitude_of): these dicts carry no attitude,
+	# so it is the one their temperament meant before the two were apart — X hostile, the rest
+	# friendly.  Y's government is peaceful like its systems: it fires on us only once at war.
 	g._factions = {"pX": fac.call("pX", "aggressive"), "pA": fac.call("pA", "peaceful"),
-		"pB": fac.call("pB", "peaceful"), "pY": fac.call("pY", "aggressive")}
+		"pB": fac.call("pB", "peaceful"), "pY": fac.call("pY", "peaceful")}
 	for st: String in g.star_factions:
 		g._alien_since[st] = float(year0) - 5.0e4     # one missile, no lasers yet
 		g._detected_aliens[st] = true

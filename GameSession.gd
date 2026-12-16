@@ -61,7 +61,7 @@ const OPTIONS: Array = [
 	{
 		"id": "hostility",
 		"label": "Hostility",
-		"help": "How readily an aggressive civilisation decides to fire on you.",
+		"help": "How readily a civilisation hostile to you decides to fire on you.",
 		"choices": [
 			{"name": "Wary",       "desc": "Hostile strike rate: 0.35× baseline.",           "mult": 0.35},
 			{"name": "Standard",   "desc": "Hostile strike rate: 1.0× baseline (default).", "mult": 1.0},

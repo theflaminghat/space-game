@@ -153,7 +153,7 @@ static func alignment_color(shown: String) -> Color:
 
 
 static func _shown(rec: Dictionary) -> String:
-	return FactionIntel.shown_alignment(int(rec["n"]), rec["standing"], str(rec["alignment"]))
+	return FactionIntel.shown_alignment(int(rec["n"]), rec["standing"], str(rec["attitude"]))
 
 
 # ── The list ──────────────────────────────────────────────────────────────────
@@ -210,7 +210,8 @@ func _show_detail() -> void:
 func _build_detail(rec: Dictionary) -> void:
 	_detail.add_child(_label(str(rec["name"]), 18, UIPalette.TITLE))
 
-	var align: String = str(rec["alignment"])
+	var temper: String = str(rec["temperament"])
+	var att: String = str(rec["attitude"])
 	# In the colour the star map's species view paints it, so the page names the colour too.
 	var race_col: Color = UIPalette.VALUE
 	if str(rec["race"]) == AllegianceData.HUMAN_RACE:
@@ -218,7 +219,10 @@ func _build_detail(rec: Dictionary) -> void:
 	elif str(rec.get("race_id", "")) != "":
 		race_col = Polities.race_color(str(rec["race_id"]))
 	_fact("Species", str(rec["race"]), race_col)
-	_fact("Alignment", "unconfirmed" if align == "unknown" else align, alignment_color(align))
+	# Two traits, apart: what the government is, and how it regards us.  Only the second is a
+	# colour the map paints it in.
+	_fact("Temperament", "unconfirmed" if temper == "unknown" else temper)
+	_fact("Attitude to us", "unconfirmed" if att == "unknown" else att, alignment_color(att))
 	var since: float = float(rec["since"])
 	_fact("Known since", FactionIntel.fmt_year(since) if since >= 0.0 else "before records")
 	if bool(rec.get("client", false)):

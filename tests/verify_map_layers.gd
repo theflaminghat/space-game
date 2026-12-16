@@ -46,10 +46,14 @@ func _run() -> void:
 	check(sm.STAR_CLASSES.size() == 8, "eight classes: %d" % sm.STAR_CLASSES.size())
 	check(sm._status_color_of(true, "") == sm._class_color(sm.STAR_CLASS_OURS),
 		"a colonised star is drawn in the Ours colour")
-	check(sm._status_color_of(false, "aggressive") == sm._class_color(sm.STAR_CLASS_HOSTILE),
-		"and an aggressive one in the Aggressive colour")
-	check(sm._status_color_of(false, "peaceful") == sm._class_color(sm.STAR_CLASS_FRIENDLY),
-		"a peaceful neighbour is what the panel calls Friendly")
+	check(sm._status_color_of(false, "hostile") == sm._class_color(sm.STAR_CLASS_HOSTILE),
+		"and one hostile to us in the Hostile colour")
+	check(sm._status_color_of(false, "friendly") == sm._class_color(sm.STAR_CLASS_FRIENDLY),
+		"a friendly neighbour is what the panel calls Friendly")
+	# The classes are attitudes to us; a temperament is not one, and draws nothing.
+	check(sm.star_class(false, "aggressive") == sm.STAR_CLASS_EMPTY
+		and sm.star_class(false, "peaceful") == sm.STAR_CLASS_EMPTY,
+		"a temperament is not a class of its own")
 	check(sm._status_color_of(false, "unknown") == sm._class_color(sm.STAR_CLASS_UNKNOWN),
 		"and an unconfirmed one Unknown")
 	check(sm._status_color_of(false, "neutral") == sm._class_color(sm.STAR_CLASS_NEUTRAL),
@@ -61,7 +65,7 @@ func _run() -> void:
 	check(sm._status_color_of(false, "") == sm._class_color(sm.STAR_CLASS_EMPTY),
 		"and an empty system Uninhabited")
 	# Colonised beats whoever else is claimed to be there, in both.
-	check(sm.star_class(true, "aggressive") == sm.STAR_CLASS_OURS,
+	check(sm.star_class(true, "hostile") == sm.STAR_CLASS_OURS,
 		"ours is ours even where somebody hostile is also recorded")
 	var seen: Dictionary = {}
 	for c2: Dictionary in sm.STAR_CLASSES:

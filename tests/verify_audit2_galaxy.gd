@@ -140,7 +140,7 @@ func _run() -> void:
 	for star: String in g.star_factions:
 		var pid: String = str(g.star_polity.get(star, ""))
 		crowded_pols[pid] = true
-		if str(g.star_factions[star]) == "aggressive":
+		if g._hostile_to_us(star):
 			crowded_hostile[pid] = true
 	print("Crowded: %d inhabited systems in %d polities, %d hostile" % [
 		g.star_factions.size(), crowded_pols.size(), crowded_hostile.size()])

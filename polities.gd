@@ -4,11 +4,15 @@ extends RefCounted
 ## Who lives out there: the species, and the states they organise themselves into.
 ##
 ## These are two different things and the game had neither — an inhabited star carried the word
-## "aggressive" or "peaceful" and nothing else.  (It now carries one of four: see TEMPERAMENTS.)  A RACE is a species: one biology, one homeworld
+## "aggressive" or "peaceful" and nothing else.  A RACE is a species: one biology, one homeworld
 ## region, spread across however much sky it has reached.  A FACTION is a polity: a government
 ## holding some stars, belonging to a race.  One race commonly has several, and they need not
 ## agree with each other — a peaceful Thessi compact and a hostile Thessi dominion are both
 ## Thessi, and the player meets them separately.
+##
+## A government has two traits, and they are rolled apart (see TEMPERAMENTS and ATTITUDES).  What
+## it is — whether it arms and conquers — is not how it regards us: an aggressive dominion can be
+## our friend while it takes its neighbours' systems, and a peaceful compact can hate us.
 ##
 ## Everything here is derived from position and the galaxy seed, the way the star field is: a
 ## volume of space always produces the same race with the same name, whoever asks and whenever.
@@ -23,28 +27,46 @@ extends RefCounted
 const RACE_CELL_LY: float = 4000.0
 const FACTION_CELL_LY: float = 800.0
 
-## Share of polities that are hostile.  Overridden per run by the setup screen's choice, which is
-## where the player sets how armed the sky is.
+## Share of polities that are hostile TO US.  Overridden per run by the setup screen's choice,
+## which is where the player sets how many of the neighbours mean them harm.
 const DEFAULT_HOSTILE_SHARE: float = 0.5
 
-## A polity's temperament, most hostile first.  This is what star_factions holds per star and what
-## a faction dict carries as "alignment".
+## A polity's TEMPERAMENT: how it carries itself among the stars, whoever it is dealing with.  It
+## is what star_factions holds per star and what a faction dict carries as "alignment".
 ##
-##   aggressive  arms itself, fires on human worlds, conquers its neighbours, and answers an
-##               alliance overture with war.
-##   unfriendly  rings its worlds with lasers but builds no offensive arsenal and starts nothing.
-##               Will trade only at a steep premium and never allies.  Struck, it is at war like
-##               anyone else — and unlike a neutral or peaceful one it has lasers to answer with.
-##   neutral     unarmed.  Trades at a modest premium, and allies only with a civilisation it is
-##               already trading with: an overture from a stranger is declined, not resented.
-##   peaceful    unarmed, trades at par, and accepts an alliance.
+##   aggressive  builds an offensive arsenal — lasers, missiles, berserkers — and conquers its
+##               neighbours' systems.
+##   guarded     rings its worlds with lasers and builds nothing else: armed to be left alone.
+##   neutral     unarmed.
+##   peaceful    unarmed.
 ##
-## "allied" is not a temperament: it is a STANDING (Game._diplo_status), which an accepted alliance
-## overture sets.  The map shows it as a state of its own because it is the one the player earned.
-const TEMPERAMENTS: Array = ["aggressive", "unfriendly", "neutral", "peaceful"]
-## How the polities that are NOT hostile divide among the other three.  The hostile share is the
-## setup screen's to choose; what remains is split here, summing to 1.
-const CALM_SHARES: Dictionary = {"unfriendly": 0.3, "neutral": 0.35, "peaceful": 0.35}
+## None of this says what it thinks of us: see ATTITUDES.  Its name follows its temperament.
+const TEMPERAMENTS: Array = ["aggressive", "guarded", "neutral", "peaceful"]
+## Share of polities that are aggressive, and how the rest divide among the other three, summing
+## to 1.  Fixed rather than the setup's: the setup says how many neighbours are hostile to us,
+## and a government's temperament is not about us.  They are the Standard sky's figures, which is
+## what the two were when they were one roll.
+const AGGRESSIVE_SHARE: float = 0.5
+const CALM_SHARES: Dictionary = {"guarded": 0.3, "neutral": 0.35, "peaceful": 0.35}
+
+## A polity's ATTITUDE: how it regards us, most hostile first.  A faction dict carries it as
+## "attitude".
+##
+##   hostile     fires on human worlds, and answers an alliance overture with war.  It arms to do
+##               it, whatever its temperament (fields_arsenal): a peaceful compact that means us
+##               harm builds the weapons for it.
+##   unfriendly  starts nothing.  Will trade only at a steep premium and never allies.
+##   neutral     trades at a modest premium, and allies only with a civilisation it is already
+##               trading with: an overture from a stranger is declined, not resented.
+##   friendly    trades at par, and accepts an alliance.
+##
+## "allied" is not an attitude: it is a STANDING (Game._diplo_status), which an accepted alliance
+## overture sets, as war is.  The map shows both over the attitude, because those are what has
+## passed between us.
+const ATTITUDES: Array = ["hostile", "unfriendly", "neutral", "friendly"]
+## How the polities that are NOT hostile to us divide among the other three.  The hostile share
+## is the setup screen's to choose; what remains is split here, summing to 1.
+const CALM_ATTITUDES: Dictionary = {"unfriendly": 0.3, "neutral": 0.35, "friendly": 0.35}
 
 # ── Name construction ─────────────────────────────────────────────────────────
 # Syllables rather than a fixed list: a fixed list runs out, and a galaxy is large.  The pieces
@@ -54,14 +76,15 @@ const RACE_HEAD: Array = ["Thes", "Korv", "Ily", "Vash", "Zhan", "Mor", "Ael", "
 const RACE_MID: Array = ["", "", "ar", "en", "ith", "or", "ai", "ul", "esh", "ov"]
 const RACE_TAIL: Array = ["si", "ani", "ek", "ir", "oth", "ua", "im", "ex", "ara", "un"]
 
-## What a polity calls itself.  Split by temperament: the hostile forms lean to command, the
-## unfriendly ones to walls, the neutral ones to plain administration and the peaceful ones to
-## agreement — the name is the first thing the player learns about a neighbour.  No form is the
-## tail of another, so name_matches_alignment can tell them apart exactly.
-const HOSTILE_FORMS: Array = [
+## What a polity calls itself.  Split by temperament: the aggressive forms lean to command, the
+## guarded ones to walls, the neutral ones to plain administration and the peaceful ones to
+## agreement — the name is the first thing the player learns about a neighbour, and it says what
+## the government is, not what it thinks of us.  No form is the tail of another, so
+## name_matches_alignment can tell them apart exactly.
+const AGGRESSIVE_FORMS: Array = [
 	"%s Dominion", "%s Hegemony", "%s Ascendancy", "%s War Council", "%s Supremacy",
 	"Iron %s Order", "%s Conclave of Arms"]
-const UNFRIENDLY_FORMS: Array = [
+const GUARDED_FORMS: Array = [
 	"%s Directorate", "%s Bastion", "%s Sovereignty", "Closed Worlds of %s", "%s Citadel",
 	"%s Enclave", "%s Watch"]
 const NEUTRAL_FORMS: Array = [
@@ -102,56 +125,68 @@ static func race_at(pos: Vector3, galaxy_seed: int) -> Dictionary:
 	return {"id": "race_%d_%d.%d.%d" % [galaxy_seed, cell.x, cell.y, cell.z], "name": name}
 
 
-## The polity holding `pos`: { id, name, alignment, race_id, race_name }.
+## The polity holding `pos`: { id, name, alignment, attitude, race_id, race_name }.
+## "alignment" is its temperament and "attitude" how it regards us; they are rolled apart.
 ##
-## `hostile_share` comes from the run's setup choice, so a sky the player asked to be half armed
-## stays half armed wherever they travel.
-## `force_aggressive` overrides the temperament the volume would otherwise get: -1 derives it,
-## 0 forces it not hostile (one of the other three, rolled as usual), 1 forces hostile.  The setup
-## screen fixes how many of the FIRST neighbours are armed, and a polity's name follows its
-## temperament — so forcing one has to rebuild the name as well, or the sky fills with
-## peaceful-sounding Covenants that shoot at you.
+## `hostile_share` comes from the run's setup choice, so a sky the player asked to be half hostile
+## stays half hostile wherever they travel.
+## `force_hostile` overrides the attitude the volume would otherwise get: -1 derives it, 0 forces
+## it not hostile (one of the other three, rolled as usual), 1 forces hostile.  The setup screen
+## fixes how many of the FIRST neighbours mean us harm.  Every roll is drawn whether or not it is
+## used, so forcing the attitude leaves the temperament, the name and the rest where they were.
 static func faction_at(pos: Vector3, galaxy_seed: int,
-		hostile_share: float = DEFAULT_HOSTILE_SHARE, force_aggressive: int = -1) -> Dictionary:
+		hostile_share: float = DEFAULT_HOSTILE_SHARE, force_hostile: int = -1) -> Dictionary:
 	var race: Dictionary = race_at(pos, galaxy_seed)
 	var cell: Vector3i = _cell(pos, FACTION_CELL_LY)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _seed_for(cell, 0x5EED_2, galaxy_seed)
-	var rolled: bool = rng.randf() < clampf(hostile_share, 0.0, 1.0)
-	var aggressive: bool = rolled if force_aggressive < 0 else force_aggressive == 1
-	# Drawn whether or not it is used, so forcing the first roll leaves the rest of the sequence
-	# — and so the name — where it would have been.
-	var alignment: String = "aggressive" if aggressive else _calm_temperament(rng.randf())
-	var forms: Array = forms_for(alignment)
-	var form: String = str(forms[rng.randi() % forms.size()])
-	var ordinal: String = str(ORDINALS[rng.randi() % ORDINALS.size()])
+	var traits: Dictionary = _roll_traits(rng, hostile_share, force_hostile)
 	return {
 		"id": "pol_%d_%d.%d.%d" % [galaxy_seed, cell.x, cell.y, cell.z],
-		"name": ordinal + (form % str(race["name"])),
+		"name": str(traits["ordinal"]) + (str(traits["form"]) % str(race["name"])),
 		# The word the rest of the game already speaks: star_factions holds this.
-		"alignment": alignment,
+		"alignment": str(traits["temperament"]),
+		"attitude": str(traits["attitude"]),
 		"race_id": str(race["id"]),
 		"race_name": str(race["name"]),
 	}
 
 
-## Which of the three non-hostile temperaments a roll in [0, 1) falls in, by CALM_SHARES.
-static func _calm_temperament(roll: float) -> String:
+## A government's traits, from its generator: {temperament, attitude, form, ordinal}.  Six draws,
+## always all six and always in this order, so that forcing one trait moves nothing else.
+static func _roll_traits(rng: RandomNumberGenerator, hostile_share: float,
+		force_hostile: int = -1) -> Dictionary:
+	var temper_roll: float = rng.randf()
+	var calm_temper: String = _calm_pick(rng.randf(), CALM_SHARES, "peaceful")
+	var temperament: String = "aggressive" if temper_roll < AGGRESSIVE_SHARE else calm_temper
+	var forms: Array = forms_for(temperament)
+	var form: String = str(forms[rng.randi() % forms.size()])
+	var ordinal: String = str(ORDINALS[rng.randi() % ORDINALS.size()])
+	var hostile_roll: bool = rng.randf() < clampf(hostile_share, 0.0, 1.0)
+	var calm_attitude: String = _calm_pick(rng.randf(), CALM_ATTITUDES, "friendly")
+	var hostile: bool = hostile_roll if force_hostile < 0 else force_hostile == 1
+	return {"temperament": temperament, "attitude": "hostile" if hostile else calm_attitude,
+		"form": form, "ordinal": ordinal}
+
+
+## Which key of `shares` (in its order, summing to 1) a roll in [0, 1) falls in.
+static func _calm_pick(roll: float, shares: Dictionary, last: String) -> String:
 	var acc: float = 0.0
-	for t: String in ["unfriendly", "neutral", "peaceful"]:
-		acc += float(CALM_SHARES[t])
+	for k: String in shares:
+		acc += float(shares[k])
 		if roll < acc:
-			return t
-	return "peaceful"
+			return k
+	return last
 
 
-## The name forms a polity of this temperament chooses from.
+## The name forms a polity of this temperament chooses from.  "unfriendly" is the guarded
+## temperament's name in a save from before attitude was its own trait.
 static func forms_for(alignment: String) -> Array:
 	match alignment:
 		"aggressive":
-			return HOSTILE_FORMS
-		"unfriendly":
-			return UNFRIENDLY_FORMS
+			return AGGRESSIVE_FORMS
+		"guarded", "unfriendly":
+			return GUARDED_FORMS
 		"neutral":
 			return NEUTRAL_FORMS
 	return PEACEFUL_FORMS
@@ -163,21 +198,22 @@ static func forms_for(alignment: String) -> Array:
 ## growing — its far colonies stop taking orders.  The splinter keeps the race (biology does not
 ## secede) and gets its own name, its own id and its own politics, which is how a species ends up
 ## with a dozen mutually disagreeing states over deep time.
+##
+## `attitude`, when given, is how it regards us from the start in place of a roll: a colony of
+## ours that declares for itself parts friendly (Game._secede_colony).  Its temperament is rolled
+## either way.
 static func splinter_of(parent: Dictionary, pos: Vector3, galaxy_seed: int, serial: int,
-		hostile_share: float = DEFAULT_HOSTILE_SHARE) -> Dictionary:
+		hostile_share: float = DEFAULT_HOSTILE_SHARE, attitude: String = "") -> Dictionary:
 	var cell: Vector3i = _cell(pos, FACTION_CELL_LY)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _seed_for(cell, 0x5EED_3 ^ (serial * 0x9E3779B1), galaxy_seed)
 	var race_name: String = str(parent.get("race_name", "?"))
-	var aggressive: bool = rng.randf() < clampf(hostile_share, 0.0, 1.0)
-	var alignment: String = "aggressive" if aggressive else _calm_temperament(rng.randf())
-	var forms: Array = forms_for(alignment)
-	var form: String = str(forms[rng.randi() % forms.size()])
-	var ordinal: String = str(ORDINALS[rng.randi() % ORDINALS.size()])
+	var traits: Dictionary = _roll_traits(rng, hostile_share)
 	return {
 		"id": "pol_%d_%d.%d.%d_s%d" % [galaxy_seed, cell.x, cell.y, cell.z, serial],
-		"name": ordinal + (form % race_name),
-		"alignment": alignment,
+		"name": str(traits["ordinal"]) + (str(traits["form"]) % race_name),
+		"alignment": str(traits["temperament"]),
+		"attitude": attitude if ATTITUDES.has(attitude) else str(traits["attitude"]),
 		"race_id": str(parent.get("race_id", "")),
 		"race_name": race_name,
 		"splinter": true,
@@ -186,8 +222,9 @@ static func splinter_of(parent: Dictionary, pos: Vector3, galaxy_seed: int, seri
 
 ## The government our attack fleet installs at a system it took (Game._install_client): the same
 ## people as `parent` under a state of their own, allied to us.  Peaceful, as a state that owes its
-## existence to an alliance is, and named so (forms_for), so the name still says what it is.  Its id
-## ends in a serial like a breakaway's, which is how Game._next_polity_serial counts both.
+## existence to an alliance is, and named so (forms_for), so the name still says what it is; and
+## friendly, which the alliance it is installed under says as well.  Its id ends in a serial like
+## a breakaway's, which is how Game._next_polity_serial counts both.
 static func client_of(parent: Dictionary, pos: Vector3, galaxy_seed: int, serial: int) -> Dictionary:
 	var cell: Vector3i = _cell(pos, FACTION_CELL_LY)
 	var rng := RandomNumberGenerator.new()
@@ -200,6 +237,7 @@ static func client_of(parent: Dictionary, pos: Vector3, galaxy_seed: int, serial
 		"id": "pol_%d_%d.%d.%d_s%d" % [galaxy_seed, cell.x, cell.y, cell.z, serial],
 		"name": ordinal + (form % race_name),
 		"alignment": "peaceful",
+		"attitude": "friendly",
 		"race_id": str(parent.get("race_id", "")),
 		"race_name": race_name,
 		"client": true,
@@ -221,10 +259,57 @@ static func name_matches_alignment(faction: Dictionary) -> bool:
 	return false
 
 
-## Whether a temperament rings its worlds with lasers: the hostile, and the unfriendly, who arm
-## to be left alone.
-static func fields_lasers(alignment: String) -> bool:
-	return alignment == "aggressive" or alignment == "unfriendly"
+## Whether a government rings its worlds with lasers: the aggressive and the guarded, who arm
+## by temperament, and any that is hostile to us, which arms to fight us.
+static func fields_lasers(alignment: String, attitude: String = "") -> bool:
+	return alignment == "aggressive" or alignment == "guarded" or attitude == "hostile"
+
+
+## Whether a government builds an offensive arsenal, missiles and berserkers: one that means to use
+## it — an aggressive one, on whoever is near, or one hostile to us, on us.
+static func fields_arsenal(alignment: String, attitude: String = "") -> bool:
+	return alignment == "aggressive" or attitude == "hostile"
+
+
+## How a government regards us when nothing says so: from a save made while temperament was the
+## whole of it, when an aggressive government was hostile to us, an unfriendly one unfriendly, a
+## neutral one neutral and a peaceful one friendly.  The guarded temperament was called unfriendly
+## then, and is read as it was.
+static func legacy_attitude(alignment: String) -> String:
+	match alignment:
+		"aggressive":
+			return "hostile"
+		"guarded", "unfriendly":
+			return "unfriendly"
+		"neutral":
+			return "neutral"
+	return "friendly"
+
+
+## A government's attitude, or legacy_attitude of its temperament for a dict without one.
+static func attitude_of(faction: Dictionary) -> String:
+	var a: String = str(faction.get("attitude", ""))
+	return a if a != "" else legacy_attitude(str(faction.get("alignment", "")))
+
+
+## Bring a faction dict from a save made before attitude was its own trait into line: it gets the
+## attitude its temperament implied, and "unfriendly" as a temperament is "guarded".  A colony of
+## ours that declared for itself — a human breakaway with no parent government recorded, which
+## an alien one always has — parts friendly now (Game._secede_colony), so it is given that.
+## True if anything changed.
+static func migrate(faction: Dictionary) -> bool:
+	var changed: bool = false
+	if not faction.has("attitude"):
+		var own_colony: bool = bool(faction.get("splinter", false)) \
+			and str(faction.get("race_name", "")) == AllegianceData.HUMAN_RACE \
+			and str(faction.get("parent_id", "")) == ""
+		faction["attitude"] = "friendly" if own_colony \
+			else legacy_attitude(str(faction.get("alignment", "")))
+		changed = true
+	if str(faction.get("alignment", "")) == "unfriendly":
+		faction["alignment"] = "guarded"
+		changed = true
+	return changed
 
 
 # ── A species' colour ─────────────────────────────────────────────────────────

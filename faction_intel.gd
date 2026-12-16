@@ -89,7 +89,7 @@ static func weapon_text(kind: String, n: int = 1) -> String:
 
 
 ## What the list needs of one government's detected systems, gathered as Game walks them: how
-## many, the nearest, how they stand with us, and whether any has shown its temperament.
+## many, the nearest, how they stand with us, and whether any has shown its traits.
 static func new_group() -> Dictionary:
 	return {"n": 0, "nearest": INF, "standing": {}, "aligned": false}
 
@@ -136,7 +136,9 @@ static func summaries(known: Dictionary, factions: Dictionary, groups: Dictionar
 			"name": str(f.get("name", "?")),
 			"race": str(f.get("race_name", "?")),
 			"race_id": str(f.get("race_id", "")),
-			"alignment": str(f.get("alignment", "unknown")) if aligned else "unknown",
+			# Its two traits, once contact has told them: what it is, and how it regards us.
+			"temperament": str(f.get("alignment", "unknown")) if aligned else "unknown",
+			"attitude": Polities.attitude_of(f) if aligned else "unknown",
 			"n": int(gr["n"]),
 			"nearest": float(gr["nearest"]),
 			"standing": gr["standing"],
@@ -176,7 +178,7 @@ static func detail(pid: String, known: Dictionary, factions: Dictionary, star_po
 		row["probed"] = bool(d.get("probed", false))
 		# What a telescope sees left the system this long ago; a probe's report is current.
 		row["observed_ago"] = 0.0 if bool(row["probed"]) else float(row["dist"])
-		row["aligned"] = str(d.get("alignment", "unknown")) != "unknown"
+		row["aligned"] = str(d.get("attitude", "unknown")) != "unknown"
 		row["punish"] = int(d.get("punish", -1))
 		rows.append(row)
 	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -216,7 +218,8 @@ static func detail(pid: String, known: Dictionary, factions: Dictionary, star_po
 		"name": str(f.get("name", "?")),
 		"race": str(f.get("race_name", "?")),
 		"race_id": str(f.get("race_id", "")),
-		"alignment": str(f.get("alignment", "unknown")) if aligned else "unknown",
+		"temperament": str(f.get("alignment", "unknown")) if aligned else "unknown",
+		"attitude": Polities.attitude_of(f) if aligned else "unknown",
 		"since": float(rec.get("since", -1.0)),
 		"parent": str(f.get("parent_name", "")),
 		"founded": float(f.get("founded", -1.0)),
@@ -236,20 +239,21 @@ static func detail(pid: String, known: Dictionary, factions: Dictionary, star_po
 
 
 ## How a government is coloured, the way the star map colours its systems: standing first,
-## because it is known at any distance, then temperament if confirmed.  "gone" for one with no
-## system the player can see, "allied" for one with an alliance — the one state that is a standing
-## rather than a temperament (Game._displayed_factions).  A trading partner shows its temperament,
-## which its reply revealed; one from before replies did is assumed peaceful.
-static func shown_alignment(n_systems: int, standing: Dictionary, alignment: String) -> String:
+## because it is known at any distance, then its attitude to us if confirmed.  "gone" for one with
+## no system the player can see, "hostile" for one at war with us, "allied" for one with an
+## alliance — the one state that is a standing rather than an attitude (Game._displayed_factions).
+## A trading partner shows its attitude, which its reply revealed; one from before replies did is
+## assumed friendly.  Its temperament does not colour it.
+static func shown_alignment(n_systems: int, standing: Dictionary, attitude: String) -> String:
 	if n_systems <= 0:
 		return "gone"
 	if int(standing.get("war", 0)) > 0:
-		return "aggressive"
+		return "hostile"
 	if int(standing.get("allied", 0)) > 0:
 		return "allied"
-	if int(standing.get("trading", 0)) > 0 and alignment == "unknown":
-		return "peaceful"
-	return alignment
+	if int(standing.get("trading", 0)) > 0 and attitude == "unknown":
+		return "friendly"
+	return attitude
 
 
 ## A government's standing in one line: the most consequential first, with how many of its

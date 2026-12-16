@@ -2506,7 +2506,7 @@ var _gc_pos: Vector3 = Vector3.ZERO # galactic centre, relative to Sol
 
 ## Interstellar state pushed by Game.gd.
 var _colonized: Dictionary = {}      # star name → true
-var _factions: Dictionary = {}       # star name → a temperament | "allied" | "unknown"
+var _factions: Dictionary = {}       # star name → an attitude to us | "allied" | "unknown"
 
 # ── Layer filter ──────────────────────────────────────────────────────────────
 ## What the map draws, from the checkboxes in the top-right corner.  All on, which is the map
@@ -4213,7 +4213,7 @@ func _cluster_pickable(ci: int) -> bool:
 		return false
 	return _home_cluster_selectable or not bool((cl[ci] as Dictionary).get("is_home", false))
 
-## Push alien presence (star name → a temperament, "allied" or "unknown"; see
+## Push alien presence (star name → an attitude to us, "allied" or "unknown"; see
 ## Game._displayed_factions) for the class highlights.
 func set_star_factions(factions: Dictionary) -> void:
 	# Same rule as set_interstellar_state: pushed every frame, so bump only on a real change.
@@ -4560,7 +4560,7 @@ func _update_weapon_buttons(_dist: float, colonised: bool) -> void:
 		_fire_btn.disabled = false
 		_fire_btn.tooltip_text = "Choose a weapon to fire at %s. Ready: %s." % [star, ", ".join(armed)]
 
-## Multi-line intel block for a detected alien system: alignment/diplomacy header plus a list
+## Multi-line intel block for a detected alien system: temperament, attitude and standing, then a list
 ## of its known infrastructure (fields the telescopes can't yet resolve read "unknown"; a
 ## returned probe reveals everything).  Returns "" for a system with no intel.
 func _intel_block(star_name: String) -> String:
@@ -4569,15 +4569,19 @@ func _intel_block(star_name: String) -> String:
 	var d: Dictionary = _intel[star_name]
 	var probed: bool = bool(d.get("probed", false))
 	var lines: Array = []
-	# Identity first, temperament second: a detected neighbour has a star_name and a species long
-	# before anyone knows whether it means harm.
+	# Identity first, its traits second: a detected neighbour has a name and a species long
+	# before anyone knows what it is or whether it means harm.  The two traits are apart: what the
+	# government is (temperament) and how it regards us (attitude).
 	var who: String = str(d.get("faction", ""))
 	var race: String = str(d.get("race", ""))
-	var head: String = "Alien civilisation: %s" % str(d.get("alignment", "unknown"))
-	if who != "":
-		head = "%s — %s" % [who, str(d.get("alignment", "unknown"))]
-		if race != "":
-			head += "\nSpecies: %s" % race
+	var head: String = "Alien civilisation" if who == "" else who
+	if race != "":
+		head += "\nSpecies: %s" % race
+	var temper: String = str(d.get("temperament", "unknown"))
+	var att: String = str(d.get("attitude", "unknown"))
+	head += "\nTemperament: %s · Attitude to us: %s" % [
+		"unconfirmed" if temper == "unknown" else temper,
+		"unconfirmed" if att == "unknown" else att]
 	var diplo: String = str(d.get("diplo", ""))
 	if diplo != "":
 		head += "  [%s]" % diplo
@@ -4899,7 +4903,7 @@ const STATUS_COLOR_LY: float = 100.0
 ## body and its ring never disagree about what the system is.
 const STATUS_COL_EMPTY:    Color = Color(0.92, 0.94, 1.00)   # nobody there, or nothing known
 const STATUS_COL_HUMAN:    Color = Color(0.40, 0.95, 0.55)   # ours
-const STATUS_COL_UNKNOWN:  Color = Color(1.00, 0.88, 0.30)   # inhabited, alignment unconfirmed
+const STATUS_COL_UNKNOWN:  Color = Color(1.00, 0.88, 0.30)   # inhabited, attitude unconfirmed
 const STATUS_COL_ALLIED:   Color = Color(0.30, 0.92, 0.92)   # inhabited, allied with us
 const STATUS_COL_PEACEFUL: Color = Color(0.50, 0.70, 1.00)   # inhabited, friendly
 const STATUS_COL_NEUTRAL:  Color = Color(0.76, 0.60, 1.00)   # inhabited, neutral
@@ -4908,14 +4912,15 @@ const STATUS_COL_HOSTILE:  Color = Color(1.00, 0.35, 0.35)   # inhabited, hostil
 
 # ── What a star IS, in one place ──────────────────────────────────────────────
 # The filter and the palette ask the same question and must never disagree about the answer, so
-# they both go through star_class().  "peaceful" is the word the simulation uses and "friendly"
-# is the word on the checkbox; this is where the two meet.
+# they both go through star_class().  The classes are how each system stands with US — its
+# government's attitude (Polities.ATTITUDES), or the standing that outranks it — and not what the
+# government is: an aggressive one that is friendly to us is drawn friendly.
 ## Our own systems.  A class of ALIGNMENT, where they stand with us, so it is not called Human:
 ## the species view is where humanity is named, and a human state that broke away is listed here
 ## by how it stands with us, like anyone else.
 const STAR_CLASS_OURS:     String = "ours"
 const STAR_CLASS_ALLIED:   String = "allied"
-const STAR_CLASS_HOSTILE:  String = "aggressive"
+const STAR_CLASS_HOSTILE:  String = "hostile"
 const STAR_CLASS_UNFRIENDLY: String = "unfriendly"
 const STAR_CLASS_NEUTRAL:  String = "neutral"
 const STAR_CLASS_FRIENDLY: String = "friendly"
@@ -4928,7 +4933,7 @@ const STAR_CLASS_EMPTY:    String = "empty"
 ## Every class, in the order the filter lists them, with the label and the colour each one is
 ## drawn in.  The panel reads this, so the checkbox list IS the legend.  The other civilisations
 ## run friendliest first: Allied is a standing (an alliance accepted), the four after it are the
-## temperaments of Polities.TEMPERAMENTS.
+## attitudes of Polities.ATTITUDES.
 const STAR_CLASSES: Array[Dictionary] = [
 	{"id": STAR_CLASS_OURS,       "label": "Ours",        "color": STATUS_COL_HUMAN,
 		"tip": "Systems your civilisation holds."},
@@ -4936,13 +4941,13 @@ const STAR_CLASSES: Array[Dictionary] = [
 	{"id": STAR_CLASS_FRIENDLY,   "label": "Friendly",    "color": STATUS_COL_PEACEFUL},
 	{"id": STAR_CLASS_NEUTRAL,    "label": "Neutral",     "color": STATUS_COL_NEUTRAL},
 	{"id": STAR_CLASS_UNFRIENDLY, "label": "Unfriendly",  "color": STATUS_COL_UNFRIENDLY},
-	{"id": STAR_CLASS_HOSTILE,    "label": "Aggressive",  "color": STATUS_COL_HOSTILE},
+	{"id": STAR_CLASS_HOSTILE,    "label": "Hostile",     "color": STATUS_COL_HOSTILE},
 	{"id": STAR_CLASS_UNKNOWN,    "label": "Unknown",     "color": STATUS_COL_UNKNOWN},
 	{"id": STAR_CLASS_EMPTY,      "label": "Uninhabited", "color": STATUS_COL_EMPTY},
 ]
 
 ## Which class a star falls in, from the two facts the culling pass has already established.
-## `faction` is what Game._displayed_factions says of it: a temperament, "allied", "unknown", or
+## `faction` is what Game._displayed_factions says of it: an attitude, "allied", "unknown", or
 ## "" for nobody there.
 static func star_class(colonised: bool, faction: String) -> String:
 	if colonised:
@@ -4950,13 +4955,13 @@ static func star_class(colonised: bool, faction: String) -> String:
 	match faction:
 		"allied":
 			return STAR_CLASS_ALLIED
-		"aggressive":
+		"hostile":
 			return STAR_CLASS_HOSTILE
 		"unfriendly":
 			return STAR_CLASS_UNFRIENDLY
 		"neutral":
 			return STAR_CLASS_NEUTRAL
-		"peaceful":
+		"friendly":
 			return STAR_CLASS_FRIENDLY
 		"unknown":
 			return STAR_CLASS_UNKNOWN
@@ -6194,7 +6199,7 @@ func _draw() -> void:
 			draw_circle(sp, rad + 6.0, Color(1.0, 1.0, 1.0, 0.22), true, -1.0, true)
 			draw_arc(sp, rad + 6.0, 0.0, TAU, 40, Color(0.9, 0.95, 1.0, 0.9), 1.5, true)
 		_draw_star_body(sp, rad, col)
-		# Alien presence highlight, in the class colour of STAR_CLASSES — red aggressive, orange
+		# Alien presence highlight, in the class colour of STAR_CLASSES — red hostile, orange
 		# unfriendly, violet neutral, blue friendly, cyan allied, yellow still unknown — or the
 		# view's own colour in the species and intel views.  The HIGHLIGHT is unconditional — it costs one
 		# ring and says somebody is there; the NAME is not, and goes by the same band every
@@ -6468,18 +6473,18 @@ func _draw() -> void:
 				Units.format_si(msl, "yr"), StellarEvolution.remnant_kind(zams)])
 		var sfac: String = str(_factions.get(str(s["name"]), ""))
 		match sfac:
-			"aggressive":
-				lines.append("⚠ Aggressive alien force")
+			"hostile":
+				lines.append("⚠ Hostile to us")
 			"unfriendly":
-				lines.append("▽ Unfriendly alien power: armed, wants to be left alone")
+				lines.append("▽ Unfriendly to us: trades dear, never allies")
 			"neutral":
-				lines.append("○ Neutral alien civilisation")
-			"peaceful":
-				lines.append("◇ Peaceful alien contact")
+				lines.append("○ Neutral toward us")
+			"friendly":
+				lines.append("◇ Friendly to us")
 			"allied":
-				lines.append("◆ Allied alien civilisation")
+				lines.append("◆ Allied with us")
 			"unknown":
-				lines.append("? Alien presence — alignment unknown")
+				lines.append("? Inhabited — attitude to us unknown")
 		# Who is there and what they hold, under the star they hold it at. These used to be three
 		# labels in the action panel two corners away, which asked the player to read the system
 		# in one place and act on it in another, and repeated the name and distance to do it.

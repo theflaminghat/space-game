@@ -74,7 +74,7 @@ func _run() -> void:
 	# ── The trade path accepts it as a partner ──
 	var ctx: Dictionary = g.trade_context(w)
 	check(bool(ctx.get("own_colony", false)), "the trade panel is told whose it is")
-	check(str(ctx.get("alignment", "")) == "ours", "there is no alignment to guess at")
+	check(str(ctx.get("attitude", "")) == "ours", "there is no attitude to guess at")
 	check(float(ctx.get("reply_years", 0.0)) > 1.0,
 		"and it is still light-years away: %.1f yr round trip" % float(ctx["reply_years"]))
 	check(not (ctx.get("holdings", {}) as Dictionary).is_empty(),

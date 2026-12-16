@@ -26,10 +26,11 @@ const MIN_ABUNDANCE: float = 1.0e-12
 ## Offer value ÷ request value a partner requires before it accepts, by standing.  "" is a
 ## civilisation that has never exchanged a message with this one.
 const ACCEPT_RATIO: Dictionary = {"allied": 0.9, "trading": 1.0, "contact": 1.1, "": 1.25}
-## And multiplied by this for a partner whose temperament drives a harder bargain: a neutral
-## civilisation wants a little more than par, an unfriendly one half as much again.  A peaceful one
-## asks nothing extra; a hostile one refuses outright (see assess).
-const TEMPER_PREMIUM: Dictionary = {"neutral": 1.15, "unfriendly": 1.5}
+## And multiplied by this for a partner whose attitude to us drives a harder bargain
+## (Polities.ATTITUDES): a neutral civilisation wants a little more than par, an unfriendly one half
+## as much again.  A friendly one asks nothing extra; a hostile one refuses outright (see assess).
+## What the partner is — its temperament — does not enter into it.
+const ATTITUDE_PREMIUM: Dictionary = {"neutral": 1.15, "unfriendly": 1.5}
 
 ## Supply capacity.  A partner can supply, in one proposal, at most a year of its own output.
 ## Output runs from a pre-swarm civilisation's grid to its whole star's luminosity as its Dyson
@@ -120,12 +121,13 @@ static func capacity(dyson: float) -> float:
 
 ## A partner's verdict on a proposal: {accept, reason, ratio, need}.
 ##   reason: "hostile" | "war" | "capacity" | "gift" | "terms"
+## `attitude` is the partner's to us (Polities.ATTITUDES).
 static func assess(offer_value: float, request_value: float, status: String,
-		alignment: String, cap: float) -> Dictionary:
+		attitude: String, cap: float) -> Dictionary:
 	var need: float = float(ACCEPT_RATIO.get(status, ACCEPT_RATIO[""])) \
-		* float(TEMPER_PREMIUM.get(alignment, 1.0))
+		* float(ATTITUDE_PREMIUM.get(attitude, 1.0))
 	var ratio: float = offer_value / request_value if request_value > 0.0 else INF
-	if alignment == "aggressive":
+	if attitude == "hostile":
 		return {"accept": false, "reason": "hostile", "ratio": ratio, "need": need}
 	if status == "war":
 		return {"accept": false, "reason": "war", "ratio": ratio, "need": need}

@@ -1515,34 +1515,67 @@ Region statistics never read this list; they use the true density.
 
 - A **race** is a species: one name, one 4,000 ly territory (`RACE_CELL_LY`).
 - A **faction** is a polity: a government over an 800 ly volume (`FACTION_CELL_LY`), belonging to
-  a race, with a temperament. One species commonly has many, and they disagree.
+  a race, with a temperament and an attitude to us. One species commonly has many, and they
+  disagree.
 
 Both derive from position and seed. Names are built from syllables and must match temperament —
 `name_matches_alignment()` exists so that invariant can be asserted.
 
-In `Game`: `star_factions[star]` keeps the alignment string every older system reads;
-`star_polity[star]` records the holding government; `_factions` / `_races` are the registries, and
-they are saved.
+In `Game`: `star_factions[star]` keeps the temperament per star, which arming and conquest read in
+hot loops; `star_polity[star]` records the holding government; `_factions` / `_races` are the
+registries, and they are saved.
 
-**Four temperaments, and allied.** A polity is one of `Polities.TEMPERAMENTS`: aggressive,
-unfriendly, neutral or peaceful. The setup screen's hostile share decides how many are aggressive
-and `CALM_SHARES` splits the rest (0.3 / 0.35 / 0.35). The second roll is drawn whether or not the
-first is forced, so the setup arming a neighbour, or disarming one, leaves every later draw — and
-so the name — where it was. What each one does:
+**Two traits, rolled apart.** What a government is and how it regards us are separate, so an
+aggressive dominion can be our friend while it takes its neighbours' systems, and a peaceful
+compact can mean us harm. `Polities._roll_traits` draws six numbers, always all six and in the same
+order, so forcing one trait moves nothing else.
 
-| | Arms | Strikes | Alliance overture | Trade |
-|---|---|---|---|---|
-| aggressive | lasers, missiles, berserkers | unprovoked; conquers neighbours | war | refused |
-| unfriendly | lasers only (`fields_lasers`) | only once at war, with the lasers | declined | ×1.5 |
-| neutral | nothing | nothing to strike with | accepted only while trading | ×1.15 |
-| peaceful | nothing | nothing to strike with | accepted | at par |
+The **temperament** (`"alignment"` in the faction dict, `Polities.TEMPERAMENTS`) is how it carries
+itself among the stars: `AGGRESSIVE_SHARE` = 0.5 are aggressive and `CALM_SHARES` splits the rest
+(0.3 / 0.35 / 0.35). Fixed, not the setup's: the setup asks about us.
 
-The trade factors are `TradeData.TEMPER_PREMIUM`, on top of the standing's `ACCEPT_RATIO`. A
-declined overture leaves the standing as it was (contact, if there was none) — declining is not
-resenting. **Allied is not a temperament**: it is the standing an accepted alliance sets, and
-`_displayed_factions()` shows it as a state of its own, as it shows war as aggressive. A trading
-partner shows its temperament now that a neutral or unfriendly one can trade too. Old saves hold
-only "aggressive" and "peaceful", which mean what they always did, so nothing is migrated.
+| temperament | Arms | Among the stars | Name |
+|---|---|---|---|
+| aggressive | lasers, missiles, berserkers | conquers neighbours (`_alien_wars`) | Dominion, Hegemony… |
+| guarded | lasers only | nothing | Directorate, Bastion… |
+| neutral | nothing | nothing | Federation, Republic… |
+| peaceful | nothing | nothing | Compact, Concord… |
+
+The **attitude** (`"attitude"`, `Polities.ATTITUDES`) is how it regards us. The setup screen's
+hostile share decides how many are hostile, and `CALM_ATTITUDES` splits the rest; the setup's
+first neighbours are forced hostile to fill its count (`force_hostile`), which changes neither the
+temperament nor the name. `Game._attitude_of(star)` reads it through `star_polity`, falling back to
+`Polities.legacy_attitude` of the temperament for a star with no polity recorded.
+
+| attitude | Strikes us | Alliance overture | Trade |
+|---|---|---|---|
+| hostile | unprovoked (`_hostile_systems`); arms to do it whatever its temperament | war | refused |
+| unfriendly | only once at war, with what its temperament built | declined | ×1.5 |
+| neutral | only once at war | accepted only while trading | ×1.15 |
+| friendly | only once at war | accepted | at par |
+
+What is built is both traits' business: `Polities.fields_lasers` is aggressive, guarded or hostile;
+`fields_arsenal` (missiles, berserkers) aggressive or hostile — an arsenal is built by a government
+that means to use it, on its neighbours or on us. Everything that concerns us goes by attitude
+alone: whether it fires, its replies (`_resolve_message`), its trade terms
+(`TradeData.ATTITUDE_PREMIUM`, on top of the standing's `ACCEPT_RATIO`), whether Pre-emption fires
+on it first, the Mostly Harmless achievement, and the map's colours. A declined overture leaves the
+standing as it was (contact, if there was none) — declining is not resenting.
+
+**Allied is not an attitude**: it is the standing an accepted alliance sets, and
+`_displayed_factions()` shows it as a state of its own, as it shows war as hostile. The map's
+classes are attitudes (Friendly, Neutral, Unfriendly, Hostile) plus Allied, Ours and Unknown; a
+system's temperament is in its intel block and the Factions tab, not its colour. Contact confirms
+both traits at once (`_known_alignments`).
+
+A colony of ours that secedes becomes a state with a rolled temperament that parts **friendly**
+(`splinter_of(..., attitude)`); a client our attack fleet installs is peaceful and friendly; an
+alien breakaway rolls both.
+
+**Old saves** were made while temperament was the whole of it: `_migrate_attitudes` gives each
+government the attitude its temperament meant then (`legacy_attitude`), renames the "unfriendly"
+temperament "guarded", and makes a colony of ours that seceded — a human breakaway with no parent
+government recorded — friendly, as it would part now (`Polities.migrate`).
 
 **A species has a colour** (`Polities.race_color`), from its territory cell alone, so nothing is
 saved: a step along x, y or z moves 1, 2 or 4 places round a twelve-colour palette, so territories
@@ -1666,8 +1699,8 @@ who governs it instead.
   what a fleet needs (`fleet_odds_text`). What it cannot know is what the system has built since its
   light left, unless a probe has reported.
 - **Taken.** `_install_client` breaks the system from its government and gives it one of its own
-  species: `Polities.client_of`, peaceful, named so, marked `client` with the old government as
-  `parent_name`. It is allied with us, detected, its alignment confirmed and its infrastructure seen
+  species: `Polities.client_of`, peaceful and friendly, named so, marked `client` with the old
+  government as `parent_name`. It is allied with us, detected, its traits confirmed and its infrastructure seen
   (the fleet stays as its garrison). As in `_conquer_system`, what was owed by and against the old
   government goes with it, and its development is set back `ALIEN_CONQUEST_SETBACK_YEARS`. Nothing is
   erased: `star_factions` keeps the system, so it is not freed for colonising. The old government
@@ -2252,7 +2285,7 @@ room left for an exemption to hide in.
 ### The star map's layer filter
 
 Checkboxes in the map's top-right corner decide what is drawn: **Stars** (with a class each for
-Ours, Allied, Friendly, Neutral, Unfriendly, Aggressive, Unknown and Uninhabited, or in the species
+Ours, Allied, Friendly, Neutral, Unfriendly, Hostile, Unknown and Uninhabited, or in the species
 and intel views their own lists), **Clusters**,
 **Galaxies**, **Our regions** and **Rival front**. All on by default, so a filter nobody touches
 changes nothing.
@@ -2296,9 +2329,10 @@ opacity), and draw an inhabited star too small to be a body as a 4 px dot (`VIEW
 batch of its own over the background: a two-pixel point says nothing in a view whose subject is
 who lives where.
 
-The filter under Stars follows the view. Stars and Alignment list the alignment classes, with our
-own systems as **Ours**: "Human" is a species, not where a system stands with us, and a human state
-that broke away is listed by its alignment like anyone else. Species lists the species instead
+The filter under Stars follows the view. Stars and Alignment list the alignment classes — where
+each system stands with us, its attitude or the standing over it — with our own systems as
+**Ours**: "Human" is a species, not where a system stands with us, and a human state that broke
+away is listed by its attitude like anyone else. Species lists the species instead
 (`_refresh_species_boxes`): **Human** first (our systems and every human state), then each species
 seen, most systems first, each in its colour, the ones past `SPECIES_BOX_MAX` sharing one
 `SPECIES_OTHER` box. Each is a filter as well as the legend: in the species view an inhabited star
@@ -3658,11 +3692,10 @@ dist_ly` years unattended:
 | 500 ly | ~4 000 yr |
 | 1 000 ly | ~2 000 yr — barely held |
 
-**Divergence multiplies it.** `AllegianceData.divergence()` is the Jaccard distance over spliced
-traits, so a population Earth has edited into something else has proportionally less reason to
-take Earth's word for anything. That is where the trait system stops being an economic curiosity
-and becomes a political fact: two unedited populations are the same people by definition, which
-is the right answer for 1945.
+**Genetics does not enter into it.** A colony spliced into something Earth is not drifts no
+faster than one of unedited stock: what loosens the tie is the light-lag, and a sequence in the
+genome does not lengthen it. (It once did, by the Jaccard distance over spliced traits; that
+made splicing a political liability it had no business being.)
 
 **The lever is supply.** A consignment landing restores `CONSIGNMENT_GAIN`, which is what gives
 the colony economy a purpose beyond the materials it moves — a civilisation that trades with its
@@ -3672,7 +3705,10 @@ always does, and the distance decides how much attention "not ignored" means.
 **Secession is immediate in the simulation and late in the readout.** At zero loyalty the colony
 leaves `colonized_stars` on that tick, stops producing and growing, and becomes a state of its
 own through `Polities.splinter_of()` with humanity as the parent race — the same route an alien
-polity that outgrew its own light-lag already took. Its **lineage goes with it**: `_world_stock`
+polity that outgrew its own light-lag already took. Its temperament is rolled; it **parts
+friendly**, so it does not fire on us, accepts an alliance and trades at par. What it thinks of us
+afterwards is what passes between us — a strike puts it at war like anyone — and the states that
+break from it in turn roll their own. Its **lineage goes with it**: `_world_stock`
 is erased, so a world that spent 300 kyr working out a sequence nobody else has takes it along.
 That is the real cost of letting a colony drift.
 
@@ -3683,10 +3719,10 @@ the last thing anybody heard. The simulation is always truthful; the UI is lagge
 feature.
 
 **What it has become arrives with the news.** When the declaration lands (`_secession_heard`),
-the system is detected and its alignment confirmed, so the map draws it Friendly or Aggressive
-from that moment rather than Unknown: it is a human state, and it says in our languages what it
-is. The same goes for any system a human state settles later. `_note_detected` confirms a
-`_human_settlement`'s alignment on detection, however it was detected, where an alien system
+the system is detected and its temperament and attitude confirmed, so the map draws it Friendly
+(or Hostile, if we have struck it since) from that moment rather than Unknown: it is a human state,
+and it says in our languages what it is. The same goes for any system a human state settles later.
+`_note_detected` confirms a `_human_settlement`'s traits on detection, however it was detected, where an alien system
 stays unknown until contact. A state destroyed before the word lands is never shown, and
 `_sync_human_intel` brings an older save's heard secessions and detected human systems into line
 on load.
@@ -3884,8 +3920,8 @@ These are not style preferences; each was a bug.
    leaves the game paused and `_process` returns early while paused. Related: anything reading the
    roster during a load must run *after* the roster is restored. `_sync_star_shades()` sat two
    hundred lines too early and synced against whatever was in memory from before the load.
-3. **A polity has one temperament.** Register it once; further stars join it. Regenerating per
-   star produced a "Compact" that was hostile at one of its own systems.
+3. **A polity has one temperament and one attitude.** Register it once; further stars join it.
+   Regenerating per star produced a "Compact" that was aggressive at one of its own systems.
    And a star that has an alignment has a government: the loader used to seed all four faction
    maps for a legacy save and blank three of them on the next lines, leaving neighbours armed or
    peaceful with no polity and no species behind them.
@@ -3895,8 +3931,11 @@ These are not style preferences; each was a bug.
    values captured before stellar engineering existed.
 6. **The chunk cache may not be keyed on the year.** The year changes what is *visible*, not what
    exists; keying on it threw the whole cache away every tick.
-7. **Generated names must not mislead.** A peaceful-sounding polity that shoots is a lie the
-   player cannot see through.
+7. **Generated names must not mislead about what they name.** A name says what a polity is — its
+   temperament, exactly (`name_matches_alignment`) — and never what it thinks of us, which is a
+   separate trait learned by contact. A Covenant that shoots at us is a peaceful state that hates
+   us, which is true and can be found out; an aggressive-sounding Dominion is aggressive, whoever
+   it is friendly to.
 8. **A decision the player could reload to re-roll goes through `_roll()`.** The global RNG is
    unseeded and its state is not saved, so before this, reloading a save before a plague re-rolled
    it — worth 300 million lives on a single asteroid strike in testing. See "Repeatable rolls"

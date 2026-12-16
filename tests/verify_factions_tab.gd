@@ -15,13 +15,13 @@ extends SceneTree
 ## Alpha Centauri B. Through the game's own paths, in order:
 ##
 ## NOTHING IS KNOWN UNSEEN. With neither system detected, nobody is listed.
-## A PROBE introduces The Raiders, and its contact confirms their temperament.
-## A SIGNATURE introduces The Farmers; their temperament is unconfirmed until contact.
+## A PROBE introduces The Raiders, and its contact confirms their temperament and attitude.
+## A SIGNATURE introduces The Farmers; what they are and think of us is unconfirmed until contact.
 ## AN ALLIANCE OVERTURE is recorded when sent and when answered, and the answer sets the standing.
 ## A CONQUEST of a seen system is in both records, and the loser's ends with nothing held.
 ## MISSILES AT US are in the attacker's record and counted inbound.
 ## OUR STRIKES are in the target's record. A government whose every system is gone stays listed,
-## and keeps the temperament it was seen to have, although the star records that showed it are
+## and keeps the traits it was seen to have, although the star records that showed them are
 ## erased with the systems.
 ## THE RECORD survives a save and load, and an older save lists its detected governments.
 ## THE PAGE lists what the report lists and shows the selected government's record.
@@ -88,17 +88,20 @@ func _run() -> void:
 	g.probe_missions = [{"target": S1, "start_year": float(g.year), "end_year": float(g.year)}]
 	g._check_probe_arrivals()
 	var a: Dictionary = _detail(g, "A")
-	check(not a.is_empty() and str(a["alignment"]) == "aggressive",
-		"a probe's contact confirms their temperament: %s" % str(a.get("alignment", "")))
+	check(not a.is_empty() and str(a["temperament"]) == "aggressive" and str(a["attitude"]) == "hostile",
+		"a probe's contact confirms what they are and what they think of us: %s / %s" % [
+			str(a.get("temperament", "")), str(a.get("attitude", ""))])
 	var a_lines: Array = _texts(a)
 	check(not a_lines.is_empty() and str(a_lines[a_lines.size() - 1]).begins_with("Probe arrived at %s" % S1),
 		"and the first line of their record is the probe: %s" % str(a_lines))
-	check(_has_line(a_lines, "Alignment confirmed at %s: aggressive" % S1), "then the confirmation")
+	check(_has_line(a_lines, "Confirmed at %s: aggressive, and hostile toward us" % S1),
+		"then the confirmation: %s" % str(a_lines))
 
 	# ── A signature introduces The Farmers ──
 	g._note_detected(S2, "Signature detected at %s (%.1f ly)." % [S2, g._star_distance_ly(S2)])
 	var b: Dictionary = _detail(g, "B")
-	check(str(b.get("alignment", "")) == "unknown", "a signature alone does not say what they are")
+	check(str(b.get("temperament", "")) == "unknown" and str(b.get("attitude", "")) == "unknown",
+		"a signature alone does not say what they are, or what they think of us")
 	check(float(b.get("since", -1.0)) == float(g.year), "known since this year")
 	var list: Array = (g.faction_report() as Dictionary)["list"]
 	check(list.size() == 2, "two governments listed: %d" % list.size())
@@ -111,7 +114,8 @@ func _run() -> void:
 	b = _detail(g, "B")
 	var b_lines: Array = _texts(b)
 	check(_has_line(b_lines, "Reply from %s: alliance accepted" % S2), "and its answer: %s" % str(b_lines))
-	check(str(b["alignment"]) == "peaceful", "which confirms what they are")
+	check(str(b["temperament"]) == "peaceful" and str(b["attitude"]) == "friendly",
+		"which confirms what they are: %s / %s" % [b["temperament"], b["attitude"]])
 	check(int((b["standing"] as Dictionary).get("allied", 0)) == 1, "and makes them allies")
 
 	# ── A conquest the player can see ──
@@ -140,12 +144,12 @@ func _run() -> void:
 	a = _detail(g, "A")
 	check(_has_line(_texts(a), "1 relativistic missile reached %s" % S1), "our strike is in their record")
 	check((a["systems"] as Array).is_empty(), "their systems are gone")
-	check(str(a["alignment"]) == "aggressive",
-		"and they are still known to be aggressive, though the star records went with the systems")
+	check(str(a["temperament"]) == "aggressive" and str(a["attitude"]) == "hostile",
+		"and they are still known to be aggressive and hostile, though the star records went with the systems")
 	list = (g.faction_report() as Dictionary)["list"]
 	check(list.size() == 2, "both governments are still listed")
 	for row: Dictionary in list:
-		check(FI.shown_alignment(int(row["n"]), row["standing"], str(row["alignment"])) == "gone",
+		check(FI.shown_alignment(int(row["n"]), row["standing"], str(row["attitude"])) == "gone",
 			"%s is drawn as gone" % str(row["name"]))
 
 	# ── Kept across a save, and filled in for an older one ──
@@ -185,6 +189,8 @@ func _run() -> void:
 	for n: Node in page._detail.find_children("*", "Label", true, false):
 		texts.append((n as Label).text)
 	check(texts.has("The Farmers"), "selecting a government shows it")
+	check(texts.has("Temperament:") and texts.has("Attitude to us:"),
+		"with its two traits on lines of their own")
 	check(texts.has("Lost %s to The Raiders." % S2), "with its record")
 
 	# ── The readout and the cap ──

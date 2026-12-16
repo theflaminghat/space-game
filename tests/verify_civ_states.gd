@@ -1,13 +1,18 @@
 extends SceneTree
 
-## Other civilisations come in more states than hostile and friendly.
+## Other civilisations come in more states than hostile and friendly, and in two traits that are
+## rolled apart.
 ##
-## A polity's TEMPERAMENT is one of four — aggressive, unfriendly, neutral, peaceful — and each
-## behaves differently: only the aggressive build an offensive arsenal, the unfriendly ring their
-## worlds with lasers and nothing else, neutral and peaceful ones are unarmed; a peaceful system
-## allies with anyone, a neutral one only once trading, an unfriendly one never, and an aggressive
-## one goes to war over the overture; neutral and unfriendly ones drive a harder bargain.  "Allied"
-## is the STANDING an accepted alliance gives, and the map shows it as a state of its own.
+## A polity's TEMPERAMENT is what it is among the stars — aggressive, guarded, neutral, peaceful:
+## the aggressive build an offensive arsenal and conquer, the guarded ring their worlds with lasers
+## and nothing else, the neutral and peaceful are unarmed — and its name says which.  Its ATTITUDE
+## is how it regards us — hostile, unfriendly, neutral, friendly: the hostile fire on us (and arm
+## to, whatever their temperament), a friendly system allies with us, a neutral one only once
+## trading, an unfriendly one never, a hostile one goes to war over the overture; neutral and
+## unfriendly ones drive a harder bargain.  Neither decides the other: an aggressive dominion can be
+## our friend, and leaves us alone, and a peaceful compact can hate us.  "Allied" is the STANDING
+## an accepted alliance gives, and the map shows it as a state of its own; otherwise the map paints
+## the attitude.
 ##
 ## The star map can be read three ways: Stars (as it always was), Alignment (every inhabited system
 ## painted by where it stands with us) and Species (painted by species, humanity green), with a
@@ -39,8 +44,10 @@ func _run() -> void:
 	var P = load("res://polities.gd")
 	var seed_a := 4242
 
-	# ── Generation: four temperaments, in the shares asked for, each named for what it is ──
+	# ── Generation: two traits, each in its shares, the temperament named for what it is ──
 	var counts: Dictionary = {}
+	var att_counts: Dictionary = {}
+	var hostile_by_temper: Dictionary = {}     # temperament → [hostile, total]
 	var n: int = 0
 	var misnamed: int = 0
 	for x in range(0, 16):
@@ -49,24 +56,47 @@ func _run() -> void:
 				var pos := Vector3(x * P.RACE_CELL_LY + k * P.FACTION_CELL_LY, 0, z * P.RACE_CELL_LY)
 				var f: Dictionary = P.faction_at(pos, seed_a)
 				var a: String = str(f["alignment"])
+				var at: String = str(f["attitude"])
 				counts[a] = int(counts.get(a, 0)) + 1
+				att_counts[at] = int(att_counts.get(at, 0)) + 1
+				var ht: Array = hostile_by_temper.get(a, [0, 0])
+				ht[0] = int(ht[0]) + (1 if at == "hostile" else 0)
+				ht[1] = int(ht[1]) + 1
+				hostile_by_temper[a] = ht
 				n += 1
 				if not P.name_matches_alignment(f):
 					misnamed += 1
-	print("temperaments over %d polities: %s" % [n, counts])
+	print("temperaments over %d polities: %s; attitudes: %s" % [n, counts, att_counts])
 	for t: String in P.TEMPERAMENTS:
 		check(int(counts.get(t, 0)) > 0, "some polities are %s" % t)
 	check(counts.size() == 4, "and nothing else: %s" % counts)
+	for t1: String in P.ATTITUDES:
+		check(int(att_counts.get(t1, 0)) > 0, "some polities are %s to us" % t1)
+	check(att_counts.size() == 4, "and nothing else: %s" % att_counts)
 	check(misnamed == 0, "every polity's name says which it is: %d misnamed" % misnamed)
 	var calm: float = float(n - int(counts.get("aggressive", 0)))
-	check(absf(float(counts.get("aggressive", 0)) / float(n) - 0.5) < 0.1,
-		"the hostile share is still the setup's: %.2f" % (float(counts.get("aggressive", 0)) / float(n)))
-	for t2: String in ["unfriendly", "neutral", "peaceful"]:
+	check(absf(float(counts.get("aggressive", 0)) / float(n) - P.AGGRESSIVE_SHARE) < 0.1,
+		"the aggressive share is the fixed one: %.2f" % (float(counts.get("aggressive", 0)) / float(n)))
+	for t2: String in ["guarded", "neutral", "peaceful"]:
 		var share: float = float(counts.get(t2, 0)) / calm
 		check(absf(share - float(P.CALM_SHARES[t2])) < 0.1,
 			"%s takes its share of the rest: %.2f vs %.2f" % [t2, share, float(P.CALM_SHARES[t2])])
 		# The encyclopedia says the rest split roughly evenly; hold the table to that.
 		check(share > 0.2 and share < 0.47, "%s is roughly a third of the rest: %.2f" % [t2, share])
+	var calm_att: float = float(n - int(att_counts.get("hostile", 0)))
+	check(absf(float(att_counts.get("hostile", 0)) / float(n) - P.DEFAULT_HOSTILE_SHARE) < 0.1,
+		"the hostile share is the setup's: %.2f" % (float(att_counts.get("hostile", 0)) / float(n)))
+	for t2a: String in ["unfriendly", "neutral", "friendly"]:
+		var share_a: float = float(att_counts.get(t2a, 0)) / calm_att
+		check(absf(share_a - float(P.CALM_ATTITUDES[t2a])) < 0.1,
+			"%s takes its share of the rest: %.2f vs %.2f" % [t2a, share_a, float(P.CALM_ATTITUDES[t2a])])
+		check(share_a > 0.2 and share_a < 0.47, "%s is roughly a third of the rest: %.2f" % [t2a, share_a])
+	# Apart: how likely a government is to be hostile to us does not depend on what it is.
+	for t2b: String in P.TEMPERAMENTS:
+		var ht2: Array = hostile_by_temper.get(t2b, [0, 1])
+		var rate: float = float(ht2[0]) / float(maxi(int(ht2[1]), 1))
+		check(absf(rate - P.DEFAULT_HOSTILE_SHARE) < 0.15,
+			"a %s government is hostile to us as often as any: %.2f of %d" % [t2b, rate, int(ht2[1])])
 	# No name form is the tail of another temperament's, so a name can only match its own.
 	for t3: String in P.TEMPERAMENTS:
 		for t4: String in P.TEMPERAMENTS:
@@ -76,41 +106,55 @@ func _run() -> void:
 				for fb: String in P.forms_for(t4):
 					check(not (fa % "X").ends_with(fb % "X"),
 						"'%s' (%s) does not read as '%s' (%s)" % [fa, t3, fb, t4])
-	# Forcing: the setup screen arms the first neighbours, and disarms the rest without making
-	# every one of them peaceful — and a forced roll leaves the name where it would have been.
+	# Forcing: the setup screen makes the first neighbours hostile to us, and the rest not, without
+	# making every one of them friendly — and a forced attitude leaves everything else, the
+	# temperament and the name, where it would have been.
 	var forced_calm: Dictionary = {}
-	var kept_name: bool = true
-	var all_armed: bool = true
+	var kept: bool = true
+	var all_hostile: bool = true
 	for x2 in range(60):
 		var fpos := Vector3(x2 * P.FACTION_CELL_LY, 0, 0)
 		var free: Dictionary = P.faction_at(fpos, seed_a)
 		var off: Dictionary = P.faction_at(fpos, seed_a, 0.5, 0)
 		var on: Dictionary = P.faction_at(fpos, seed_a, 0.5, 1)
-		forced_calm[str(off["alignment"])] = true
-		all_armed = all_armed and str(on["alignment"]) == "aggressive" and P.name_matches_alignment(on)
-		if str(free["alignment"]) != "aggressive":
-			kept_name = kept_name and str(free["name"]) == str(off["name"]) \
-				and str(free["alignment"]) == str(off["alignment"])
-	check(not forced_calm.has("aggressive"), "forced calm is never hostile")
+		forced_calm[str(off["attitude"])] = true
+		all_hostile = all_hostile and str(on["attitude"]) == "hostile"
+		for forced: Dictionary in [off, on]:
+			kept = kept and str(free["name"]) == str(forced["name"]) \
+				and str(free["alignment"]) == str(forced["alignment"])
+		if str(free["attitude"]) != "hostile":
+			kept = kept and str(free["attitude"]) == str(off["attitude"])
+	check(not forced_calm.has("hostile"), "forced calm is never hostile")
 	check(forced_calm.size() == 3, "and still any of the other three: %s" % str(forced_calm.keys()))
-	check(all_armed, "forced hostile is hostile, and named so")
-	check(kept_name, "forcing a calm polity calm changes nothing about it")
+	check(all_hostile, "forced hostile is hostile")
+	check(kept, "forcing the attitude changes neither the temperament nor the name")
 	var none_hostile: bool = true
+	var some_aggressive: bool = false
 	for x3 in range(60):
-		none_hostile = none_hostile and str(P.faction_at(Vector3(x3 * P.FACTION_CELL_LY, 0, 0),
-			seed_a, 0.0)["alignment"]) != "aggressive"
-	check(none_hostile, "a sky asked to be unarmed has no hostiles")
-	# Breakaway states roll the same four.
+		var f3: Dictionary = P.faction_at(Vector3(x3 * P.FACTION_CELL_LY, 0, 0), seed_a, 0.0)
+		none_hostile = none_hostile and str(f3["attitude"]) != "hostile"
+		some_aggressive = some_aggressive or str(f3["alignment"]) == "aggressive"
+	check(none_hostile, "a sky asked to hold no hostiles has none")
+	check(some_aggressive, "and still has aggressive governments, which are not about us")
+	# Breakaway states roll the same four of each, unless told how they regard us.
 	var sp_counts: Dictionary = {}
+	var sp_att: Dictionary = {}
 	var sp_misnamed: int = 0
+	var told: bool = true
 	for s_i in range(80):
 		var sp: Dictionary = P.splinter_of({"race_name": "Thessi", "race_id": "r"},
 			Vector3(s_i * P.FACTION_CELL_LY, 0, 0), seed_a, s_i)
 		sp_counts[str(sp["alignment"])] = true
+		sp_att[str(sp["attitude"])] = true
 		if not P.name_matches_alignment(sp):
 			sp_misnamed += 1
-	check(sp_counts.size() == 4, "breakaway states come in all four: %s" % str(sp_counts.keys()))
+		var sp2: Dictionary = P.splinter_of({"race_name": "Thessi", "race_id": "r"},
+			Vector3(s_i * P.FACTION_CELL_LY, 0, 0), seed_a, s_i, 0.5, "neutral")
+		told = told and str(sp2["attitude"]) == "neutral" and str(sp2["name"]) == str(sp["name"])
+	check(sp_counts.size() == 4, "breakaway states come in all four temperaments: %s" % str(sp_counts.keys()))
+	check(sp_att.size() == 4, "and all four attitudes: %s" % str(sp_att.keys()))
 	check(sp_misnamed == 0, "and are named for theirs")
+	check(told, "one told how it regards us does so, and is otherwise the same state")
 
 	# ── A species' colour ──
 	# The eight territories meeting at Sol all get colours of their own...
@@ -142,32 +186,48 @@ func _run() -> void:
 	check(P.SPECIES_COLORS.has(neg), "a negative seed and cell still parse to a palette colour")
 	check(not P.SPECIES_COLORS.has(sm.STATUS_COL_HUMAN), "no species is painted human green")
 
-	# ── What each temperament fields ──
+	# ── What each fields: the temperament, and a hostile attitude ──
 	var civs: Array = (g.star_factions as Dictionary).keys()
 	check(civs.size() >= 4, "the run seeded enough civilisations to test with: %d" % civs.size())
 	var S: String = str(civs[0])
+	var gov: Dictionary = g.faction_of(S)
+	check(not gov.is_empty(), "%s has a government" % S)
+	var traits := func(temper: String, att: String) -> void:
+		g.star_factions[S] = temper
+		gov["alignment"] = temper
+		gov["attitude"] = att
 	var old_since: float = float(g._alien_since.get(S, 0.0))
+	var old_gov: Dictionary = gov.duplicate()
 	g._alien_since[S] = float(g.year) - 2.0e6
 	var arms: Dictionary = {}
 	for t5: String in P.TEMPERAMENTS:
-		g.star_factions[S] = t5
+		traits.call(t5, "friendly")
 		arms[t5] = g._alien_infra_at(S, float(g.year))
-	print("arms at two million years: %s" % arms)
+	print("arms at two million years, friendly to us: %s" % arms)
 	check(int(arms["aggressive"]["lasers"]) > 0 and int(arms["aggressive"]["missiles"]) > 0
-		and int(arms["aggressive"]["berserkers"]) > 0, "the aggressive build everything")
-	check(int(arms["unfriendly"]["lasers"]) > 0, "the unfriendly ring their worlds with lasers")
-	check(int(arms["unfriendly"]["missiles"]) == 0 and int(arms["unfriendly"]["berserkers"]) == 0,
+		and int(arms["aggressive"]["berserkers"]) > 0, "the aggressive build everything, friendly or not")
+	check(int(arms["guarded"]["lasers"]) > 0, "the guarded ring their worlds with lasers")
+	check(int(arms["guarded"]["missiles"]) == 0 and int(arms["guarded"]["berserkers"]) == 0,
 		"and build nothing to strike with")
 	for t6: String in ["neutral", "peaceful"]:
 		check(int(arms[t6]["lasers"]) == 0 and int(arms[t6]["missiles"]) == 0
 			and int(arms[t6]["berserkers"]) == 0, "the %s are unarmed" % t6)
+	traits.call("peaceful", "hostile")
+	var ph: Dictionary = g._alien_infra_at(S, float(g.year))
+	check(int(ph["lasers"]) > 0 and int(ph["missiles"]) > 0 and int(ph["berserkers"]) > 0,
+		"a peaceful government hostile to us arms to fight us: %s" % ph)
 
-	# An unfriendly system at war answers with its lasers; a neutral one has nothing to answer with.
+	# Who fires on us: the hostile, whatever they are, and anyone at war with what it has built.
 	var saved_factions: Dictionary = (g.star_factions as Dictionary).duplicate()
 	var diplo: Dictionary = g.get("_diplo_status")
-	for temper: String in ["unfriendly", "neutral"]:
+	var fire := func(temper: String, att: String, at_war: bool) -> Dictionary:
 		g.star_factions = {S: temper}
-		diplo[S] = "war"
+		gov["alignment"] = temper
+		gov["attitude"] = att
+		if at_war:
+			diplo[S] = "war"
+		else:
+			diplo.erase(S)
 		g.incoming_attacks.clear()
 		g._alien_fired.erase(S)
 		# The launch roll is seeded on the year, so repeating a call repeats it: one long interval
@@ -176,105 +236,141 @@ func _run() -> void:
 		var kinds: Dictionary = {}
 		for atk: Dictionary in g.incoming_attacks:
 			kinds[str(atk.get("kind", ""))] = true
-		if temper == "unfriendly":
-			check(not g.incoming_attacks.is_empty(), "an unfriendly system at war fires")
-			check(kinds.keys() == ["laser"], "and only lasers: %s" % [kinds.keys()])
-		else:
-			check(g.incoming_attacks.is_empty(), "a neutral system at war has nothing to fire: %d" % g.incoming_attacks.size())
+		return kinds
+	var k_g: Dictionary = fire.call("guarded", "unfriendly", true)
+	check(not k_g.is_empty(), "a guarded system at war fires")
+	check(k_g.keys() == ["laser"], "and only lasers: %s" % [k_g.keys()])
+	check(fire.call("neutral", "neutral", true).is_empty(), "a neutral system at war has nothing to fire")
+	check(fire.call("guarded", "unfriendly", false).is_empty(), "a guarded one at peace fires nothing")
+	check(fire.call("aggressive", "friendly", false).is_empty(),
+		"an aggressive government friendly to us fires nothing at us, arsenal and all")
+	check(not g._hostile_systems().has(S), "and is not one of the systems hostile to us")
+	check(not fire.call("peaceful", "hostile", false).is_empty(),
+		"a peaceful government hostile to us fires on us unprovoked")
+	check(not fire.call("aggressive", "friendly", true).is_empty(), "at war, the aggressive friend fires too")
 	g.incoming_attacks.clear()
-	# Not at war, an unfriendly system starts nothing.
-	g.star_factions = {S: "unfriendly"}
 	diplo.erase(S)
-	g._launch_alien_attacks(5.0e4)
-	check(g.incoming_attacks.is_empty(), "an unfriendly system at peace fires nothing")
 	g.star_factions = saved_factions
-	g._alien_since[S] = old_since
 
-	# ── Who allies ──
+	# ── Who allies: by attitude, whatever the temperament ──
 	var cases: Array = [
-		# temperament, standing before, standing after
-		["peaceful", "", "allied"],
-		["peaceful", "contact", "allied"],
-		["peaceful", "war", "war"],
+		# attitude, standing before, standing after
+		["friendly", "", "allied"],
+		["friendly", "contact", "allied"],
+		["friendly", "war", "war"],
 		["neutral", "", "contact"],
 		["neutral", "contact", "contact"],
 		["neutral", "trading", "allied"],
 		["neutral", "war", "war"],
 		["unfriendly", "", "contact"],
 		["unfriendly", "trading", "trading"],
-		["aggressive", "", "war"],
-		["aggressive", "contact", "war"],
+		["hostile", "", "war"],
+		["hostile", "contact", "war"],
 	]
 	var pid_s: String = str(g.star_polity.get(S, ""))
-	for cse: Array in cases:
-		g.star_factions[S] = str(cse[0])
-		if str(cse[1]) == "":
-			diplo.erase(S)
-		else:
-			diplo[S] = str(cse[1])
-		g._resolve_message(S, "ally")
-		check(str(diplo.get(S, "")) == str(cse[2]),
-			"an alliance overture to a %s system at '%s' leaves it '%s': '%s'" % [
-				cse[0], cse[1], cse[2], diplo.get(S, "")])
-		# And the record says why: at war is a refusal whatever the temperament.
-		var log_s: Array = (g._faction_log.get(pid_s, []) as Array)
-		var last: String = str((log_s.back() as Dictionary).get("text", "")) if not log_s.is_empty() else ""
-		if str(cse[1]) == "war" and str(cse[0]) != "aggressive":
-			check(last.contains("refused") and last.contains("at war"),
-				"a %s system at war refuses because of the war: '%s'" % [cse[0], last])
-		elif str(cse[2]) != "allied" and str(cse[0]) != "aggressive":
-			check(last.contains("declined (%s)" % cse[0]),
-				"a %s system declines as itself: '%s'" % [cse[0], last])
-	# The old fixed-cache trade: neutral takes it, unfriendly refuses.
-	g.star_factions[S] = "neutral"
+	for temper2: String in ["aggressive", "peaceful"]:
+		for cse: Array in cases:
+			traits.call(temper2, str(cse[0]))
+			if str(cse[1]) == "":
+				diplo.erase(S)
+			else:
+				diplo[S] = str(cse[1])
+			g._resolve_message(S, "ally")
+			check(str(diplo.get(S, "")) == str(cse[2]),
+				"an alliance overture to a %s system %s to us at '%s' leaves it '%s': '%s'" % [
+					temper2, cse[0], cse[1], cse[2], diplo.get(S, "")])
+			# And the record says why: at war is a refusal whatever the attitude.
+			var log_s: Array = (g._faction_log.get(pid_s, []) as Array)
+			var last: String = str((log_s.back() as Dictionary).get("text", "")) if not log_s.is_empty() else ""
+			if str(cse[1]) == "war" and str(cse[0]) != "hostile":
+				check(last.contains("refused") and last.contains("at war"),
+					"a %s system at war refuses because of the war: '%s'" % [cse[0], last])
+			elif str(cse[2]) != "allied" and str(cse[0]) != "hostile":
+				check(last.contains("declined (%s toward us)" % cse[0]),
+					"a %s system declines as itself: '%s'" % [cse[0], last])
+	# The old fixed-cache trade: neutral takes it, unfriendly refuses, whatever they are.
+	traits.call("aggressive", "neutral")
 	diplo.erase(S)
 	g._resolve_message(S, "trade")
-	check(str(diplo.get(S, "")) == "trading", "a neutral system takes a trade")
-	g.star_factions[S] = "unfriendly"
+	check(str(diplo.get(S, "")) == "trading", "a neutral system takes a trade, aggressive or not")
+	traits.call("peaceful", "unfriendly")
 	diplo.erase(S)
 	g._resolve_message(S, "trade")
-	check(str(diplo.get(S, "")) != "trading", "an unfriendly one refuses the fixed cache")
+	check(str(diplo.get(S, "")) != "trading", "an unfriendly one refuses the fixed cache, peaceful or not")
 
 	# ── Terms of trade ──
 	var base: float = float(TradeData.ACCEPT_RATIO["contact"])
-	var need_p: float = float(TradeData.assess(1.0, 1.0, "contact", "peaceful", INF)["need"])
+	var need_p: float = float(TradeData.assess(1.0, 1.0, "contact", "friendly", INF)["need"])
 	var need_n: float = float(TradeData.assess(1.0, 1.0, "contact", "neutral", INF)["need"])
 	var need_u: float = float(TradeData.assess(1.0, 1.0, "contact", "unfriendly", INF)["need"])
-	check(is_equal_approx(need_p, base), "a peaceful partner asks the standing's ratio: %.3f" % need_p)
+	check(is_equal_approx(need_p, base), "a friendly partner asks the standing's ratio: %.3f" % need_p)
 	check(need_n > need_p and need_u > need_n,
 		"a neutral one asks more, an unfriendly one more again: %.3f %.3f %.3f" % [need_p, need_n, need_u])
-	check(bool(TradeData.assess(1.2, 1.0, "contact", "peaceful", INF)["accept"]),
-		"120% of the request is enough for a peaceful partner")
+	check(bool(TradeData.assess(1.2, 1.0, "contact", "friendly", INF)["accept"]),
+		"120% of the request is enough for a friendly partner")
 	check(not bool(TradeData.assess(1.2, 1.0, "contact", "unfriendly", INF)["accept"]),
 		"but not for an unfriendly one")
-	check(str(TradeData.assess(9.0, 1.0, "contact", "aggressive", INF)["reason"]) == "hostile",
+	check(str(TradeData.assess(9.0, 1.0, "contact", "hostile", INF)["reason"]) == "hostile",
 		"and a hostile one refuses anything")
+	# A proposal is judged on the attitude: an aggressive friend trades at par.
+	traits.call("aggressive", "friendly")
+	check(is_equal_approx(float(TradeData.assess(1.0, 1.0, "contact", g._attitude_of(S), INF)["need"]), base),
+		"the partner's attitude is what is judged, not its temperament")
 
-	# ── What the map is told ──
+	# ── What the map is told: the attitude, never the temperament ──
 	var det: Dictionary = g.get("_detected_aliens")
 	var known: Dictionary = g.get("_known_alignments")
 	for c in civs:
 		det[str(c)] = true
-	g.star_factions[S] = "neutral"
+	traits.call("aggressive", "neutral")
 	known[S] = true
 	diplo[S] = "trading"
 	check(str(g._displayed_factions().get(S, "")) == "neutral", "a neutral trading partner shows neutral")
 	diplo[S] = "allied"
 	check(str(g._displayed_factions().get(S, "")) == "allied", "an ally shows allied")
 	diplo[S] = "war"
-	check(str(g._displayed_factions().get(S, "")) == "aggressive", "war shows aggressive")
+	check(str(g._displayed_factions().get(S, "")) == "hostile", "war shows hostile")
 	diplo.erase(S)
-	g.star_factions[S] = "unfriendly"
+	traits.call("peaceful", "unfriendly")
 	check(str(g._displayed_factions().get(S, "")) == "unfriendly", "a confirmed unfriendly system shows so")
+	traits.call("aggressive", "friendly")
+	check(str(g._displayed_factions().get(S, "")) == "friendly", "an aggressive friend shows friendly")
+	var intel_s: Dictionary = g._alien_intel_for(S, 1.0, 10.0)
+	check(str(intel_s.get("temperament", "")) == "aggressive" and str(intel_s.get("attitude", "")) == "friendly",
+		"and its intel states both: %s / %s" % [intel_s.get("temperament", ""), intel_s.get("attitude", "")])
 	check(FI.shown_alignment(2, {"allied": 1}, "neutral") == "allied",
 		"a government with an ally is listed allied")
 	check(FI.shown_alignment(2, {"trading": 2}, "neutral") == "neutral",
-		"a trading one by its temperament")
-	check(FI.shown_alignment(2, {"trading": 2}, "unknown") == "peaceful",
-		"or peaceful if that was never confirmed")
-	for st: String in ["allied", "peaceful", "neutral", "unfriendly", "aggressive"]:
+		"a trading one by its attitude")
+	check(FI.shown_alignment(2, {"trading": 2}, "unknown") == "friendly",
+		"or friendly if that was never confirmed")
+	check(FI.shown_alignment(2, {"war": 1}, "friendly") == "hostile", "one at war, hostile")
+	for st: String in ["allied", "friendly", "neutral", "unfriendly", "hostile"]:
 		check(_close(load("res://factions_page.gd").alignment_color(st), sm._status_color_of(false, st)),
 			"the politics page colours %s as the map does" % st)
+	for k_o: String in old_gov:
+		gov[k_o] = old_gov[k_o]
+	g.star_factions[S] = str(old_gov.get("alignment", g.star_factions.get(S, "")))
+	g._alien_since[S] = old_since
+
+	# ── An old save: the attitude its temperament meant, "unfriendly" read as guarded ──
+	var olds: Dictionary = {
+		"aggressive": "hostile", "unfriendly": "unfriendly", "neutral": "neutral", "peaceful": "friendly"}
+	for ot: String in olds:
+		var od: Dictionary = {"id": "x", "name": "n", "alignment": ot, "race_name": "Thessi"}
+		P.migrate(od)
+		check(str(od["attitude"]) == str(olds[ot]), "an old %s government is %s to us" % [ot, olds[ot]])
+		check(str(od["alignment"]) == ("guarded" if ot == "unfriendly" else ot),
+			"and stays %s: %s" % [ot, od["alignment"]])
+	var own: Dictionary = {"id": "y", "alignment": "aggressive", "race_name": "Humanity", "splinter": true}
+	P.migrate(own)
+	check(str(own["attitude"]) == "friendly", "an old seceded colony of ours parts friendly, as it would now")
+	var offshoot: Dictionary = {"id": "z", "alignment": "aggressive", "race_name": "Humanity",
+		"splinter": true, "parent_id": "y"}
+	P.migrate(offshoot)
+	check(str(offshoot["attitude"]) == "hostile", "but a state that broke from it keeps what it was")
+	var kept_att: Dictionary = {"id": "w", "alignment": "aggressive", "attitude": "friendly"}
+	check(not P.migrate(kept_att) and str(kept_att["attitude"]) == "friendly", "and a new save is left alone")
 
 	# The species, and a human breakaway state as humanity.
 	var spc: Dictionary = g._displayed_species()

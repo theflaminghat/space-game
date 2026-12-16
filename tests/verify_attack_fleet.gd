@@ -85,7 +85,7 @@ func _run() -> void:
 	check(stars.size() >= 8, "there are free stars nearby: %d" % stars.size())
 	if stars.size() < 8:
 		print("FAILS: %d" % fails); quit(); return
-	# P: a peaceful system of government pP, which also holds Q.  U: an unfriendly system with
+	# P: a peaceful system of government pP, which also holds Q.  U: a guarded system with
 	# lasers, of pU.  M: struck the same year.  A: allies with us mid-flight.  F: a free star.
 	var P: String = str(stars[0])
 	var Q: String = str(stars[1])
@@ -96,16 +96,16 @@ func _run() -> void:
 	var fac := func(id: String, temper: String) -> Dictionary:
 		return {"id": id, "name": "The %s Concord" % id, "alignment": temper, "race_id": "race_t_%s" % id,
 			"race_name": "Vashi%s" % id}
-	g.star_factions = {P: "peaceful", Q: "peaceful", U: "unfriendly", M: "neutral", A: "peaceful"}
+	g.star_factions = {P: "peaceful", Q: "peaceful", U: "guarded", M: "neutral", A: "peaceful"}
 	g.star_polity = {P: "pP", Q: "pP", U: "pU", M: "pM", A: "pA"}
-	g._factions = {"pP": fac.call("pP", "peaceful"), "pU": fac.call("pU", "unfriendly"),
+	g._factions = {"pP": fac.call("pP", "peaceful"), "pU": fac.call("pU", "guarded"),
 		"pM": fac.call("pM", "neutral"), "pA": fac.call("pA", "peaceful")}
 	var lasers_u: int = 3
 	for st: String in g.star_factions:
 		g._alien_since[st] = float(year0) - 1.0e6
 		g._detected_aliens[st] = true
 		g._faction_known[str(g.star_polity[st])] = {"since": float(year0), "aligned": false}
-	# U's lasers, exactly: an unfriendly system fields one per ALIEN_LASER_YEARS of age.
+	# U's lasers, exactly: a guarded system fields one per ALIEN_LASER_YEARS of age.
 	g._alien_since[U] = float(year0) - (float(lasers_u) + 0.5) * float(g.ALIEN_LASER_YEARS)
 	check(int(g._alien_infra_at(U, float(year0))["lasers"]) == lasers_u,
 		"U fields %d lasers" % int(g._alien_infra_at(U, float(year0))["lasers"]))
@@ -192,6 +192,7 @@ func _run() -> void:
 	check(str(client.get("alignment", "")) == "peaceful" and str(g.star_factions[P]) == "peaceful"
 		and Polities.name_matches_alignment(client),
 		"peaceful, and named so: '%s'" % str(client.get("name", "")))
+	check(str(client.get("attitude", "")) == "friendly", "and friendly to us")
 	check(str(g._diplo_status.get(P, "")) == "allied", "allied with us")
 	check(g._detected_aliens.has(P) and g._known_alignments.has(P) and g._infra_probed.has(P),
 		"detected, its alignment confirmed and what is there seen as it is")

@@ -18,12 +18,11 @@ class_name AllegianceData
 ##   500 ly     ~4 000 years    needs looking after
 ##   1 000 ly   ~2 000 years    barely held at all
 ##
-## ── And why divergence multiplies it ──
+## ── What does not enter into it ──
 ##
-## A population that has been spliced into something Earth is not has less and less reason to
-## take Earth's word for anything. The trait system already makes colonies genuinely different
-## people over deep time (see stock_data.gd); this is where that difference stops being an
-## economic curiosity and becomes a political fact.
+## Who the colonists are.  A colony whose people have been spliced into something Earth is not
+## drifts no faster than one of unedited stock: what loosens the tie is the four hundred years each
+## way, and a sequence in the genome does not lengthen them.
 ##
 ## ── What the player can do about it ──
 ##
@@ -34,14 +33,16 @@ class_name AllegianceData
 ##
 ## Nothing here is a hard timer. A colony you supply never falls, and one you ignore always
 ## does, and the distance decides how much attention "not ignored" means.
+##
+## ── When it goes ──
+##
+## It becomes a state of its own (Game._secede_colony), and it parts friendly: it wanted to govern
+## itself, not to fight anybody. Losing it costs the colony and what it held; whether it stays a
+## friend is what passes between the two of you afterwards.
 
 ## Years × light-years of administrative reach. Divided by a colony's distance, this is roughly
 ## how long it stays loyal with nothing sent to it.
 const GOVERNABLE_LY_YEARS: float = 2.0e6
-
-## How much faster a population that is no longer the same people drifts. At full divergence the
-## rate is multiplied by 1 + this.
-const DIVERGENCE_WEIGHT: float = 2.0
 
 ## Loyalty restored by one consignment arriving.
 const CONSIGNMENT_GAIN: float = 0.20
@@ -61,42 +62,18 @@ const FOUNDED_AT: float = 1.0
 const HUMAN_RACE: String = "Humanity"
 
 
-## How different two populations are, 0 (identical) to 1 (nothing in common).
-##
-## The symmetric difference over the union — Jaccard distance — on the spliced traits each
-## carries. Two unedited populations are identical by definition, which is the right answer: in
-## 1945 every colony is the same people as home.
-static func divergence(colony_traits: Array, home_traits: Array) -> float:
-	var seen: Dictionary = {}
-	for t in colony_traits:
-		seen[str(t)] = 1
-	var shared: int = 0
-	for t in home_traits:
-		var k: String = str(t)
-		if seen.has(k) and int(seen[k]) == 1:
-			seen[k] = 2          # in both
-			shared += 1
-		elif not seen.has(k):
-			seen[k] = 3          # home only
-	var union: int = seen.size()
-	if union <= 0:
-		return 0.0
-	return clampf(float(union - shared) / float(union), 0.0, 1.0)
-
-
-## Loyalty lost per year by a colony `dist_ly` away whose people have diverged this far.
-static func drift_per_year(dist_ly: float, diverged: float) -> float:
+## Loyalty lost per year by a colony `dist_ly` away.
+static func drift_per_year(dist_ly: float) -> float:
 	if dist_ly <= 0.0:
 		return 0.0               # an in-system world is not administered by radio
-	var base: float = dist_ly / GOVERNABLE_LY_YEARS
-	return base * (1.0 + DIVERGENCE_WEIGHT * clampf(diverged, 0.0, 1.0))
+	return dist_ly / GOVERNABLE_LY_YEARS
 
 
 ## Loyalty after `years` of no contact.
-static func drifted(loyalty: float, dist_ly: float, diverged: float, years: float) -> float:
+static func drifted(loyalty: float, dist_ly: float, years: float) -> float:
 	if years <= 0.0:
 		return clampf(loyalty, 0.0, 1.0)
-	return clampf(loyalty - drift_per_year(dist_ly, diverged) * years, 0.0, 1.0)
+	return clampf(loyalty - drift_per_year(dist_ly) * years, 0.0, 1.0)
 
 
 ## Loyalty after a consignment lands.

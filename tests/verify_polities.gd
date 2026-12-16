@@ -44,6 +44,7 @@ func _run() -> void:
 	var race_names := {}
 	var faction_names := {}
 	var hostile := 0
+	var aggressive := 0
 	var n := 0
 	for x in range(0, 12):
 		for z in range(0, 12):
@@ -54,12 +55,15 @@ func _run() -> void:
 				var f: Dictionary = P.faction_at(fpos, seed_a)
 				faction_names[str(f["name"])] = true
 				n += 1
-				if str(f["alignment"]) == "aggressive": hostile += 1
+				if str(f["attitude"]) == "hostile": hostile += 1
+				if str(f["alignment"]) == "aggressive": aggressive += 1
 	print("144 race cells → %d distinct species names; %d polities → %d distinct names" % [
 		race_names.size(), n, faction_names.size()])
 	check(race_names.size() > 60, "species names are varied: %d" % race_names.size())
 	check(faction_names.size() > n / 2, "polity names are varied: %d of %d" % [faction_names.size(), n])
-	check(absf(float(hostile) / float(n) - 0.5) < 0.12, "half of them are armed: %.2f" % (float(hostile) / float(n)))
+	check(absf(float(hostile) / float(n) - 0.5) < 0.12, "half of them are hostile to us: %.2f" % (float(hostile) / float(n)))
+	check(absf(float(aggressive) / float(n) - P.AGGRESSIVE_SHARE) < 0.12,
+		"and about half aggressive, which is another matter: %.2f" % (float(aggressive) / float(n)))
 	# A polity's name says which it is.
 	var sample_h := ""
 	var sample_p := ""
@@ -76,12 +80,13 @@ func _run() -> void:
 	print("starting neighbours: %d, all named: %s" % [g.star_factions.size(), named == g.star_factions.size()])
 	check(named == g.star_factions.size() and named > 0, "every starting neighbour is a named polity")
 	# The setup's hostile count is still honoured — and it counts POLITIES, not systems.  One
-	# government commonly holds several stars, so counting armed systems overcounts it; that
-	# conflation is the bug the polity layer was built to remove.
+	# government commonly holds several stars, so counting hostile systems overcounts it; that
+	# conflation is the bug the polity layer was built to remove.  Hostile to US: the setup asks
+	# how many neighbours mean us harm, not how many are aggressive.
 	var hostile_polities := {}
 	var armed_systems := 0
 	for star in g.star_factions:
-		if str(g.star_factions[star]) != "aggressive":
+		if not g._hostile_to_us(star):
 			continue
 		armed_systems += 1
 		hostile_polities[str(g.faction_of(star).get("id", star))] = true

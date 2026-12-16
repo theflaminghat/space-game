@@ -214,9 +214,9 @@ func _fill_request_picker() -> void:
 
 func _refresh() -> void:
 	# Context line.
-	var align: String = str(_ctx.get("alignment", "unknown"))
+	var align: String = str(_ctx.get("attitude", "unknown"))
 	var status: String = str(_ctx.get("status", ""))
-	_info.text = "%.1f ly · reply in ~%s (round trip at light speed) · relations: %s · alignment: %s · their supply capacity ≈ %s (light-delayed estimate) · transmission %s" % [
+	_info.text = "%.1f ly · reply in ~%s (round trip at light speed) · relations: %s · attitude to us: %s · their supply capacity ≈ %s (light-delayed estimate) · transmission %s" % [
 		float(_ctx.get("dist_ly", 0.0)), Units.format_si(float(_ctx.get("reply_years", 0.0)), "yr"),
 		status if status != "" else "none", align,
 		Units.format_si(float(_ctx.get("capacity", 0.0)), "J"),
@@ -263,11 +263,11 @@ func _refresh() -> void:
 	# The forecast, from what is known of the partner.
 	var ov: float = TradeData.bundle_value(_offer, _values)
 	var rv: float = TradeData.bundle_value(_request, _values)
-	var assumed: String = "peaceful" if align == "unknown" else align
+	var assumed: String = "friendly" if align == "unknown" else align
 	var v: Dictionary = TradeData.assess(ov, rv, status, assumed, float(_ctx.get("capacity", 0.0)))
 	var lines: Array = []
 	if align == "unknown":
-		lines.append("[color=#ffd24a]Alignment unknown. A hostile civilisation refuses every proposal and neutral and unfriendly ones ask more; the forecast below assumes a peaceful one.[/color]")
+		lines.append("[color=#ffd24a]Attitude to us unknown. A hostile civilisation refuses every proposal and neutral and unfriendly ones ask more; the forecast below assumes a friendly one.[/color]")
 	match str(v["reason"]):
 		"hostile":
 			lines.append("[color=#f07366]Hostile civilisation: the proposal will be refused and the offered goods returned.[/color]")
@@ -281,9 +281,9 @@ func _refresh() -> void:
 				lines.append("[color=#74e08c]Nothing is requested: a gift. Any civilisation that is not hostile accepts it.[/color]")
 		"terms":
 			var ok: bool = bool(v["accept"])
-			# A neutral or unfriendly partner drives a harder bargain (TradeData.TEMPER_PREMIUM),
+			# A neutral or unfriendly partner drives a harder bargain (TradeData.ATTITUDE_PREMIUM),
 			# and the line says so, or the figure would look like the standing's alone.
-			var who: String = "they" if not TradeData.TEMPER_PREMIUM.has(assumed) \
+			var who: String = "they" if not TradeData.ATTITUDE_PREMIUM.has(assumed) \
 				else ("an %s civilisation" if assumed == "unfriendly" else "a %s civilisation") % assumed
 			lines.append("Offer is worth [b]%d %%[/b] of the request. At standing \"%s\" %s accept%s at %d %% or more. [color=%s]%s[/color]" % [
 				int(round(float(v["ratio"]) * 100.0)), status if status != "" else "none",

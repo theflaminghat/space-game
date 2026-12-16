@@ -52,7 +52,7 @@ static func mission_claims(id: String) -> bool:
 ## ── How this civilisation answers contact with another ──────────────────────
 ##
 ## The alien systems in the star map are a repeated game, not a scripted one: each has a true
-## alignment (aggressive, unfriendly, neutral or peaceful), each can strike, and each strike is
+## attitude to us (hostile, unfriendly, neutral or friendly), each can strike, and each strike is
 ## observed.  A doctrine is the player's standing rule for that game — the strategy they commit
 ## to in advance and cannot quietly abandon the moment it costs something.
 ##
@@ -65,7 +65,8 @@ static func mission_claims(id: String) -> bool:
 ##                  missile salvo (Game.weapon_default), the same number the star map's launch
 ##                  dialog starts from.
 ##   first_strike – open fire on a system merely for being detected.
-##   targets      – who a first strike is aimed at: "hostile" (aggressive systems only) or "all"
+##   targets      – who a first strike is aimed at: "hostile" (systems hostile to us, whatever their
+##                  temperament) or "all"
 ##                  (every detected civilisation except allies).  Only read when first_strike.
 ##   forgives     – whether retaliation stops once the other side does.  A strategy that never
 ##                  forgives is stable but can never de-escalate.
@@ -101,8 +102,8 @@ const DOCTRINES: Array = [
 	{
 		"id": "dark_forest",
 		"name": "Dark Forest",
-		"desc": "Fire on every civilisation the moment it is detected, hostile or peaceful. Only allies are spared. Answer every attack, for ever.",
-		"detail": "Treats any other civilisation as a threat to remove before it can become one. A peaceful neighbour that is struck is at war with you from then on, so it will neither trade nor ally. It is also the most provocative posture there is: every hostile telescope in range sees a civilisation that attacks on sight.",
+		"desc": "Fire on every civilisation the moment it is detected, hostile or friendly. Only allies are spared. Answer every attack, for ever.",
+		"detail": "Treats any other civilisation as a threat to remove before it can become one. A friendly neighbour that is struck is at war with you from then on, so it will neither trade nor ally. It is also the most provocative posture there is: every hostile telescope in range sees a civilisation that attacks on sight.",
 		"provocation": 2.5, "answers": true, "first_strike": true, "targets": "all", "forgives": false,
 	},
 ]

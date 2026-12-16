@@ -4,18 +4,19 @@ extends SceneTree
 ##
 ## A colony four hundred light-years out cannot be governed: every order describes a
 ## four-hundred-year-old situation and every answer is four hundred years old on arrival. So
-## loyalty drifts with DISTANCE, faster when its people have been spliced into something Earth
-## is not, and a consignment arriving is the one thing that pushes back.
+## loyalty drifts with DISTANCE alone — not with how far its people have been spliced from Earth's
+## — and a consignment arriving is the one thing that pushes back.
 ##
 ## And the same light-lag applies to the news. The map goes on showing a colony that stopped
 ## being yours centuries ago, because that is still the last thing anybody heard.
 ##
 ## What has to hold:
 ##   distance sets the rate, and an in-system world does not drift at all
-##   divergence multiplies it
+##   genetic divergence does not enter into it
 ##   supply reverses it
 ##   secession is immediate in the simulation and LATE in the readout
 ##   a seceded colony is a foreign state, and its lineage goes with it
+##   and it parts friendly: it does not fire on us, and its temperament is its own
 ##   the post survives a save
 
 var fails := 0
@@ -35,37 +36,30 @@ func _run() -> void:
 	var g: Node = current_scene
 	var AD = load("res://allegiance.gd")
 	var SD = load("res://stock_data.gd")
+	var P = load("res://polities.gd")
 
 
 	# ── The rules, before any colony exists ──
-	check(AD.drift_per_year(0.0, 0.0) == 0.0,
+	check(AD.drift_per_year(0.0) == 0.0,
 		"an in-system world is not governed by radio and does not drift")
-	var near: float = AD.drift_per_year(10.0, 0.0)
-	var far: float = AD.drift_per_year(500.0, 0.0)
+	var near: float = AD.drift_per_year(10.0)
+	var far: float = AD.drift_per_year(500.0)
 	check(far > near, "distance sets the rate: %s vs %s" % [str(far), str(near)])
 	check(absf(far / near - 50.0) < 1.0e-6, "in exact proportion to it")
-	check(AD.drift_per_year(100.0, 1.0) > AD.drift_per_year(100.0, 0.0),
-		"and divergence multiplies it")
-	check(absf(AD.drift_per_year(100.0, 1.0)
-			/ AD.drift_per_year(100.0, 0.0) - (1.0 + AD.DIVERGENCE_WEIGHT)) < 1.0e-6,
-		"by exactly DIVERGENCE_WEIGHT at full divergence")
+	var ad_methods: Array = (AD as Script).get_script_method_list().map(
+		func(m: Dictionary) -> String: return str(m["name"]))
+	check(not ad_methods.has("divergence")
+			and not (AD as Script).get_script_constant_map().has("DIVERGENCE_WEIGHT"),
+		"and nothing about the colonists' genome enters into it")
 	# A nearby colony is effectively permanent; a distant one is not.
-	var yrs_10: float = 1.0 / AD.drift_per_year(10.0, 0.0)
-	var yrs_1000: float = 1.0 / AD.drift_per_year(1000.0, 0.0)
+	var yrs_10: float = 1.0 / AD.drift_per_year(10.0)
+	var yrs_1000: float = 1.0 / AD.drift_per_year(1000.0)
 	check(yrs_10 > 100000.0, "ten light-years holds for ages: %.0f yr" % yrs_10)
 	check(yrs_1000 < 5000.0, "a thousand does not: %.0f yr" % yrs_1000)
 	# Supply pushes back, and nothing goes past the ends.
 	check(AD.supplied(0.5) > 0.5, "a consignment restores loyalty")
 	check(AD.supplied(1.0) == 1.0, "and never past loyal")
-	check(AD.drifted(0.0, 1000.0, 1.0, 1.0e9) == 0.0, "nor below open secession")
-
-	# Divergence is the symmetric difference over the union.
-	check(AD.divergence([], []) == 0.0, "two unedited populations are the same people")
-	check(AD.divergence(["longevity"], ["longevity"]) == 0.0, "so are two identical ones")
-	check(AD.divergence(["longevity"], []) == 1.0, "one edit against none is total")
-	check(absf(AD.divergence(["a", "longevity"], ["longevity"]) - 0.5) < 1.0e-6,
-		"and one shared out of two is a half: %s"
-			% str(AD.divergence(["a", "longevity"], ["longevity"])))
+	check(AD.drifted(0.0, 1000.0, 1.0e9) == 0.0, "nor below open secession")
 
 
 	# ── A colony drifts, and a supplied one does not ──
@@ -86,7 +80,8 @@ func _run() -> void:
 	g._supply_allegiance(w)
 	check(float(g.colony_loyalty[w]) > after_drift,
 		"and a consignment wins some back: %s" % str(g.colony_loyalty[w]))
-	# A diverged colony drifts faster than an identical one at the same distance.
+	# A spliced colony drifts no faster than an unedited one: two colonies a light-year apart in
+	# distance from Sol, one of each, lose loyalty by distance alone.
 	var w2: String = "Barnard's Star"
 	g.colonized_stars.append(w2)
 	g._col_star_set[w2] = true
@@ -95,9 +90,16 @@ func _run() -> void:
 	g._world_stock[w2] = SD.found("standard", ["longevity", "high_intelligence"], SD.baseline())
 	g.colony_loyalty[w] = 1.0
 	g.colony_loyalty[w2] = 1.0
-	check(g._colony_divergence(w2) > g._colony_divergence(w),
-		"the spliced colony is the diverged one: %s vs %s" % [
-			str(g._colony_divergence(w2)), str(g._colony_divergence(w))])
+	g._advance_allegiance(20000.0)
+	var lost_w: float = 1.0 - float(g.colony_loyalty[w])
+	var lost_w2: float = 1.0 - float(g.colony_loyalty[w2])
+	var per_ly_w: float = lost_w / g._star_distance_ly(w)
+	var per_ly_w2: float = lost_w2 / g._star_distance_ly(w2)
+	check(lost_w > 0.0 and lost_w2 > 0.0, "both drift: %s, %s" % [str(lost_w), str(lost_w2)])
+	check(absf(per_ly_w2 / per_ly_w - 1.0) < 1.0e-3,
+		"and the spliced one no faster for its distance: %s vs %s a light-year" % [
+			str(per_ly_w2), str(per_ly_w)])
+	check(not g.has_method("_colony_divergence"), "there is no genetic divergence to ask after")
 
 
 	# ── Secession: immediate in the simulation, late in the readout ──
@@ -139,6 +141,25 @@ func _run() -> void:
 	check(str(who.get("race_name", "")) == AD.HUMAN_RACE,
 		"of our own species: %s" % str(who.get("race_name", "")))
 	check(str(who.get("name", "")) != "", "with a name of its own: %s" % str(who.get("name", "")))
+	# It parts friendly, whatever its temperament, and so is not one of the systems that fire on us.
+	check(str(who.get("attitude", "")) == "friendly",
+		"it parts friendly: %s" % str(who.get("attitude", "")))
+	check(P.TEMPERAMENTS.has(str(who.get("alignment", ""))),
+		"with a temperament of its own: %s" % str(who.get("alignment", "")))
+	check(not g._hostile_systems().has(far_star), "and it does not fire on us")
+	check(not g._hostile_to_us(far_star), "it means us no harm")
+	# Its temperament is rolled, not fixed: across many secessions some are aggressive, and every
+	# one of them parts friendly all the same.
+	var tempers: Dictionary = {}
+	var all_friendly: bool = true
+	for k in range(200):
+		var sp: Dictionary = P.splinter_of({"race_name": AD.HUMAN_RACE, "name": "Earth",
+			"alignment": "peaceful"}, Vector3(k * 900.0, 0, 0), g.galaxy_seed, 9000 + k, 1.0, "friendly")
+		tempers[str(sp["alignment"])] = true
+		all_friendly = all_friendly and str(sp["attitude"]) == "friendly"
+	check(all_friendly, "every seceded colony parts friendly, even with every neighbour set hostile")
+	check(tempers.has("aggressive") and tempers.size() >= 3,
+		"and their temperaments vary: %s" % str(tempers.keys()))
 
 	# The news crosses at light speed, and then the map agrees with the world.
 	# Through the allegiance tick, not by landing the report by hand: the seceded colony has left
