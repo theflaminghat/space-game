@@ -293,6 +293,26 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "ai_capability",      "prop": "_ai_capability", "kind": FLOAT, "default": 0.0},
 	{"key": "ai_understood",      "prop": "_ai_understood", "kind": FLOAT, "default": 0.0},
 
+	# ── How far each sliced pass has got ──
+	# The passes that walk a long roster a slice a tick credit each world they reach with the span
+	# since it was last reached, a whole sweep.  Their cursors were not saved, so a load started
+	# them at the top again: the worlds visited just before the save were visited again at once and
+	# credited a second sweep, and in one run a colony seceded three years before it would have.  A
+	# save without them starts at the top, as every load used to.  Each has a `sample` of 0 because
+	# load_game puts a cursor past the end of its list back inside it, and the schema audit's run
+	# has next to nothing in those lists.
+	{"key": "allegiance_cursor", "prop": "_allegiance_cursor", "kind": INT, "default": 0,
+	 "sample": 0},
+	{"key": "econ_cursor",       "prop": "_econ_cursor",       "kind": INT, "default": 0,
+	 "sample": 0},
+	{"key": "adapt_cursor",      "prop": "_adapt_cursor",      "kind": INT, "default": 0,
+	 "sample": 0},
+	{"key": "vn_resume_idx",     "prop": "_vn_resume_idx",     "kind": INT, "default": 0,
+	 "sample": 0},
+	# The year the swarm last went back over its lineages; the default is "never", so an older
+	# save goes back over them on its first year, as every load used to.
+	{"key": "vn_resume_year",    "prop": "_vn_resume_year",    "kind": FLOAT, "default": -1.0e18},
+
 	# ── Panels that keep their own state ──
 	{"key": "stats_history", "custom": true},
 ]
@@ -361,19 +381,21 @@ static func _to_json(v: Variant, kind: int) -> Variant:
 
 ## A value on its way back in, forced to the type the game expects.  `fallback` is used whenever
 ## the key is missing or holds the wrong sort of thing — which is what lets an older save load.
+## An entry of a map that is not what the map holds is left out, as if it had never been written.
 static func _from_json(v: Variant, kind: int, fallback: Variant) -> Variant:
 	match kind:
 		INT:
-			return int(v) if v != null else int(fallback)
+			return whole(v, int(fallback))
 		FLOAT:
-			return float(v) if v != null else float(fallback)
+			return num(v, float(fallback))
 		BOOL:
-			return bool(v) if v != null else bool(fallback)
+			return flag(v, bool(fallback))
 		STR:
 			return str(v) if v != null else str(fallback)
 		VEC3:
 			# Three numbers or nothing: a half-written vector is no vector.
-			if v is Array and (v as Array).size() == 3:
+			if v is Array and (v as Array).size() == 3 \
+					and is_num(v[0]) and is_num(v[1]) and is_num(v[2]):
 				return Vector3(float(v[0]), float(v[1]), float(v[2]))
 			return Vector3.ZERO
 		RAW_DICT:
@@ -384,13 +406,15 @@ static func _from_json(v: Variant, kind: int, fallback: Variant) -> Variant:
 			var df: Dictionary = {}
 			if v is Dictionary:
 				for k: String in v:
-					df[k] = float(v[k])
+					if is_num(v[k]):
+						df[k] = float(v[k])
 			return df
 		DICT_INT:
 			var di: Dictionary = {}
 			if v is Dictionary:
 				for k: String in v:
-					di[k] = int(v[k])
+					if is_num(v[k]):
+						di[k] = int(v[k])
 			return di
 		DICT_STR:
 			var ds: Dictionary = {}
@@ -432,8 +456,39 @@ static func _from_json(v: Variant, kind: int, fallback: Variant) -> Variant:
 						continue
 					var inner: Dictionary = {}
 					for k: String in v[outer]:
-						inner[k] = float(v[outer][k])
+						if is_num(v[outer][k]):
+							inner[k] = float(v[outer][k])
 					if not inner.is_empty():
 						nf[outer] = inner
 			return nf
 	return fallback
+
+
+# ── A value a damaged file may hold ───────────────────────────────────────────
+# For the fields Game.gd reads by hand, and the panels that keep their own format.  JSON writes a
+# NaN as null, and a hand-edited or truncated file can hold anything at all; float(null), int(null)
+# and a number cast to a Dictionary are script errors.  One of them abandoned load_game halfway,
+# _ready took the load as failed and started a new run on top of whatever had been set by then, and
+# the saved run was gone for the sake of one figure.  These take the fallback instead, as the codecs
+# above do, so a bad value costs that value alone.
+
+## Whether a value off the file is a number.
+static func is_num(v: Variant) -> bool:
+	return v is float or v is int
+
+
+## A number off the file, or `fallback` when the file holds anything else there.
+static func num(v: Variant, fallback: float = 0.0) -> float:
+	return float(v) if is_num(v) else fallback
+
+
+## The same, as a whole number.
+static func whole(v: Variant, fallback: int = 0) -> int:
+	return int(v) if is_num(v) else fallback
+
+
+## A yes or no off the file: a bool, or a number read as one; `fallback` for anything else.
+static func flag(v: Variant, fallback: bool = false) -> bool:
+	if v is bool:
+		return v
+	return float(v) != 0.0 if is_num(v) else fallback

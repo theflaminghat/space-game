@@ -389,21 +389,27 @@ func save_state() -> Dictionary:
 
 
 ## Restores tree state from a previously saved Dictionary.
+##
+## A part of the file that is not what it should be is skipped, and the rest loads.  One node
+## entry that was not a record used to throw here, which stopped the load after the nodes before
+## it: every node after it, the queue and the bench were lost and nothing said so.
 func load_state(saved: Dictionary) -> void:
-	resources = saved.get("resources", {}).duplicate()
+	resources = (saved["resources"] as Dictionary).duplicate() \
+		if saved.get("resources") is Dictionary else {}
 
-	var node_data: Dictionary = saved.get("nodes", {})
+	var node_data: Dictionary = saved["nodes"] if saved.get("nodes") is Dictionary else {}
 	for id in node_data:
-		if not nodes.has(id):
+		if not nodes.has(id) or node_data[id] is not Dictionary:
 			continue
+		var rec: Dictionary = node_data[id]
 		var n: ResearchNode = nodes[id]
-		n.state = node_data[id].get("state", ResearchNode.State.LOCKED)
-		n.progress = node_data[id].get("progress", 0.0)
+		n.state = SaveSchema.whole(rec.get("state"), ResearchNode.State.LOCKED)
+		n.progress = SaveSchema.num(rec.get("progress"), 0.0)
 		# A save written before levels existed carries no "level", and every unlocked node in it
 		# was taken exactly once — so the state is the level, and an old save loads as a tree
 		# with every repeatable line of work sitting at its first pass.
-		var lv: int = int(node_data[id].get("level",
-			1 if n.state == ResearchNode.State.UNLOCKED else 0))
+		var lv: int = SaveSchema.whole(rec.get("level"),
+			1 if n.state == ResearchNode.State.UNLOCKED else 0)
 		n.level = clampi(lv, 0, n.max_level)
 		# A node recorded as unlocked must hold at least one pass, or it would gate things open
 		# while contributing nothing.
@@ -411,9 +417,13 @@ func load_state(saved: Dictionary) -> void:
 			n.level = maxi(n.level, 1)
 		node_state_changed.emit(n)
 
-	research_queue = saved.get("research_queue", []).duplicate()
+	research_queue = []
+	if saved.get("research_queue") is Array:
+		for q: Variant in (saved["research_queue"] as Array):
+			research_queue.append(str(q))
 
-	var active_id: String = saved.get("active_research", "")
+	var active_id: String = str(saved["active_research"]) \
+		if saved.get("active_research") is String else ""
 	if active_id != "" and nodes.has(active_id):
 		active_research = nodes[active_id]
 	else:

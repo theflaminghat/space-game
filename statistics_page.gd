@@ -156,25 +156,35 @@ func get_save_data() -> Dictionary:
 		"history": _graph.history_data.duplicate(true),
 	}
 
+## A part of the file that is not what it should be is skipped and the rest loads: a series that
+## is not a list used to throw here, which lost it and every series after it.
+## A point that is not a number (a NaN is written as null) keeps its place, as the one before it,
+## because each series lines up with the years by position.
 func load_save_data(saved: Dictionary) -> void:
 	if _graph == null:
 		return
 	_graph.history_years.clear()
-	for v: Variant in saved.get("years", []) as Array:
-		_graph.history_years.append(int(v))
+	var last_year: int = 0
+	for v: Variant in (saved["years"] as Array if saved.get("years") is Array else []):
+		last_year = SaveSchema.whole(v, last_year)
+		_graph.history_years.append(last_year)
 
 	_graph.history_data.clear()
 	_graph._cached_vmin.clear()
 	_graph._cached_vmax.clear()
-	var raw: Dictionary = saved.get("history", {}) as Dictionary
+	var raw: Dictionary = saved["history"] if saved.get("history") is Dictionary else {}
 	var n_years: int = _graph.history_years.size()
 	for k: Variant in raw.keys():
+		if raw[k] is not Array:
+			continue
 		var key: String = str(k)
 		var arr: Array  = []
 		var vmin := INF
 		var vmax := -INF
+		var last: float = 0.0
 		for v2: Variant in (raw[k] as Array):
-			var fv: float = float(v2)
+			last = SaveSchema.num(v2, last)
+			var fv: float = last
 			arr.append(fv)
 			vmin = minf(vmin, fv)
 			vmax = maxf(vmax, fv)
