@@ -360,9 +360,15 @@ lone moon hid as much as a closed ring of panels. Now (`blur_ring.gdshader`, aft
   depth for every ring, which drew only the nearest ring surface at each pixel. A level I ring in
   front of a closed one then made the pair as translucent as itself, and crossings never darkened.
   Rings sort after every other translucent material; nothing else may sort with or after them, or
-  the depth closed rings write would hide it. Translucent rings are sorted only as whole objects,
-  so where they overlap, their colours may layer in the wrong order. How dark the overlap is does
-  not depend on the order.
+  the depth closed rings write would hide it.
+- **Back to front, in halves.** A translucent thing sorts by its centre's distance, and every ring
+  round the Sun has the Sun's, so their order was a tie: where they crossed, a closed ring could be
+  painted over the translucent ones in front of it, and the tie broke differently as the camera
+  moved, flickering like z-fighting. So each ring is drawn twice from the one mesh
+  (`Planet.pair_blur_ring`, `blur_half.gdshaderinc`): its faces turned out from its centre, sorted
+  its radius nearer, and, in a child, its faces turned in, sorted its radius further. From outside
+  rings nested round one centre that is back to front: the far sides outermost first, then the near
+  sides innermost first. `sort_blur_ring` keeps the offsets in step whenever a ring is rescaled.
 
 Godot fronts run clockwise as seen from the front, so a front face's winding cross product points
 into the surface. The sweep's order depends on which way the orbit's points run, so `_blur_tri`

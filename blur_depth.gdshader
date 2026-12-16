@@ -14,8 +14,17 @@ shader_type spatial;
 
 render_mode unshaded, blend_mix, depth_draw_always, cull_back, shadows_disabled;
 
+#include "res://blur_half.gdshaderinc"
+
+void vertex() {
+	v_blur_side = dot(NORMAL, VERTEX);
+}
+
 void fragment() {
 	if (ALPHA < 0.999) {
+		discard;
+	}
+	if (!in_blur_half()) {
 		discard;
 	}
 	ALBEDO = vec3(0.0);

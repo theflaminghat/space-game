@@ -398,6 +398,20 @@ func _run() -> void:
 	check(pgot.size.y > 0.9 * side0 and pgot.size.x < 0.1 * pgot.size.y,
 		"a flat band as tall as a panel, not a tube: %.4f tall, %.4f thick" % [pgot.size.y, pgot.size.x])
 	check(_wound_wrong(r0) == 0, "every face of the band is wound to face out: %d not" % _wound_wrong(r0))
+	# Back to front where the rings round the one centre cross: the far halves outermost first,
+	# then the near halves innermost first (Planet.pair_blur_ring).
+	var r1: MeshInstance3D = planets._lane_rings[1]
+	var rv1: float = float(planets._lane_rvis[1]) * planets._sun_visual_mult()
+	var f0: MeshInstance3D = r0.get_node_or_null(P.BLUR_FAR_NAME)
+	var f1: MeshInstance3D = r1.get_node_or_null(P.BLUR_FAR_NAME)
+	check(f0 != null and f1 != null and f0.mesh == r0.mesh and f0.material_override == r0.material_override
+		and is_equal_approx(f0.transparency, r0.transparency) and f0.visible and f0.is_visible_in_tree(),
+		"each swarm ring is drawn as two halves, as much of it in each")
+	if f0 != null and f1 != null:
+		check(absf(r0.sorting_offset - rv0) < 1.0e-3 and absf(f0.sorting_offset + rv0) < 1.0e-3
+			and absf(r1.sorting_offset - rv1) < 1.0e-3 and absf(f1.sorting_offset + rv1) < 1.0e-3,
+			"sorted a radius nearer and a radius further: %+.4f %+.4f on %.4f, %+.4f %+.4f on %.4f" % [
+				r0.sorting_offset, f0.sorting_offset, rv0, r1.sorting_offset, f1.sorting_offset, rv1])
 	# The band's face toward the star is lit by it: its normals there point in, at the star.
 	var ba: Array = (r0.mesh as ArrayMesh).surface_get_arrays(0)
 	var inward: int = 0
@@ -423,6 +437,8 @@ func _run() -> void:
 	planets._swarm_lane_ring(0, built_f * 1.03)
 	check(is_equal_approx(r0.scale.x, 1.03) and planets._lane_rings[0] == r0,
 		"three per cent bigger, the ring is scaled")
+	check(absf(r0.sorting_offset - 1.03 * float(planets._lane_rvis[0]) * built_f) < 1.0e-3,
+		"and sorted by the radius it has now: %+.4f" % r0.sorting_offset)
 	planets._swarm_lane_ring(0, built_f * 2.0)
 	var big: float = float(planets._lane_rvis[0]) * built_f * 2.0
 	check(is_equal_approx(r0.scale.x, 1.0) and is_equal_approx(float(planets._ring_sun_f[0]), built_f * 2.0)

@@ -302,6 +302,7 @@ func _swarm_lane_ring(lane: int, sun_f: float) -> MeshInstance3D:
 			and is_equal_approx(_ring_frac[lane], _lane_frac[lane]):
 		ring.scale = Vector3.ONE * (sun_f / _ring_sun_f[lane])
 		Planet.set_blur_coverage(ring, _lane_coverage(lane))
+		Planet.sort_blur_ring(ring)
 		return ring
 	var lb: Basis = _lane_basis[lane]
 	var rv: float = _lane_rvis[lane] * sun_f
@@ -322,6 +323,9 @@ func _swarm_lane_ring(lane: int, sun_f: float) -> MeshInstance3D:
 	var look: Dictionary = Planet.swept_look(_swarm_mm.mesh, stand, rv)
 	ring.mesh = Planet.blur_sweep_mesh(pts, lb.y, look.get("loops", []), look)
 	ring.scale = Vector3.ONE
+	# Its two halves sorted apart, the faces turned out and the faces turned in, so the twenty-six
+	# rings round the one centre are drawn back to front where they cross (Planet.pair_blur_ring).
+	Planet.pair_blur_ring(ring, rv)
 	Planet.set_blur_coverage(ring, _lane_coverage(lane))
 	_ring_sun_f[lane] = sun_f
 	_ring_frac[lane] = _lane_frac[lane]

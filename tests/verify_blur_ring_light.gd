@@ -189,6 +189,25 @@ func _run() -> void:
 		check(not mode.contains("depth_test_disabled"),
 			"%s: the colour pass is depth-tested, so it lands on a closed ring and not behind one" % nm)
 
+		# ── TWO HALVES, SORTED APART ──
+		# Every ring round the Sun is at the Sun's distance, so they used to tie: the halves turned
+		# out and turned in are sorted a radius nearer and a radius further.
+		var far: MeshInstance3D = r.get_node_or_null(P.BLUR_FAR_NAME)
+		check(far != null and far.mesh == r.mesh and far.material_override == r.material_override
+			and is_equal_approx(far.transparency, r.transparency),
+			"%s: a second draw of the same ring, as much of it" % nm)
+		if far != null:
+			check(is_equal_approx(float(r.get_instance_shader_parameter("blur_half")), 1.0)
+				and is_equal_approx(float(far.get_instance_shader_parameter("blur_half")), -1.0),
+				"%s: the faces turned out in one, the faces turned in in the other" % nm)
+			check(absf(r.sorting_offset - orbit_r) < 0.02 * orbit_r
+				and absf(far.sorting_offset + orbit_r) < 0.02 * orbit_r,
+				"%s: the near half sorted its radius nearer, the far half its radius further: %+.3f, %+.3f on %.3f" % [
+					nm, r.sorting_offset, far.sorting_offset, orbit_r])
+		check(code.contains("blur_half.gdshaderinc") and code.contains("if (!in_blur_half())")
+			and dcode.contains("blur_half.gdshaderinc") and dcode.contains("if (!in_blur_half())"),
+			"%s: both passes draw only their half" % nm)
+
 		# ── NORMALS OUT, and the winding with them ──
 		var arrs: Array = mesh.surface_get_arrays(0)
 		var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
@@ -260,7 +279,8 @@ func _run() -> void:
 	_all_geometry(g, all)
 	var late: Array = []
 	for gi: GeometryInstance3D in all:
-		if str(gi.name).ends_with("_blur_torus"):
+		if str(gi.name).ends_with("_blur_torus") or (str(gi.name) == P.BLUR_FAR_NAME
+				and str(gi.get_parent().name).ends_with("_blur_torus")):
 			continue
 		for m: Material in _materials_of(gi):
 			if m.render_priority >= P.BLUR_DEPTH_PRIORITY:

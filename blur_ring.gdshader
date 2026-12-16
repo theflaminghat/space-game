@@ -19,6 +19,10 @@ shader_type spatial;
 // After a depth-only pass from closed rings (blur_depth.gdshader), so nothing behind a closed ring
 // is drawn, and every ring short of one is, each taking its own share of what is behind it.  It
 // writes no depth itself, or the nearest of two crossing rings would hide the other.
+//
+// HALVES. Each ring is drawn twice (Planet.pair_blur_ring), its faces turned out from the centre
+// it goes round in one draw and its faces turned in in the other, by `blur_half` — so the two can
+// be sorted apart.  Seen from outside, the faces turned in are the far side, and are drawn first.
 
 render_mode blend_mix, depth_draw_never, cull_back, diffuse_lambert, specular_schlick_ggx, shadows_disabled;
 
@@ -27,9 +31,18 @@ render_mode blend_mix, depth_draw_never, cull_back, diffuse_lambert, specular_sc
 // Off for the swarm's own rings: they are what casts it.
 uniform bool in_swarm_shade = true;
 
+#include "res://blur_half.gdshaderinc"
+
+void vertex() {
+	v_blur_side = dot(NORMAL, VERTEX);
+}
+
 void fragment() {
 	// Before any branch: it takes a derivative.
 	float shade = swarm_transmission((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	if (!in_blur_half()) {
+		discard;
+	}
 	float lit = in_swarm_shade ? shade : 1.0;
 	ALBEDO = COLOR.rgb * lit;
 	ROUGHNESS = UV.x;

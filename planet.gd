@@ -530,8 +530,7 @@ const BLUR_DEPTH_PRIORITY: int = 100
 ## The tube is drawn from outside only, its faces wound for that, so seen from beyond the orbit
 ## with the Sun behind it the near, night side is all there is to see, and from inside it the lit
 ## side.  Where one stretch of ring lies in front of another — this one's far side, or another
-## planet's ring, seen nearly edge-on — a depth-only pass at BLUR_DEPTH_PRIORITY marks the nearest
-## ring surface first, and the coloured pass after it is drawn there alone.
+## planet's ring, seen nearly edge-on — both are drawn, far before near (pair_blur_ring).
 func _create_blur_torus() -> void:
 	const PATH_SEGS: int = 128
 	var pts := _orbit_path_points(PATH_SEGS)
@@ -559,6 +558,7 @@ func _create_blur_torus() -> void:
 		Vector3(ext * 2.0, tube_r * 2.0, ext * 2.0))
 	_blur_torus.visible = false
 	get_parent().add_child(_blur_torus)
+	pair_blur_ring(_blur_torus, r_mean)
 
 ## The colour this body's blur ring is, linear: its surface map's mean times its tint, or, where the
 ## map cannot be read (no renderer), PLANET_BLUR_COLORS'.
@@ -598,10 +598,58 @@ static func sweep_coverage(count: int, extent: float, r: float) -> float:
 ## material draws it opaque and the node lets the rest through.
 static func set_blur_coverage(ring: GeometryInstance3D, coverage: float) -> void:
 	ring.transparency = 1.0 - clampf(coverage, 0.0, 1.0)
+	var far: GeometryInstance3D = ring.get_node_or_null(BLUR_FAR_NAME)
+	if far != null:
+		far.transparency = ring.transparency
 
 ## How much of what lies behind `ring` it hides.
 static func blur_coverage(ring: GeometryInstance3D) -> float:
 	return 1.0 - ring.transparency
+
+## The second draw of a blur ring, a child of it: its faces turned in (pair_blur_ring).
+const BLUR_FAR_NAME: String = "BlurFar"
+
+## Draw `ring` as two halves sorted apart, so that rings round one centre are drawn back to front.
+##
+## Translucent things are drawn in order of distance, and a ring's distance is its centre's.  Every
+## ring round the Sun — the swarm's twenty-six, the Sun's lanes', the planets' — was at exactly the
+## same distance, so which was drawn first was arbitrary, and so was which one lay on top where two
+## crossed: a closed ring was painted over the translucent ones passing in front of it, and as the
+## camera moved the tie broke the other way and the crossings flickered between the two, like
+## z-fighting.  A ring also drew its own far side over its near side for half of the way round.
+##
+## So `ring` draws only its faces turned out from the centre it goes round, sorted as if `radius`
+## nearer than that centre, where its near side is, and a child draws the faces turned in, sorted as
+## if `radius` further, where its far side is (blur_half.gdshaderinc).  Seen from outside rings
+## nested round one centre, that is back to front: the far sides, outermost first, then the near
+## sides, innermost first.  The same mesh and materials, so the halves share everything but the
+## half.  `radius` in the ring's own units.  Called again whenever the ring's mesh is replaced, and
+## sort_blur_ring whenever the ring is scaled.
+static func pair_blur_ring(ring: MeshInstance3D, radius: float) -> void:
+	var far: MeshInstance3D = ring.get_node_or_null(BLUR_FAR_NAME)
+	if far == null:
+		far = MeshInstance3D.new()
+		far.name = BLUR_FAR_NAME
+		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.add_child(far)
+	far.mesh = ring.mesh
+	far.material_override = ring.material_override
+	far.custom_aabb = ring.custom_aabb
+	far.transparency = ring.transparency
+	ring.set_instance_shader_parameter("blur_half", 1.0)
+	far.set_instance_shader_parameter("blur_half", -1.0)
+	ring.set_meta(&"blur_radius", radius)
+	sort_blur_ring(ring)
+
+## Sort `ring`'s two halves (pair_blur_ring) by its radius at the size it is drawn now: the offsets
+## are in the world's units, the radius in its own.
+static func sort_blur_ring(ring: MeshInstance3D) -> void:
+	var s: float = ring.global_basis.get_scale().x if ring.is_inside_tree() else ring.scale.x
+	var radius: float = float(ring.get_meta(&"blur_radius", 0.0))
+	ring.sorting_offset = radius * s
+	var far: MeshInstance3D = ring.get_node_or_null(BLUR_FAR_NAME)
+	if far != null:
+		far.sorting_offset = -radius * s
 
 ## A blur ring of any shape: each closed outline in `loops` swept along the closed path `pts` (its
 ## last point the first again).  An outline's points are (out from the centre, along `normal`)
@@ -1202,7 +1250,17 @@ func _hold_satellites() -> void:
 		(m["node"] as Node3D).scale = Vector3(sz, sz, sz)
 		if m.get("blur") != null:
 			(m["blur"] as Node3D).scale = Vector3.ONE * inv
+	_sort_blur_rings()
 	_update_moons(0.0)
+
+## Sort the moons' and the lanes' blur rings again for the size they are drawn at now.
+func _sort_blur_rings() -> void:
+	for lane: Dictionary in _infra:
+		if lane.get("blur") != null:
+			sort_blur_ring(lane["blur"])
+	for m in _moons:
+		if m.get("blur") != null:
+			sort_blur_ring(m["blur"])
 
 
 ## Close enough not to push again: this is asked on every tick of a disassembly.
@@ -1645,6 +1703,7 @@ func _moon_blur_ring(m: Dictionary) -> MeshInstance3D:
 	set_blur_coverage(ring, tube_coverage(0.5 * float(m["size"]), r))
 	ring.scale = Vector3.ONE / maxf(_shrink, 0.0001)
 	add_child(ring)
+	pair_blur_ring(ring, r)
 	m["blur"] = ring
 	return ring
 
@@ -2279,6 +2338,7 @@ func _lane_blur_ring(lane: Dictionary) -> MeshInstance3D:
 	ring.material_override = blur_ring_material()
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.add_child(ring)
+	pair_blur_ring(ring, r)
 	lane["blur"] = ring
 	lane["blur_extent"] = float(look.get("extent", 0.0))
 	lane["blur_count"] = -1
@@ -2672,6 +2732,7 @@ func _update_sun_appearance(current_year: int) -> void:
 		var lane_node := lane.get("mmi") as Node3D
 		if lane_node != null:
 			lane_node.scale = Vector3.ONE * _sun_lane_hold()
+	_sort_blur_rings()
 
 
 ## How big the surface's cells are drawn for a star `vis` times today's Sun across: bigger stars,
