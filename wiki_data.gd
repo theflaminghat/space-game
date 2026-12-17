@@ -237,7 +237,11 @@ static func _building_page(base: String, game: Node) -> String:
 	var req: String = str(BuildingUnlocks.BUILDING_UNLOCK_REQUIREMENTS.get(base, ""))
 	t += _li("Level 1: " + (_research_req(req) if req != "" else "available from the start"))
 	var types: Array = b0.get("allowed_types", [])
-	t += _li("Built on Earth, on colonised planets and on the moons of either" \
+	# A body-wrecker fits no moon (Game._fits_body): its bill is the body's binding energy, and
+	# the moons have no masses to take it from.
+	var on_moons: bool = float(b0.get("disassembly_rate", 0.0)) <= 0.0
+	t += _li(("Built on Earth, on colonised planets and on the moons of either" if on_moons \
+			else "Built on Earth and on colonised planets, but not on a moon") \
 		+ (", and in solar orbit once %s is researched" % _research_link(str(game.SOLAR_ORBIT_RESEARCH)) \
 			if game and types.has("star") else "") + ".")
 	var belts: String = "%s and the %s" % [_link("Mechanics", "belt", "asteroid belt"),
@@ -333,6 +337,9 @@ static func _building_stats(b: Dictionary, game: Node) -> Array:
 			out.append("Draws %s from the energy reserve" % Units.format_si(float(burn[f]), "W"))
 		else:
 			out.append("Burns %s/day of %s from its world's inventory" % [_g(float(burn[f])), _item_link(f)])
+	if not burn.is_empty() and (float(b.get("habitat", 0.0)) > 0.0 \
+			or float(b.get("farm_capacity", 0.0)) > 0.0 or float(b.get("ranch_capacity", 0.0)) > 0.0):
+		out.append("Short of what it draws, it houses and grows only in proportion to the share it gets")
 	var co2f: float = float(b.get("co2_per_energy", 0.0))
 	if co2f > 0.0 and e > 0.0:
 		out.append("Vents %s/day of CO₂ at full output, scaled by the Industrial Intensity policy (%s)" % [
@@ -462,7 +469,7 @@ static func _pool_page(c: String, game: Node) -> String:
 	match c:
 		"minerals":
 			t += _sub("Global resource · grams")
-			t += _p("The total mass held in every world's inventory — the Matter readout in the top bar. It moves with every gram mined, condensed, crafted, built with, burned, launched or dumped. Recipes are not mass-conserving, so refining loses mass as slag and flue gas.")
+			t += _p("The total mass held in the Sol system's inventories — the Matter readout in the top bar; a colony beyond Sol keeps its own. It moves with every gram mined, condensed, crafted, built with, burned, launched or dumped. Recipes are not mass-conserving, so refining loses mass as slag and flue gas.")
 			if game:
 				t += _li("Now: %s of %s capacity" % [_g(float(res.get("minerals", 0.0))), _g(float(game._cached_storage_caps.get("minerals", 0.0)))])
 			t += _li("Capacity: a base allowance per held world plus matter-storage buildings (%s)." % _link("Mechanics", "matter", "Matter, mining and storage"))
@@ -471,7 +478,7 @@ static func _pool_page(c: String, game: Node) -> String:
 			t += _p("One civilisation-wide reserve. Generation (W) is added every game-day, so the stored unit is the watt-day. Building costs, launches, laser shots, messages and interstellar flights are paid from it; upkeep and habitat draws come off generation first. It cannot go below zero.")
 			if game:
 				t += _li("Now: %s of %s capacity" % [Units.format_si(float(res.get("energy", 0.0)), "J"), Units.format_si(float(game._cached_storage_caps.get("energy", 0.0)), "J")])
-				t += _li("Net generation now: %s" % Units.format_si(float(game._get_total_production().get("energy", 0.0)), "W"))
+				t += _li("Net generation now: %s, after life support, production lines and star work — what the reserve gains while it is neither full nor empty" % Units.format_si(float(game.net_energy_w()), "W"))
 			t += _li("See %s, %s and %s." % [_link("Mechanics", "energy", "Energy reserve"), _link("Mechanics", "upkeep", "Upkeep and brownout"), _link("Mechanics", "heat", "Waste heat")])
 		"science":
 			t += _sub("Global resource · FLOP")
@@ -715,6 +722,8 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _p("Generation is measured in watts and added to one civilisation-wide reserve every game-day, so the stored unit is the watt-day (displayed as J). Building costs, launches, laser shots, transmissions and interstellar flights are paid from the reserve; it cannot go below zero.")
 			t += _li("Capacity: %s per held world plus energy-storage buildings." % Units.format_si(float(g._PLANET_BASE_STORAGE["energy"]), "J"))
 			t += _li("Fuelled plants run at the share of their fuel their world can supply; out of fuel, they idle.")
+			t += _li("Each stretch of game time takes in its generation and its mining before anything draws on them, and the reserve's cap applies to what is left at the end. So a fast-forward frame many days long can spend the power and fuel it makes, and a game-day yields the same at every speed.")
+			t += _li("Habitats, domes and powered farms draw on the reserve together: short of power, each gets the same share of its draw.")
 			t += _li("Net generation is what is left after the power-beam limit, waste-heat curtailment and upkeep (%s, %s, %s)." % [
 				_link("Mechanics", "transmission", "transmission"), _link("Mechanics", "heat", "heat"), _link("Mechanics", "upkeep", "upkeep")])
 		"upkeep":
@@ -723,7 +732,7 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			for k: String in g.UPKEEP_CATEGORY_MULT:
 				cm.append("%s ×%s" % [_category_label(k), _n(float(g.UPKEEP_CATEGORY_MULT[k]))])
 			t += _li("Category weights: " + ", ".join(cm) + "; all others ×1.")
-			t += _li("Structures idled with the Active slider neither produce nor draw upkeep.")
+			t += _li("Structures idled with the Active slider neither produce nor draw upkeep, and give nothing else either: storage, Bunker shelter and a Space Elevator's discount count switched-on copies only.")
 			t += _li("If upkeep exceeds generation the grid browns out: net energy is zero, and matter extraction and compute run at the fraction of upkeep that generation covers.")
 		"heat":
 			t += _p("All power used ends as heat that must be radiated. Radiating capacity = (%s + radiator buildings) × (1 + heat-management research) × √(cosmic expansion factor); as the universe expands and cools, the same radiators shed more." % Units.format_si(float(g.BASE_RADIATOR_W), "W"))
@@ -745,19 +754,20 @@ static func _mechanics_page(key: String, game: Node) -> String:
 			t += _li("Output scales with the Sun's luminosity: larger on the giant branches, almost nothing after the white dwarf forms.")
 			t += _li("All of it must cross the %s and be radiated as %s." % [_link("Mechanics", "transmission", "power-beam network"), _link("Mechanics", "heat", "waste heat")])
 		"matter":
-			t += _p("Each world keeps its own inventory; a moon shares its parent planet's. The Matter total in the top bar is the mass of every inventory combined.")
+			t += _p("Each world keeps its own inventory; a moon shares its parent planet's. The Matter total in the top bar is the mass held across the Sol system; an interstellar colony's stores are its own.")
 			t += _li("Mines divide their yield across the crust and condensers across the atmosphere, by the Extraction tab's allocation where it names a compound and by natural abundance otherwise.")
 			t += _li("A mine lifts the rock around a deposit with it: %d %% of its yield is the crust in its natural proportions whatever the allocation, so each compound receives at least %d %% of its share of the crust, and the allocation steers the remaining %d %%. Condensers have no such floor." % [
 				int(round(float(g.EXTRACTION_BULK_FLOOR) * 100.0)), int(round(float(g.EXTRACTION_BULK_FLOOR) * 100.0)),
 				int(round((1.0 - float(g.EXTRACTION_BULK_FLOOR)) * 100.0))])
-			t += _li("Matter capacity: %s per held world plus matter-storage buildings. Anything above the cap is lost." % _g(float(g._PLANET_BASE_STORAGE["minerals"])))
+			t += _li("Matter capacity: %s per held world plus matter-storage buildings. Once the stores are full, whatever the mines, condensers, disassemblers and star lifters bring in above the cap is lost. Nothing already held is lost, and neither is what production lines make or cargo delivers, so a harvest can carry the total past the cap." % _g(float(g._PLANET_BASE_STORAGE["minerals"])))
 			t += _li("The Inventory tab can set a standing limit on any compound, discarding the excess as it arrives, or dump a quantity at once.")
 		"manufacturing":
-			t += _p("Each world has three separate capacity pools, measured in work-units per day: factory capacity (%s base on every world, plus factories), farm capacity and ranch capacity. A recipe draws only on its own pool. Construction uses the factory capacity left over after recipes." % _n(float(g.BASE_MC)))
+			t += _p("Each world has three separate capacity pools, measured in work-units per day: factory capacity (%s base on every world with something built on it, plus factories), farm capacity and ranch capacity. A recipe draws only on its own pool. Construction uses the factory capacity left over after recipes." % _n(float(g.BASE_MC)))
 			t += _li("Automation factor = 1 + automation research. It multiplies every pool and divides the labour each unit needs.")
 			t += _li("Labour: one finite workforce staffs all built capacity on every world. A factory work-unit needs %s people and a farm or ranch work-unit %s. Staffing = (population + robots × %s) ÷ labour needed, capped at 100 %%, and scales every pool." % [
 				_n(float(g.LABOR_PER_CAP)), _n(float(g.FARM_LABOR_PER_CAP)), _n(float(g.ROBOT_LABOR_EQUIV))])
 			t += _li("When demand exceeds capacity, jobs are served in Production-tab list order; lower jobs get what is left.")
+			t += _li("A world with nothing built on it has no factory floor, so a production line cannot run there. Powered farms count only the share of their inputs that is met.")
 			t += _li("Staffing now: %d %%." % int(round(float(g._mc_staffing()) * 100.0)))
 		"tiers":
 			t += _p("Most buildings have %d levels. Each level costs %s× the one below and yields %s× its output, including fuel burn." % [
@@ -779,7 +789,8 @@ static func _mechanics_page(key: String, game: Node) -> String:
 		"population":
 			t += _p("Each inhabited world grows logistically toward its own carrying capacity at %s %% a year (times policy)." % _n(float(g.POP_GROWTH_PER_YEAR) * 100.0))
 			t += _li("Earth: a natural capacity of %s, reduced by atmospheric CO₂ (%s)." % [_n(float(g.EARTH_NATURAL_K)), _link("Mechanics", "climate", "climate")])
-			t += _li("Other worlds in the Sol system have no biosphere: capacity is only the habitat built there, scaled by the world's own generation up to %s (never below 5 %%)." % Units.format_si(float(g.COLONY_FULL_POWER), "W"))
+			t += _li("Other worlds in the Sol system have no biosphere: capacity is only the habitat built there, scaled by the world's own generation up to %s (never below 5 %%). A habitat short of power houses only the share of its draw it gets." % Units.format_si(float(g.COLONY_FULL_POWER), "W"))
+			t += _li("An Orbital Habitat in solar orbit or over a moon is a home like a settled world: people come to it, eat from the stores there (a moon's are its planet's) and join the workforce.")
 			t += _li("Interstellar colonies are modelled as self-sufficient, with a capacity of %s, and do not draw food from any inventory." % _n(float(g.COLONY_HABITAT_K)))
 			t += _li("New colonies start with %s people. An emptied world with capacity is resettled while the species survives anywhere." % _n(float(g.COLONY_SEED_POP)))
 			t += _li("Life expectancy: %s years, plus medical research and policy, minus up to %s years for a fossil-fuelled grid; never below %s." % [

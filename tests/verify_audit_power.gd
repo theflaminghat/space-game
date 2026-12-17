@@ -20,7 +20,9 @@ extends SceneTree
 ## CAPACITY. The Production tab's pools were keyed off the demand map's "planet|pool" keys as if
 ## they were planets, which wrote junk entries and overwrote Earth's arable pool with a factory
 ## floor's capacity and no demand.  A job on a world with no roster got no capacity at all.  And
-## with no jobs running, every world read "No capacity here".
+## with no jobs running, every world read "No capacity here".  (The fix gave a world with no roster
+## BASE_MC of its own; the economy audit took that back, since nobody staffed it, and gave it to
+## every world with something built on it instead.)
 ##
 ## STAFFING. The labour force counted interstellar colonists as hands on the home factory floor.
 ##
@@ -52,7 +54,8 @@ extends SceneTree
 ## IDLE ARRAYS. Arrays switched off beam nothing and still hold their lane slots.
 ##
 ## CAPACITY. No pool key is a pool of a pool, Earth's arable pool carries the wheat line, a job on
-## a world with no roster runs, and with no jobs Earth still has its capacity.
+## a world with nothing built gets no floor and one with a roster but no factories runs, and with
+## no jobs Earth still has its capacity.
 ##
 ## STAFFING. An interstellar colony's people do not move the staffing fraction.
 ##
@@ -142,10 +145,23 @@ func _run() -> void:
 	check(absf(float(farm.get("capacity", -1.0)) - want_farm) <= want_farm * 1.0e-9,
 		"at Earth's arable capacity, not a factory floor's: %s vs %s" % [
 			str(farm.get("capacity")), str(want_farm)])
-	check(float((mc.get("venus", {}) as Dictionary).get("capacity", 0.0)) > 0.0,
-		"a world with no roster still has its manual capacity")
+	# Nothing built on Venus, and nobody there: no factory floor, so the line makes nothing.  It
+	# used to run on a BASE_MC nobody staffed (verify_econ_audit).
+	check(float((mc.get("venus", {}) as Dictionary).get("capacity", 0.0)) == 0.0,
+		"a world with nothing built has no floor: %s" % str(mc.get("venus", {})))
+	check(g._get_stockpile("Fe", "venus") == fe0, "and a job there makes nothing")
+	# One structure there, and its manual capacity is on the labour bill and the line runs.
+	g.planet_buildings["venus"] = ["Mine"]
+	g._mark_prod_dirty("venus")
+	g._get_total_production()
+	g._process_production(1.0)
+	check(float((g._last_mc_state.get("venus", {}) as Dictionary).get("capacity", 0.0)) > 0.0,
+		"a world with a roster and no factories still has its manual capacity")
 	check(g._get_stockpile("Fe", "venus") > fe0, "and a job there runs: %s -> %s g of iron" % [
 		str(fe0), str(g._get_stockpile("Fe", "venus"))])
+	g.planet_buildings.erase("venus")
+	g._mark_prod_dirty("venus")
+	g._get_total_production()
 	g._production_jobs = []
 
 	# ── STAFFING ──
@@ -328,12 +344,12 @@ func _run() -> void:
 	var left: float = g._layer_mass_left("mercury", "crust")
 	check(left > 0.0 and left <= 1.0e6 * float(hcrust.size()), "Mercury's crust is nearly gone: %s g" % str(left))
 	var days: float = 1.0e6
-	var prod_min: float = float(g._get_total_production()["minerals"])
+	g._get_total_production()
 	var pool0: float = float(rt.resources["minerals"])
 	var held0: float = _held(g)
 	var merc0: float = _held_at(g, "mercury")
-	# What _process puts in the Matter pool for the slice, before the mines deposit.
-	rt.resources["minerals"] = pool0 + prod_min * days
+	# The mines mirror what they dig into the Matter pool themselves; _process no longer adds
+	# production.minerals for the slice (they run before it is worked out).
 	g._accumulate_compounds(days)
 	var got: float = _held_at(g, "mercury") - merc0
 	check(got <= left * (1.0 + 1.0e-9) and got >= left * (1.0 - 1.0e-9),

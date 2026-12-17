@@ -258,8 +258,72 @@ func _section_label(parent: Control, text: String) -> void:
 
 ## Tell the panel what kind each body is (see Game.body_kinds).
 func set_body_kinds(kinds: Dictionary) -> void:
+	var changed: bool = kinds != _body_kinds
 	_body_kinds = kinds
 	_refresh_launch_validity()
+	_refresh_build_validity()
+	# A build rule's "never fires" depends on the kinds too, and they can arrive after a load's
+	# rules.  Pushed on every UI pass while the view is open, so only when they have changed.
+	if changed:
+		_rebuild_rule_list()
+
+
+## Every structure's definition by name, for the build form and the build rules' checks.
+var _bdefs: Dictionary = {}
+
+func _bdef(building_name: String) -> Dictionary:
+	if _bdefs.is_empty():
+		for b in BuildingData.all():
+			_bdefs[str((b as Dictionary)["name"])] = b
+	return _bdefs.get(building_name, {})
+
+
+## The id this rule editor's world list means.
+func _build_world_id() -> String:
+	var i: int = _b_planet.selected if _b_planet else -1
+	return str(PLANETS[i]).to_lower() if i >= 0 and i < PLANETS.size() else ""
+
+
+## Why a structure can never stand on a world of this kind, or "".  The rule Game's _fits_body
+## applies — allowed_types, and no Disassembler on a moon — said in words.
+const KIND_WORDS: Dictionary = {
+	"rocky": "a rocky world", "gas_giant": "a gas giant", "star": "solar orbit", "belt": "a belt",
+}
+
+func _misfit(def: Dictionary, world: String) -> String:
+	var kind: String = str(_body_kinds.get(world, ""))
+	if kind == "":
+		return ""
+	var allowed: Array = def.get("allowed_types", [])
+	if not allowed.is_empty() and not allowed.has(kind):
+		return "%s cannot stand on %s" % [str(def.get("name", "?")), str(KIND_WORDS.get(kind, kind))]
+	if float(def.get("disassembly_rate", 0.0)) > 0.0 and world.find("_moon_") > 0:
+		return "a moon cannot be taken apart"
+	return ""
+
+
+## `text` with its first letter raised; String.capitalize() would title-case every word.
+static func _sentence(text: String) -> String:
+	return text if text == "" else text.substr(0, 1).to_upper() + text.substr(1)
+
+
+## Grey out what cannot stand on the chosen world, and move a stale selection off it — the launch
+## form's rule.  The list offered every structure on every planet, and a rule for one that could
+## never stand there was accepted and then did nothing for ever.
+func _refresh_build_validity() -> void:
+	if _b_planet == null or _b_building == null or _body_kinds.is_empty():
+		return
+	var world: String = _build_world_id()
+	var first_ok: int = -1
+	for i in range(_b_building.item_count):
+		var why: String = _misfit(_bdef(_b_building.get_item_text(i)), world)
+		_b_building.set_item_disabled(i, why != "")
+		_b_building.set_item_tooltip(i, _sentence(why))
+		if why == "" and first_ok < 0:
+			first_ok = i
+	if _b_building.selected >= 0 and _b_building.is_item_disabled(_b_building.selected) \
+			and first_ok >= 0:
+		_b_building.selected = first_ok
 
 
 ## The id this rule editor's target list means — its entries are planet names and the Sun.
@@ -403,6 +467,8 @@ func _build_build_form(vbox: VBoxContainer) -> void:
 	_form_label(grid, "Keep at least:")
 	_b_count = _count_spin()
 	grid.add_child(_b_count)
+	_b_planet.item_selected.connect(func(_i) -> void: _refresh_build_validity())
+	_refresh_build_validity()
 
 	var add := Button.new()
 	add.text = "+ Add build rule"
@@ -646,6 +712,10 @@ func _build_defend_form(vbox: VBoxContainer) -> void:
 func _on_add_build() -> void:
 	if _b_planet.selected < 0 or _b_building.selected < 0:
 		return
+	# Refused here as well as greyed in the list, as the launch form's add is: this is the one
+	# path that makes a rule.
+	if _misfit(_bdef(_b_building.get_item_text(_b_building.selected)), _build_world_id()) != "":
+		return
 	_rules.append({
 		"id":       _next_id,
 		"type":     "build",
@@ -804,10 +874,22 @@ func _describe(rule: Dictionary) -> String:
 			"Everywhere" if where == DEFEND_ANY else where.capitalize(),
 			" and ".join(against) if not against.is_empty() else "nothing"]
 	if str(rule.get("type", "")) == "build":
-		return "Build  ·  keep ≥ %d × %s on %s" % [
+		var bline: String = "Build  ·  keep ≥ %d × %s on %s" % [
 			int(rule.get("target", 1)),
 			str(rule.get("building", "?")),
 			str(rule.get("planet", "?")).capitalize()]
+		# The launch rules' treatment.  A build rule Game can never carry out — a structure that
+		# cannot stand on that world, or that is no longer built — used to sit in the list
+		# looking like a standing order.
+		var bwhy: String = _build_rule_refusal(rule)
+		if bwhy != "":
+			bline += "   ⚠ never fires — %s" % bwhy
+		else:
+			var bheld: String = str(_build_closures.get(
+				str(rule.get("planet", "")) + "|" + str(rule.get("building", "")), ""))
+			if bheld != "":
+				bline += "   ⚠ not firing — %s" % bheld
+		return bline
 	# launch
 	var fuel_name: String = str(rule.get("fuel", ""))
 	for f in MissionData.FUELS:
@@ -832,6 +914,29 @@ func _describe(rule: Dictionary) -> String:
 		if held != "":
 			line += "   ⚠ not firing — %s" % held
 	return line
+
+
+## Why a standing build order can never fire, or "" when it is fine.  What Game would refuse for
+## good: no such structure, a level that is no longer built, or one that cannot stand there.
+func _build_rule_refusal(rule: Dictionary) -> String:
+	var def: Dictionary = _bdef(str(rule.get("building", "")))
+	if def.is_empty():
+		return "no such structure"
+	if not bool(def.get("buildable", true)):
+		return "that level is no longer built"
+	return _misfit(def, str(rule.get("planet", "")))
+
+
+## What keeps a build rule from firing for now, pushed by Game: { "world|building" → why }
+## (Game.build_closures — a world not yet settled, research not yet done).
+var _build_closures: Dictionary = {}
+
+## Take the closures, and redraw the rule list only when they have changed.
+func set_build_closures(closures: Dictionary) -> void:
+	if closures == _build_closures:
+		return
+	_build_closures = closures
+	_rebuild_rule_list()
 
 
 ## Why a standing launch order can never fire, or "" when it is fine.
