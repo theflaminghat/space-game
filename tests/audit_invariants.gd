@@ -45,7 +45,10 @@ func _run() -> void:
 	for n: ResearchNode in load("res://ResearchTreeData.gd").build():
 		rt.force_unlock(str(n.id))
 	for key: String in rt.resources:
-		rt.resources[key] = 1.0e30
+		# Not the Matter pool: it is the mass of the solar system's stores, taken from them again
+		# on load, so a figure set here would not survive the round trip and is not a state.
+		if key != "minerals":
+			rt.resources[key] = 1.0e30
 	g._mark_prod_dirty()
 	g._recompute_production_cache()
 

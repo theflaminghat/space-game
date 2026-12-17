@@ -57,10 +57,22 @@ _process(delta)
 │   else:
 │     year += whole years;  _on_years_advanced_fast() ← FAST MODE
 ├── per-frame simulation on delta_days = delta / spd
-│     fuel, star lifters, husbandry, thrust, production, construction,
-│     automation, entropy, population, food, _update_hud()
+│     income:   mining (_accumulate_compounds), fuel (_consume_fuel), generation credited
+│     spending: life support (_draw_life_support), lasers, emissions, production lines,
+│               star lifters, disassembly, husbandry, thrust
+│     then:     construction, automation, entropy, energy clamped to its cap,
+│               population, food, _enforce_matter_cap, _update_hud()
 └── throttled UI pass (UI_REFRESH_SEC = 0.25 s)
 ```
+
+**Income before spending.** Everything that draws on the stores or the energy reserve in a frame
+runs after that frame's mining and generation are in, and the reserve is clamped to its cap only
+at the end. A draw therefore spends what was held plus what the frame brings in, and a game-day
+yields the same whatever the frame's length. The draws used to come first, on the clamped reserve
+and the bunkers the frame before had left, so a long frame could spend at most one full reserve:
+at 10⁶× the Disassembler ran 33 000× slower per game-day than at 1×, Hydroponics Bays got a
+fortieth of their power, and coal plants idled beside a growing coal pile. `verify_econ_audit`
+steps the same span at two frame sizes and checks they agree.
 
 **The rule that matters: `advance_day()` only runs in day mode.** Anything put there is invisible
 in fast mode, which is most of a long run. Two bugs of exactly that shape have already been found
@@ -482,6 +494,63 @@ that makes them (`high_energy_density_power`). That puts it between the stores o
 the orbital ones: twice a Flywheel Array per tonne, half an Orbital Battery.
 `verify_power_balance` pins the build-cost order, the falloff measured off the grid, and the
 bank's cells and research.
+
+### What a structure gives, and when
+
+A capacity counts only while the structure giving it is working. This is the rule the grid and
+the factories always followed, and these are the places that did not:
+
+- **Switched off.** Storage (`_add_storage_of`), the Space Elevator's launch discount
+  (`_planet_launch_mods`) and a Bunker's shelter (`_shelter_capacity`) count `active_count`
+  copies, not standing ones. Counted standing, a depot idled with the Active slider shed its
+  upkeep and kept its capacity.
+- **Short of inputs.** A structure with a `consumption` block gives its farm, habitat and ranch
+  capacity in proportion to its supply share (`_fuel_factor`, the build panel's Active bar).
+  `_planet_contribution` records that part per kind (`_cached_planet_gated`), and
+  `_pool_built` / `_artificial_capacity` take off `_supply_shortfall`. `_cached_planet_hab` stays
+  what is standing, because it is what says a world is lived on at all (`_is_inhabited`): a
+  brownout empties a habitat, it does not unlist it. Before, 2 000 Climate-Controlled Farms with
+  no CO₂ added 3.75e12 to Earth's arable capacity.
+- **The reserve's draws are shared.** `_draw_life_support` takes every world's `consumption` from
+  the energy reserve with one ratio, after the frame's generation is in. `_consume_fuel` handles
+  only the fuels held in a world's own stores.
+- **A production line needs a floor.** `_process_production` gives capacity only to worlds with a
+  roster (`_cached_planet_built_mc`), the worlds whose `BASE_MC` `_mc_staffing` counts against the
+  workforce. Every world named by a job used to get `BASE_MC` of its own, staffed by nobody: a line
+  on Luna doubled Earth's output from Earth's stores, and one on an unsettled Mercury smelted with
+  no one there. `Game.production_site` answers the same question for the Production tab, which
+  does not offer a line it would leave idle.
+- **Habitat worlds are lived in.** An Orbital Habitat in solar orbit or over a moon houses people
+  (`_artificial_capacity`), and `_system_pop_worlds()` (the home worlds plus any in-system world
+  with habitat) is what the population, food and labour passes walk. Before, the Population tab
+  promised such a world 9.5e8 people, migrants arrived, and nothing fed them or counted them.
+  `_seat_habitat_worlds` gives a newly built one its `world_pop` entry.
+- **The Disassembler does not fit a moon** (`_fits_body`). Its bill is the body's binding energy
+  from `PlanetData`, which has no moons, so a moon came apart for nothing, and every moon shares
+  one generic crust of ~1.1e25 g. `_run_disassembly` skips a moon even if an old save has one there.
+
+**The Matter pool and its cap.** `resources["minerals"]` is the mass in the solar system's stores
+(`_solar_matter_total`, re-derived on load). Colony stores are not in it, because the cap is
+built from solar-system depots. Only `_add_stockpile` and `_deduct_stockpile` on a solar store
+move it (`_is_solar_store`). The pool is no longer clamped, since clamping the readout was all the
+cap ever did. Instead `_enforce_matter_cap` takes back what the frame **dug** (mines, condensers,
+disassembly, lifted hydrogen, noted by `_note_dug`) and still holds, when the stores end the frame
+over the cap. A frame that filled part-way through loses only what came after it filled. The rest
+is never cut: stock held before the frame, production output (a farm's harvest included) and
+arriving cargo. So a full store stops the digging, and a store kept over the cap by its harvest
+shows that on the top bar. Cutting the harvest was tried and dropped. A run of day-long frames
+filled by spring and lost most of the year's surplus, which a single year-long frame kept.
+
+**Net energy is what the reserve sees.** `net_energy_w()` is generation less life support,
+production lines' `energy` inputs, star lifting, core mixing and disassembly, and it is what
+the top bar shows. Leaving out the habitat draws made the bar show a 0.4 TW surplus the reserve
+never got.
+
+**Starvation is a share, not a rate.** `_consume_food` kills `pop · unfed · (1 − e^(−k·dd/365.25))`,
+the closed form for a constant shortfall. It never exceeds the unfed share and it composes across
+frames. It used to be `pop · (1 − e^(−k·unfed·dd/365.25))`, which overshoots in a long frame:
+a year-long frame of a 4 % shortfall killed a quarter of the world, and a 1e9× frame everyone,
+where day-long frames lost the 4 %. `verify_econ_audit` checks both.
 
 ### Policies: the page is the specification
 
@@ -1357,7 +1426,9 @@ operation runs slowly.
 core through a mantle. That gives a half-eaten planet a different character from a fresh one —
 the crust is the thin interesting layer, the mantle is bulk silicate, and the iron-nickel core a
 swarm actually wants is last. On a gas giant the envelope *is* the planet, so Jupiter is a
-hydrogen reservoir with a small rocky prize at the bottom.
+hydrogen reservoir with a small rocky prize at the bottom. A frame works through as many layers
+as its days and its power reach (`_run_disassembly`). It used to stop at the end of a layer, so
+emptying Mercury's 8 t exosphere cost a day at 1× and a whole year at 10 000×.
 
 **The removal ledger is stored, not derived, and this was a bug fix as much as a feature.** The
 composition readout used to compute what was left as `crust mass − what the world is currently

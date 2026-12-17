@@ -934,6 +934,9 @@ var _husbandry_rate_w: float = 0.0
 ## generation rate itself, or the reserve would be seen falling with nothing to explain it.
 var _star_lift_rate_w: float = 0.0
 
+## What the Planetary Disassemblers actually drew last tick, in watts, for the same reason.
+var _disasm_rate_w: float = 0.0
+
 ## The speed the player has chosen: an index into SPEED_TIERS and the multiplier it gives.
 var _speed_tier: int = 0
 var _user_speed_mult: float = 1.0
@@ -1311,6 +1314,11 @@ var _cached_planet_built_farm: Dictionary = {}
 ## the body below could support anyone.  This is what makes solar orbit inhabitable at all.
 var _cached_planet_hab: Dictionary = {}
 var _cached_planet_built_ranch: Dictionary = {}
+## The part of the three above given by structures that draw inputs — habitats and domes on
+## power, Hydroponics Bays, Climate-Controlled Farms — per world and building: { farm, hab,
+## ranch }.  The three are what is standing and switched on; what of this part counts is the
+## share of its inputs being met, which moves every frame (_supply_shortfall).
+var _cached_planet_gated: Dictionary = {}
 ## planet → roster-derived sums the per-frame passes read instead of re-walking every building:
 ## { mine, atmo, co2_base, co2_fuel{}, e_total, e_dirty, e_fuel_dirty{} }.  Rebuilt only when
 ## the roster changes — at ~10 000 structures, doing this per frame was the dominant tick cost.
@@ -1556,7 +1564,7 @@ func start_new_game() -> void:
 	ResearchTree.load_tree(ResearchTreeData.build())
 	ResearchTree.resources = {
 		"science": 0.0,
-		"minerals": 50.0 * Units.MASS_SCALE,
+		"minerals": 0.0,   # the stores' mass: the starting stock below mirrors itself in
 		"energy": 20.0
 	}
 
@@ -1852,6 +1860,7 @@ func _ready() -> void:
 	launch_panel.set_bodies(eps, tgts)
 	launch_panel.set_body_kinds(body_kinds())
 	production_panel.production_changed.connect(_on_production_changed)
+	production_panel.can_host = production_site   # no line offered where it would get no floor
 	if sidebar and sidebar.automation_panel:
 		sidebar.automation_panel.set_body_kinds(body_kinds())
 		sidebar.automation_panel.set_launch_stock(_build_launch_stock())
@@ -2236,9 +2245,35 @@ func _total_population() -> float:
 ## walking `world_pop` would be fifteen thousand lookups to exclude all but twelve of them.
 func _solar_population() -> float:
 	var t: float = 0.0
-	for w: String in _home_worlds():
+	for w: String in _system_pop_worlds():
 		t += float(world_pop.get(w, 0.0))
 	return t
+
+## The solar system's peopled worlds: the home worlds, and every body where built habitat stands
+## without a settled world under it — solar orbit, or a moon of a world nobody has settled.
+##
+## Those are lived in (_inhabited_worlds lists them; an Orbital Habitat is "the only habitation
+## that works in solar orbit"), and _update_population gives them their people.  They have to be
+## fed and counted as hands too: walked off _home_worlds() alone, the Sun's habitats showed a
+## capacity and a growth rate and their people neither ate nor worked.  Not added to
+## _home_worlds() itself, whose stores, impact roll and item count are about settled worlds.
+func _system_pop_worlds() -> Array:
+	var out: Array = _home_worlds()
+	for w: String in _cached_planet_hab:
+		if float(_cached_planet_hab[w]) > 0.0 and world_pop.has(w) and not out.has(w) \
+				and not _col_star_set.has(w) and not _world_gone(w):
+			out.append(w)
+	return out
+
+## Give every habitat-only world in the solar system a population record, so the migrants that
+## resettle an emptied world (_update_population) settle it too.  A world got one only from a
+## colony ship, and solar orbit and an unsettled planet's moons are never colonised: their
+## habitats sat empty for ever under a Population tab that showed them growing.
+func _seat_habitat_worlds() -> void:
+	for w: String in _cached_planet_hab:
+		if float(_cached_planet_hab[w]) > 0.0 and not world_pop.has(w) \
+				and not _col_star_set.has(w) and not _world_gone(w):
+			world_pop[w] = 0.0
 
 ## Carrying capacity of a SINGLE world.  Earth = its (climate-limited) biosphere; an interstellar
 ## colony = a self-sufficient habitat; an in-system colony = a habitat limited by the life support
@@ -2263,6 +2298,10 @@ func _artificial_capacity(world: String) -> float:
 	var hab: float = float(_cached_planet_hab.get(world, 0.0))
 	if hab <= 0.0:
 		return 0.0
+	# And only what its life support is fed: a habitat or dome short of power houses the share
+	# of its draw it gets.  _cached_planet_hab itself stays what is standing, which is what says
+	# the world is a home at all (_is_inhabited); a brownout empties it, it does not unlist it.
+	hab = maxf(0.0, hab - _supply_shortfall("hab", world))
 	if colonized_planets.has(world):
 		return hab * clampf(_planet_power(world) / COLONY_FULL_POWER, 0.05, 1.0)
 	return hab
@@ -2938,39 +2977,60 @@ func _process(delta: float) -> void:
 		# the player is at 1× or fast-forwarding through millions of years.
 		var delta_days: float = delta / spd
 
-		# Burn fuel FIRST: it sets how much of the fuel-burning fleet is running, which
+		# INCOME BEFORE SPENDING.  What the frame draws on the stores and the reserve is paid out
+		# of what they held plus what the frame itself brings in.  The draws used to come first,
+		# on what the frame before had left: the reserve clamped to its cap and this frame's ore
+		# not yet dug.  A frame could then spend at most a full reserve and the fuel already in
+		# the bunker however many days it covered, so a long one starved — at 1e6× the
+		# Disassembler ran 33 000 times slower per game-day than at 1×, Hydroponics got a fortieth
+		# of their power with generation sixty-five times their draw, and coal plants idled while
+		# the coal piled up behind them.  Credited first, a game-day yields the same at any speed.
+		_frame_dug.clear()
+		_frame_pool0 = float(ResearchTree.resources.get("minerals", 0.0))
+		_accumulate_compounds(delta_days)   # this frame's ore and air, which the plants burn
+		# Burn fuel next: it sets how much of the fuel-burning fleet is running, which
 		# _get_total_production then folds into this slice's energy.
 		_consume_fuel(delta_days)
+		var production := _get_total_production()
+		for resource in production:
+			# The Matter pool is moved by the stores themselves — the mines mirror what they
+			# actually dig (_extract_layer) — so production.minerals is a rate to show, not a sum
+			# to add.  Added here as well, it counted every gram twice.
+			if resource == "minerals":
+				continue
+			ResearchTree.resources[resource] = ResearchTree.resources.get(resource, 0.0) + production[resource] * delta_days
+		_draw_life_support(delta_days)   # habitats, domes and powered farms: off generation first
+		_charge_lasers()                 # the array's shots, before anything below can spend them
+		_accumulate_emissions(delta_days)
+		_process_production(delta_days)
+		# Star work runs on what people and industry leave.  The same order the old one came to in
+		# practice — the lifters drew the reserve the production lines had left the frame before —
+		# but now within the frame, so it no longer depends on how long the frame is.
 		_run_star_lifters(delta_days)
 		_run_disassembly(delta_days)
 		_run_husbandry(delta_days)
 		_run_star_thrust(delta_days)
-		var production := _get_total_production()
-		for resource in production:
-			ResearchTree.resources[resource] = ResearchTree.resources.get(resource, 0.0) + production[resource] * delta_days
-		_charge_lasers()                 # the array's shots, before anything below can spend them
-		_accumulate_compounds(delta_days)
-		_accumulate_emissions(delta_days)
-		_process_production(delta_days)
 		_enforce_keep_limits()           # standing storage limits, after everything has deposited
 		_process_construction(delta_days)
 		_process_automation()
 		_accumulate_entropy(delta_days)   # heat shed to the cooling universe, dS = Q/T
 		_advance_foresight(delta_days)    # each simulation's frontier, pushed by its own budget
 		_check_thermal_labor_alerts()     # one-shot overheating / labour-shortage notices
-		# Clamp minerals and energy to their storage caps; science is never capped.
-		for resource: String in _cached_storage_caps:
-			if ResearchTree.resources.has(resource):
-				# Floor as well as cap: a reserve can be emptied, never overdrawn.  Without
-				# this a grid running at a deficit drove the pool arbitrarily negative and
-				# nothing that cost energy could ever be afforded again.
-				ResearchTree.resources[resource] = clampf(
-					ResearchTree.resources[resource], 0.0, _cached_storage_caps[resource]
-				)
+		# Clamp energy to its storage cap; science is never capped.  Floor as well as cap: a
+		# reserve can be emptied, never overdrawn.  Without this a grid running at a deficit drove
+		# the pool arbitrarily negative and nothing that cost energy could ever be afforded again.
+		#
+		# Matter is NOT clamped here.  Its pool is the readout of what the stores hold, and clamping
+		# the readout was all the cap ever did: the stores went on filling past it while the top
+		# bar sat at the cap.  _enforce_matter_cap below keeps the stores themselves under it.
+		if ResearchTree.resources.has("energy"):
+			ResearchTree.resources["energy"] = clampf(float(ResearchTree.resources["energy"]),
+				0.0, float(_cached_storage_caps.get("energy", 0.0)))
 		# Evolve population on the same game-day clock.
 		var pop_before: float = float(stats.get("current_population", 0))
 		_update_population(delta_days)
 		_consume_food(delta_days)        # grow first, then feed the result
+		_enforce_matter_cap()            # after the larder has been eaten from
 		var pop_after: float = float(stats.get("current_population", 0))
 		# Births = replacement (deaths ≈ population ÷ life expectancy) + net growth.
 		var life_exp: float = _life_expectancy()
@@ -3069,6 +3129,7 @@ func _process(delta: float) -> void:
 			# What a standing Supply Run can be told to carry moves as the worlds dig and spend.
 			sidebar.automation_panel.set_launch_stock(_build_launch_stock())
 			sidebar.automation_panel.set_launch_closures(launch_closures(false))
+			sidebar.automation_panel.set_build_closures(build_closures())
 		_build_ui_dirty = false
 
 ## The calendar as a real number: the integer year plus how far into it the date is.
@@ -3807,7 +3868,7 @@ func _get_planet_storage_cap(planet_name: String) -> Dictionary:
 	var cap: Dictionary = _PLANET_BASE_STORAGE.duplicate() \
 		if _has_base_storage(planet_name) \
 		else {"minerals": 0.0, "energy": 0.0}
-	_add_storage_of(cap, _planet_tally(planet_name))
+	_add_storage_of(cap, _planet_tally(planet_name), planet_name)
 	return cap
 
 ## Add one world's storage buildings into `caps`, working per building KIND rather than per
@@ -3820,12 +3881,18 @@ func _get_planet_storage_cap(planet_name: String) -> Dictionary:
 ##
 ## The main sweep had already learned this (see the tally in _recompute_production_cache); this
 ## function had not, and it walks the same rosters.
-func _add_storage_of(caps: Dictionary, tally: Dictionary) -> void:
+##
+## Switched-on copies only, the rule every other capacity follows.  Counted standing, a depot
+## idled with the Active slider shed its upkeep and kept its capacity, so idling every store
+## was free.
+func _add_storage_of(caps: Dictionary, tally: Dictionary, planet_name: String) -> void:
+	var act_map: Dictionary = active_buildings.get(planet_name, {})
 	for b_name: String in tally:
 		var stor: Dictionary = (_bdef_cache.get(b_name, {}) as Dictionary).get("storage", {})
 		if stor.is_empty():
 			continue
-		var n: float = float(int(tally[b_name]))
+		var standing: int = int(tally[b_name])
+		var n: float = float(clampi(int(act_map.get(b_name, standing)), 0, standing))
 		for resource: String in stor:
 			if caps.has(resource):
 				caps[resource] += float(stor[resource]) * n
@@ -3847,7 +3914,7 @@ func _compute_storage_caps(counts: Dictionary = {}) -> Dictionary:
 	# Storage buildings on every planet with construction activity.
 	for planet_name: String in planet_buildings:
 		_add_storage_of(caps, counts[planet_name] if counts.has(planet_name) \
-			else _planet_tally(planet_name))
+			else _planet_tally(planet_name), planet_name)
 	return caps
 
 ## Everything one world contributes to the production sums, as a function of its own roster,
@@ -3895,6 +3962,9 @@ func _planet_contribution(planet_name: String, solar_factor: float,
 	var upkeep: float = 0.0
 	var fuel: Dictionary = {}          # fuel → g/game-day
 	var plants: Dictionary = {}        # building → {"energy", "fuel"}
+	# building → {"farm", "hab", "ranch"}: the part of the three sums above that a structure with
+	# a "consumption" block gives, which only counts for the share of its inputs that is met.
+	var gated: Dictionary = {}
 	# Tally the roster ONCE, then work per building TYPE.  A world holds thousands of
 	# structures but only tens of kinds, so every per-building dictionary lookup below
 	# happens once per kind instead of once per instance.
@@ -3967,6 +4037,11 @@ func _planet_contribution(planet_name: String, solar_factor: float,
 		for f: String in burn:
 			fuel[f] = float(fuel.get(f, 0.0)) + float(burn[f]) * n
 		plants[b_name] = {"energy": e, "fuel": burn}
+		var g_farm: float = float(bdef.get("farm_capacity", 0.0)) * n
+		var g_hab: float = float(bdef.get("habitat", 0.0)) * n
+		var g_ranch: float = float(bdef.get("ranch_capacity", 0.0)) * n
+		if g_farm > 0.0 or g_hab > 0.0 or g_ranch > 0.0:
+			gated[b_name] = {"farm": g_farm, "hab": g_hab, "ranch": g_ranch}
 		if co2f > 0.0:
 			var cf: Dictionary = st["co2_fuel"]
 			cf[b_name] = float(cf.get(b_name, 0.0)) + e * co2f
@@ -3978,6 +4053,7 @@ func _planet_contribution(planet_name: String, solar_factor: float,
 		"compute": compute, "minerals": minerals, "energy": energy, "radiator": radiator,
 		"beam_send": beam_send, "beam_recv": beam_recv, "upkeep": upkeep,
 		"detection": detection, "nuclear": nuclear, "fuel": fuel, "plants": plants,
+		"gated": gated,
 	}
 
 
@@ -4060,6 +4136,7 @@ func _recompute_production_cache() -> void:
 	var built_ranch: Dictionary = {}
 	var fuel_demand: Dictionary = {}   # planet → { fuel → g/game-day }
 	var plants: Dictionary = {}        # planet → { building → {"energy", "fuel"} }
+	var gated: Dictionary = {}         # planet → { building → {"farm", "hab", "ranch"} }
 	var pstats: Dictionary = {}        # planet → per-world sums the per-frame passes need
 	var detection: float = 0.0         # civilisation-wide signature-detection power
 	var nuclear: float = 0.0           # civilisation-wide reactor capacity, in level-1 equivalents
@@ -4097,6 +4174,8 @@ func _recompute_production_cache() -> void:
 			fuel_demand[planet_name] = rec["fuel"]
 		if not (rec["plants"] as Dictionary).is_empty():
 			plants[planet_name] = rec["plants"]
+		if not (rec.get("gated", {}) as Dictionary).is_empty():
+			gated[planet_name] = rec["gated"]
 	# Worlds that have stopped existing — engulfed by the growing Sun, or replaced wholesale by
 	# a loaded save — keep nothing here.  Checked by count, since the common rebuild adds and
 	# removes nothing at all.
@@ -4117,6 +4196,7 @@ func _recompute_production_cache() -> void:
 	_cached_planet_built_ranch = built_ranch
 	_cached_planet_fuel = fuel_demand
 	_cached_planet_plants = plants
+	_cached_planet_gated = gated
 	# Re-derive the live fuel-burning output from the last known supply ratios (a plant with no
 	# recorded ratio yet is assumed fed, so a roster change never blanks the grid for a frame).
 	var live: float = 0.0
@@ -5460,6 +5540,7 @@ func _run_star_lifters(delta_days: float) -> void:
 	# put in.
 	var lifted_kg: float = taken * StarModel.SUN_MASS_KG
 	_add_stockpile("H2", lifted_kg * 1000.0, "sun")
+	_note_dug("sun", "H2", lifted_kg * 1000.0)   # new matter, like a mine's, for the Matter cap
 	_announce_star_lifting(before)
 
 
@@ -5767,6 +5848,7 @@ func _on_years_advanced_fast(_years_advanced: int) -> void:
 ## capacity, and the Production tab reads it from _last_mc_state.
 func _process_production(delta_days: float) -> void:
 	var panel_open: bool = production_panel.is_visible_in_tree()   # gate per-frame UI churn on visibility (it's a tab now)
+	var lines_energy_wd: float = 0.0   # what the lines took from the reserve, for net_energy_w
 
 	# ── Per-planet Manufacturing Capacity (MC) ────────────────────────────────
 	# Each job demands "work" per day (≈ its material throughput).  A world's capacity
@@ -5796,13 +5878,13 @@ func _process_production(delta_days: float) -> void:
 	# each unit needs, so a heavily-automated economy decouples manufacturing from
 	# population — a shrinking species can still grow its industry past the pop peak.
 	var staffing: float = _mc_staffing()
+	# The worlds whose floor the labour bill pays for (_mc_staffing): every world with a roster.
+	# A line anywhere else has no capacity at all.  Every world named by a job used to get
+	# BASE_MC of its own, which nobody staffed — a line on Luna ran on a free second floor drawing
+	# Earth's stores, and one on an unsettled Mercury smelted with no one there.
 	var capacity_planets: Dictionary = {}
 	for p: String in _cached_planet_built_mc:
 		capacity_planets[p] = true
-	# demand is keyed "planet|pool"; the world is the part before the bar.  A job on a world with
-	# no roster at all still has BASE_MC to run on.
-	for dk: String in demand:
-		capacity_planets[dk.get_slice("|", 0)] = true
 
 	# Per-planet throttle factor (computed once, reused for every job on that world).
 	# Each world has THREE independent pools — factory, arable, pasture — and a job is only
@@ -5891,10 +5973,13 @@ func _process_production(delta_days: float) -> void:
 
 		for key: String in inputs:
 			_deduct_stockpile(key, float(inputs[key]) * rate * run_days, planet)
+			if key == "energy":
+				lines_energy_wd += float(inputs[key]) * rate * run_days
 		var outputs: Dictionary = recipe.get("outputs", {})
 		for key: String in outputs:
 			_add_stockpile(key, float(outputs[key]) * rate * run_days, planet)
 
+	_lines_energy_rate_w = lines_energy_wd / delta_days if delta_days > 0.0 else 0.0
 	if panel_open:
 		production_panel.set_mc_state(_last_mc_state)
 
@@ -5910,12 +5995,43 @@ const RECIPE_POOL: Dictionary = {"agriculture": "farm", "livestock": "ranch"}
 func _recipe_pool(recipe: Dictionary) -> String:
 	return str(RECIPE_POOL.get(str(recipe.get("category", "")), "mc"))
 
+## Whether a production line on `world` has any capacity to run on: a world with a roster, whose
+## factory floor the one workforce staffs (_mc_staffing counts BASE_MC for exactly these).  The
+## Production tab asks before it offers to add a line, so it never offers one Game would leave
+## idle.  A moon or an unsettled world becomes one with its first structure.
+func production_site(world: String) -> bool:
+	if world == "" or _world_gone(world):
+		return false
+	if _prod_dirty:
+		_recompute_production_cache()
+	return _cached_planet_built_mc.has(world)
+
 ## Built capacity of one pool on one world, before automation and staffing.
+##
+## Arable and pasture count only the share of a powered farm's inputs that is being met.  Every
+## switched-on Climate-Controlled Farm used to count in full with no CO₂, NH₃ or power to run it,
+## while the build panel reported it as not running.
 func _pool_built(pool: String, planet: String) -> float:
 	match pool:
-		"farm":  return float(_cached_planet_built_farm.get(planet, 0.0))
-		"ranch": return float(_cached_planet_built_ranch.get(planet, 0.0))
+		"farm":  return maxf(0.0, float(_cached_planet_built_farm.get(planet, 0.0))
+			- _supply_shortfall("farm", planet))
+		"ranch": return maxf(0.0, float(_cached_planet_built_ranch.get(planet, 0.0))
+			- _supply_shortfall("ranch", planet))
 		_:       return BASE_MC + float(_cached_planet_built_mc.get(planet, 0.0))
+
+## How much of a world's farm, habitat or ranch capacity (`part`) stands idle for want of inputs:
+## each input-drawing structure's share times the share of its inputs NOT being met this frame
+## (the same _fuel_factor the build panel's Active bar shows).  A few kinds a world at most.
+func _supply_shortfall(part: String, planet: String) -> float:
+	var g: Dictionary = _cached_planet_gated.get(planet, {})
+	if g.is_empty():
+		return 0.0
+	var pfac: Dictionary = _fuel_factor.get(planet, {})
+	var off: float = 0.0
+	for b_name: String in g:
+		off += float((g[b_name] as Dictionary).get(part, 0.0)) \
+			* (1.0 - clampf(float(pfac.get(b_name, 1.0)), 0.0, 1.0))
+	return off
 
 ## Manufacturing "work" one batch of a recipe demands per unit rate — its material
 ## throughput (sum of inputs except the energy/science it also draws from global pools),
@@ -5973,6 +6089,9 @@ func _planet_mc_capacity(planet: String) -> float:
 
 func _on_automation_changed(rules: Array) -> void:
 	_automation_rules = rules
+	# Said at once, not on the next UI pass, which does not run while the game is paused.
+	if sidebar and sidebar.automation_panel:
+		sidebar.automation_panel.set_build_closures(build_closures())
 
 ## Toggle autonomous von Neumann colonisation.  Turning it ON kicks off seeding on the next tick;
 ## turning it OFF stops new seeds but can't recall a swarm already replicating in the void.
@@ -6384,7 +6503,8 @@ func _deduct_stockpile(key: String, amount: float, planet: String) -> void:
 	var had: float = float(inv.get(key, 0.0))
 	var removed: float = minf(amount, had)   # mirror what ACTUALLY left, not what was asked for
 	inv[key] = had - removed
-	_mirror_matter(-removed)
+	if _is_solar_store(planet):
+		_mirror_matter(-removed)
 
 ## Apply the Inventory tab's standing storage limits: discard whatever is over the line on
 ## every world that has one.  Runs after extraction and manufacturing have both deposited, so
@@ -6473,7 +6593,8 @@ func _add_stockpile(key: String, amount: float, planet: String) -> void:
 		return
 	var inv: Dictionary = _planet_inv(planet)
 	inv[key] = float(inv.get(key, 0.0)) + amount
-	_mirror_matter(amount)
+	if _is_solar_store(planet):
+		_mirror_matter(amount)
 
 ## Keep the Matter pool in step with the compound inventories it aggregates.  Every gram that
 ## enters or leaves a world's stockpile moves it, so building, crafting, burning fuel, and
@@ -6485,6 +6606,99 @@ func _mirror_matter(delta: float) -> void:
 		return
 	ResearchTree.resources["minerals"] = maxf(
 		0.0, float(ResearchTree.resources.get("minerals", 0.0)) + delta)
+
+## Whether a body's stores are part of the Matter pool: the solar system's, a moon's being its
+## planet's.  An interstellar colony's are not — they are the colony's own until shipped, the
+## rule _player_item_count already keeps — and the cap they would be weighed against is the
+## solar system's storage alone.  Counted in, a late run's colonies stockpiling on their own
+## would fill the pool past any cap, and Sol's mines would never be let dig again.
+func _is_solar_store(body: String) -> bool:
+	return PLANET_TYPES.has(_inv_key(body))
+
+## What the solar system's stores hold, in grams: the sum the Matter pool mirrors.  A full walk of
+## a dozen inventories, so it is for a load (which takes the pool from the stores, not from the
+## save) and for the frames the pool says are over the cap, never for every frame.
+func _solar_matter_total() -> float:
+	var t: float = 0.0
+	for body: String in PLANET_TYPES:
+		var inv: Dictionary = compound_inventory.get(body, {})
+		for c: String in inv:
+			t += maxf(0.0, float(inv[c]))
+	return t
+
+## What the mines, condensers, disassemblers and star lifters brought in this frame: store key →
+## compound → grams.  New matter, which _enforce_matter_cap takes back out of when the stores are
+## over the cap.  Cleared at the top of every frame's economy.
+var _frame_dug: Dictionary = {}
+var _frame_pool0: float = 0.0   # the Matter pool as the frame began
+
+func _note_dug(body: String, compound: String, grams: float) -> void:
+	if grams <= 0.0 or not _is_solar_store(body):   # only the pool's stores are under its cap
+		return
+	var key: String = _inv_key(body)
+	var m: Dictionary = _frame_dug.get(key, {})
+	m[compound] = float(m.get(compound, 0.0)) + grams
+	_frame_dug[key] = m
+
+## Make the Matter cap a cap on what the stores take in, not on the readout.
+##
+## Everything the frame dug was put in the stores at once, so the plants could burn this frame's
+## coal and the lines work this frame's ore.  Whatever of it still sits there over the cap once
+## the frame has been spent and eaten is lost — the wiki's "anything above the cap is lost" — in
+## proportion across what was dug.  Nothing held before the frame is touched, however far over
+## the cap it stands: a full store stops the digging, and nothing else.
+##
+## A frame that began under the cap and ended over it filled part-way through, and only what came
+## in after that is over.  Taking the whole excess from the rock, as if the frame had begun full,
+## would let a year-long frame keep less rock than a run of day-long ones that filled by spring.
+## So what came in is taken as arriving evenly through the frame, and only what the days after the
+## store filled would have dropped is dropped.
+##
+## Production output is not cut, nor is arriving cargo.  Every recipe but a farm's makes less mass
+## than it uses, so it can only make room.  A farm's harvest does add mass, and is still kept:
+## a full store of rock is not a reason to burn the grain, and taking it back made the larder
+## depend on the frame — a run of short frames, full by spring, lost most of each year's surplus
+## that one year-long frame kept.  A hold arriving was loaded from stores already counted, or
+## bought.  Both count toward the total, so they displace the mines instead, and a store kept
+## over the cap by its harvest shows it.
+func _enforce_matter_cap() -> void:
+	if not _frame_dug.is_empty():
+		var cap: float = float(_cached_storage_caps.get("minerals", 0.0))
+		var pool: float = float(ResearchTree.resources.get("minerals", 0.0))
+		var over: float = pool - cap
+		if over > 0.0:
+			var held: Dictionary = _frame_dug_held()
+			var dug_left: float = 0.0
+			for key: String in held:
+				for c: String in (held[key] as Dictionary):
+					dug_left += float(held[key][c])
+			var came: float = pool - _frame_pool0   # the frame's net addition to the stores
+			var off: float = minf(dug_left, over)
+			if _frame_pool0 < cap and came > over:
+				# Full (came − over)/came of the way through; each day after it, the day's dig
+				# went, up to what the stores were still gaining.
+				off = minf(dug_left, came) * over / came
+			if dug_left > 0.0 and off > 0.0:
+				var share: float = minf(1.0, off / dug_left)
+				for key: String in held:
+					for c: String in (held[key] as Dictionary):
+						_deduct_stockpile(c, float(held[key][c]) * share, key)
+	_frame_dug.clear()
+
+## What of this frame's digging is still in the stores — some of it has been burned or used since:
+## store key → compound → grams.
+func _frame_dug_held() -> Dictionary:
+	var left: Dictionary = {}
+	for key: String in _frame_dug:
+		var inv: Dictionary = compound_inventory.get(key, {})
+		var m: Dictionary = _frame_dug[key]
+		var lm: Dictionary = {}
+		for c: String in m:
+			var g: float = minf(float(m[c]), maxf(0.0, float(inv.get(c, 0.0))))
+			if g > 0.0:
+				lm[c] = g
+		left[key] = lm
+	return left
 
 ## What a colony ship sets down: [building, how many, what stands in for it where it cannot
 ## stand].  A gas giant has no ground for a mine, a reactor's pad or a dome, so there the
@@ -6568,20 +6782,15 @@ func _accumulate_compounds(delta_days: float) -> void:
 		var atmo_rate: float = float(st["atmo"])
 		if mine_rate <= 0.0 and atmo_rate <= 0.0:
 			continue
-		# Mines split their yield across the CRUST.  That mass is already counted in the Matter
-		# pool via production.minerals, so it is written straight to the inventory — mirroring
-		# it as well would count every gram mined twice.
+		# Mines split their yield across the CRUST, and what lands is mirrored into the Matter pool
+		# here, gram for gram.  It used to be put in by _process as production.minerals, with the
+		# crust's shortfall taken back out; but this now runs before that figure is worked out
+		# (the plants have to be able to burn this frame's coal), and two grid ratios a frame
+		# apart would have let the pool drift from the stores in every brownout.
 		if mine_rate > 0.0:
-			var want: float = mine_rate * minerals_mult * delta_days
-			var got: float = _extract_layer(planet_name, _layer_remaining(planet_name, "crust"),
-				want, false, "crust")
-			# What the crust could not supply was never dug, but production.minerals put it in
-			# the Matter pool all the same.  It comes back out, so a mined-out world stops adding
-			# to the pool.
-			if got < want:
-				_mirror_matter(got - want)
-		# Condensers split theirs across the ATMOSPHERE.  They have no production.minerals line,
-		# so nothing else accounts for their yield — it is mirrored into the Matter total here.
+			_extract_layer(planet_name, _layer_remaining(planet_name, "crust"),
+				mine_rate * minerals_mult * delta_days, true, "crust")
+		# Condensers split theirs across the ATMOSPHERE, mirrored the same way.
 		if atmo_rate > 0.0:
 			_extract_layer(planet_name, _layer_remaining(planet_name, "atmosphere"),
 				atmo_rate * minerals_mult * delta_days, true, "atmosphere")
@@ -6670,6 +6879,7 @@ func _extract_layer(planet_name: String, layer: Dictionary, mass: float, mirror:
 		# left is a fact about the world rather than about what its owner happens to be
 		# holding at the time.
 		_record_removed(planet_name, layer_name, compound, g)
+		_note_dug(planet_name, compound, g)
 	if mirror:
 		_mirror_matter(taken)
 	return taken
@@ -6941,60 +7151,81 @@ func disassembly_state(body: String) -> Dictionary:
 ## kilogram than lifting the same mass off Sol (see disassembly.gd).  Short of energy, the tick
 ## takes proportionally less rather than refusing — a half-powered operation runs slowly.
 func _run_disassembly(delta_days: float) -> void:
+	_disasm_rate_w = 0.0
 	if delta_days <= 0.0 or _cached_planet_stats.is_empty():
 		return
 	for body: String in _cached_planet_stats:
 		if _disassembled.has(body) or _engulfed_planets.has(body):
 			continue
+		# Not a moon, even one an older save built a Disassembler on.  The bill is the body's
+		# binding energy, from its mass in PlanetData, which has no moons — so a moon was taken
+		# apart for nothing — and every moon shares one generic crust far heavier than most of
+		# them, so Deimos gave up some seven thousand times its own mass.  _fits_body refuses
+		# the building there now; this keeps a standing one from digging.
+		if _is_moon(body):
+			continue
 		var rate: float = float((_cached_planet_stats[body] as Dictionary).get("disasm", 0.0))
 		if rate <= 0.0:
-			continue
-		var layer: String = _next_layer(body)
-		if layer == "":
-			_finish_disassembly(body)
 			continue
 		var pd: Dictionary = PlanetData.PLANETS.get(body, {})
 		var per_gram_j: float = DisassemblyData.binding_j_per_gram(
 			float(pd.get("mass_kg", 0.0)), float(pd.get("radius_km", 0.0)))
-		# Never take more than the layer holds: the rest waits for the next tick, which will
-		# find the layer empty and move inward.  Capped BEFORE the bill is worked out, so only
-		# what is taken is paid for — charged for the full rate, the last scrap of every layer
-		# cost as much as a full tick, which in fast mode emptied the reserve at each layer.
-		var remaining: Dictionary = _layer_remaining(body, layer)
-		var left: float = 0.0
-		for compound: String in remaining:
-			left += float(remaining[compound])
-		var take: float = minf(rate * delta_days, left)
-		if take <= 0.0:
-			continue
-		# The reserve is held in watt-days, the same unit _run_star_lifters spends from, so the
-		# joules the physics is stated in have to be converted before they can be paid.
-		if per_gram_j > 0.0:
-			var need_wd: float = take * per_gram_j / DAY_SECONDS
-			var have_wd: float = maxf(float(ResearchTree.resources.get("energy", 0.0)), 0.0)
-			var spend_wd: float = minf(need_wd, have_wd)
-			if spend_wd <= 0.0:
-				continue
-			if spend_wd < need_wd:
-				take *= spend_wd / need_wd
-			ResearchTree.resources["energy"] = have_wd - spend_wd
-		# Split by what the layer is actually made of.  Not through _extraction_split: an
-		# excavation that lifts the whole layer has nothing to prioritise, and the player's
-		# mining allocation is about which seams to work.
-		var inv: Dictionary = _planet_inv(body)
-		for compound: String in remaining:
-			var share: float = float(remaining[compound]) / left
-			var g: float = take * share
-			inv[compound] = float(inv.get(compound, 0.0)) + g
-			_record_removed(body, layer, compound, g)
-		_mirror_matter(take)
-		# The ground being lifted has people standing on it.
-		if float(world_pop.get(body, 0.0)) > 0.0:
-			grant_achievement("pulling_up_ladder")
-		# Capacity follows mass, so the world holds fewer people as it goes and the population
-		# loop sheds them down to it.  Nothing else has to kill anybody.
-		_pop_cap_mult_cache = -1.0
-		_sync_disassembly_visual(body)
+		# Layer by layer through the frame's days.  One layer a frame, a frame that emptied a layer
+		# stopped there and the rest of its days went for nothing: Mercury's 8 t of exosphere
+		# cost a day at 1× and a whole year at 10 000×, half of a two-year run.
+		var days_left: float = delta_days
+		var took_any: bool = false
+		for _guard in range(DisassemblyData.LAYER_ORDER.size() + 1):
+			var layer: String = _next_layer(body)
+			if layer == "" or days_left <= 0.0:
+				break
+			# Never take more than the layer holds.  Capped BEFORE the bill is worked out, so only
+			# what is taken is paid for — charged for the full rate, the last scrap of every layer
+			# cost as much as a full tick, which in fast mode emptied the reserve at each layer.
+			var remaining: Dictionary = _layer_remaining(body, layer)
+			var left: float = 0.0
+			for compound: String in remaining:
+				left += float(remaining[compound])
+			var take: float = minf(rate * days_left, left)
+			if take <= 0.0:
+				break
+			var short_of_power: bool = false
+			# The reserve is held in watt-days, the same unit _run_star_lifters spends from, so the
+			# joules the physics is stated in have to be converted before they can be paid.
+			if per_gram_j > 0.0:
+				var need_wd: float = take * per_gram_j / DAY_SECONDS
+				var have_wd: float = maxf(float(ResearchTree.resources.get("energy", 0.0)), 0.0)
+				var spend_wd: float = minf(need_wd, have_wd)
+				if spend_wd <= 0.0:
+					break
+				if spend_wd < need_wd:
+					take *= spend_wd / need_wd
+					short_of_power = true
+				ResearchTree.resources["energy"] = have_wd - spend_wd
+				_disasm_rate_w += spend_wd / delta_days
+			# Split by what the layer is actually made of.  Not through _extraction_split: an
+			# excavation that lifts the whole layer has nothing to prioritise, and the player's
+			# mining allocation is about which seams to work.
+			var inv: Dictionary = _planet_inv(body)
+			for compound: String in remaining:
+				var share: float = float(remaining[compound]) / left
+				var g: float = take * share
+				inv[compound] = float(inv.get(compound, 0.0)) + g
+				_record_removed(body, layer, compound, g)
+				_note_dug(body, compound, g)
+			_mirror_matter(take)
+			took_any = true
+			if short_of_power or take < left:
+				break   # the power ran out, or the frame's days did, inside this layer
+			days_left -= take / rate
+		if took_any:
+			# The ground being lifted has people standing on it.
+			if float(world_pop.get(body, 0.0)) > 0.0:
+				grant_achievement("pulling_up_ladder")
+			# Capacity follows mass, so the world holds fewer people as it goes and the population
+			# loop sheds them down to it.  Nothing else has to kill anybody.
+			_pop_cap_mult_cache = -1.0
+			_sync_disassembly_visual(body)
 		if _next_layer(body) == "":
 			_finish_disassembly(body)
 
@@ -7134,6 +7365,11 @@ func _consume_fuel(delta_days: float) -> void:
 		# together, while a plant burning a different fuel is untouched.
 		var ratio: Dictionary = {}
 		for fuel: String in demand:
+			# The energy reserve is not drawn here.  This runs before the frame's generation is
+			# credited, so drawing it now paid the habitats out of the last frame's leftovers;
+			# _draw_life_support takes it once the frame's own generation is in.
+			if fuel in GLOBAL_POOLS:
+				continue
 			var need: float = float(demand[fuel]) * delta_days
 			ratio[fuel] = 1.0 if need <= 0.0 \
 				else clampf(_get_stockpile(fuel, planet_name) / need, 0.0, 1.0)
@@ -7141,6 +7377,8 @@ func _consume_fuel(delta_days: float) -> void:
 			if burned > 0.0:
 				_deduct_stockpile(fuel, burned, planet_name)
 		# A plant runs at the share of its scarcest input — one fuel short throttles only it.
+		# A draw on the reserve counts as met until _draw_life_support settles it; nothing that
+		# generates power draws on the reserve, so the energy summed below is final here.
 		var pfac: Dictionary = {}
 		for b_name: String in _cached_planet_plants.get(planet_name, {}):
 			var rec: Dictionary = _cached_planet_plants[planet_name][b_name]
@@ -7155,6 +7393,61 @@ func _consume_fuel(delta_days: float) -> void:
 	_fuel_factor = factors
 	_live_fossil_energy = live
 	_off_world_energy = _off_world_base_energy + off_live
+
+## What the structures with a "consumption" draw on the energy reserve — habitats, domes,
+## Hydroponics Bays, Climate-Controlled Farms — took this frame, in watts averaged over it.  The
+## top bar takes it off net generation (net_energy_w), as the wiki's "habitat draws come off
+## generation first" says; left out, the bar promised more than the reserve ever got.
+var _life_support_rate_w: float = 0.0
+
+## Take this frame's draws on the global pools (in practice the energy reserve), after the frame's
+## generation has been credited, and settle the supply share of everything that makes them.
+##
+## One ratio per pool across EVERY world, where _consume_fuel's ratios are per world: the reserve
+## is one civilisation-wide store, so everything drawing on it is cut back together.  Walked world
+## by world, the first world in the list took its whole draw and the last one took what was left.
+func _draw_life_support(delta_days: float) -> void:
+	_life_support_rate_w = 0.0
+	if delta_days <= 0.0 or _cached_planet_fuel.is_empty():
+		return
+	var want: Dictionary = {}          # pool → what every world together asks of it this frame
+	for planet_name: String in _cached_planet_fuel:
+		var demand: Dictionary = _cached_planet_fuel[planet_name]
+		for fuel: String in demand:
+			if fuel in GLOBAL_POOLS:
+				want[fuel] = float(want.get(fuel, 0.0)) + float(demand[fuel]) * delta_days
+	if want.is_empty():
+		return
+	var ratio: Dictionary = {}
+	for pool: String in want:
+		var need: float = float(want[pool])
+		var r: float = 1.0 if need <= 0.0 \
+			else clampf(_get_stockpile(pool, HOME_WORLD) / need, 0.0, 1.0)
+		ratio[pool] = r
+		var drawn: float = need * r
+		if drawn > 0.0:
+			_deduct_stockpile(pool, drawn, HOME_WORLD)
+		if pool == "energy":
+			_life_support_rate_w = drawn / delta_days
+	for planet_name: String in _cached_planet_plants:
+		var pfac: Dictionary = _fuel_factor.get(planet_name, {})
+		for b_name: String in _cached_planet_plants[planet_name]:
+			for fuel: String in ((_cached_planet_plants[planet_name][b_name] as Dictionary)["fuel"] as Dictionary):
+				if ratio.has(fuel):
+					pfac[b_name] = minf(float(pfac.get(b_name, 1.0)), float(ratio[fuel]))
+		_fuel_factor[planet_name] = pfac
+
+## What the production lines' "energy" inputs took from the reserve this frame, in watts.
+var _lines_energy_rate_w: float = 0.0
+
+## Net generation as the reserve actually sees it, in watts: production.energy (generation after the
+## link, the heat limit and upkeep) less everything that drew on the reserve this frame —
+## life support, the production lines, the star lifters, the core mixers and the disassemblers.
+## What the top bar shows, so it is what the reserve gains while it is neither full nor empty.
+## Builds and launches are left out: they are single payments, not rates.
+func net_energy_w() -> float:
+	return float(_get_total_production().get("energy", 0.0)) - _life_support_rate_w \
+		- _lines_energy_rate_w - _star_lift_rate_w - _husbandry_rate_w - _disasm_rate_w
 
 func _accumulate_emissions(delta_days: float) -> void:
 	# Per-planet emission rate (grams/game-day) from combustion plants.
@@ -7329,8 +7622,11 @@ func get_planet_data(planet_name: String) -> Dictionary:
 	var flops_per_person: float = evolution_ui.get_unlocked_compute_per_individual() \
 		if evolution_ui else 1.0e17
 	# A brownout curtails the minds and the machines alike, as it does the global figure in
-	# _combine_production.
-	d["compute"] = (d["compute"] + float(d["population"]) * flops_per_person) * _grid_ratio
+	# _combine_production — and policy lifts the minds as it does the machines there.  The
+	# people's share went without it, so the Info tab read a quarter under the top bar on a world
+	# that was the whole civilisation.
+	d["compute"] = (d["compute"] + float(d["population"]) * flops_per_person \
+		* _policy_compute_mult()) * _grid_ratio
 
 	var buildings_list: Array = []
 	for b_name in counts:
@@ -7428,7 +7724,6 @@ func _build_cost_stockpiles() -> Dictionary:
 
 func _get_catalog_for_display() -> Array:
 	var has_colony: bool   = _is_body_buildable(current_planet)
-	var planet_type: String = PLANET_TYPES.get(current_planet, "rocky")   # moons → rocky
 	var built: Array = planet_buildings.get(current_planet, [])
 	# Tally once instead of rescanning the roster per catalogue entry.  With single-building
 	# scale a world holds thousands of structures, and the old nested scan was O(built × catalogue)
@@ -7448,9 +7743,10 @@ func _get_catalog_for_display() -> Array:
 		if not buildable and cnt == 0 and (bool(b.get("retired", false)) or current_planet != "earth"):
 			continue
 		# Buildings incompatible with this planet type are hidden entirely —
-		# not grayed out.  There is no point advertising a Mine on a gas giant.
-		var allowed: Array = b.get("allowed_types", [])
-		if not allowed.is_empty() and planet_type not in allowed:
+		# not grayed out.  There is no point advertising a Mine on a gas giant.  Through
+		# _fits_body, the rule try_build applies, so nothing is offered that it would refuse
+		# (a Disassembler on a moon).
+		if not _fits_body(b, current_planet):
 			continue
 		var entry: Dictionary = b.duplicate()
 		var req: String = _unmet_requirement(b)
@@ -7557,7 +7853,14 @@ func select_planet(planet_name: String) -> void:
 ## Whether a building can stand on this kind of body (its "allowed_types").  The build panel
 ## hides what can't, but automation rules call try_build directly, so the rule is enforced here
 ## too — otherwise a standing order could raise a coal plant in a belt.
+##
+## A structure that takes its body apart does not fit a moon.  The bill is the body's binding
+## energy, from its mass, and PlanetData has no moons, so a moon came apart for nothing; and every
+## moon shares one generic crust of about 1e25 g, so tiny Deimos gave up some seven thousand times
+## its own mass.  Until moons carry their own masses there is nothing honest to charge.
 func _fits_body(building: Dictionary, planet_name: String) -> bool:
+	if _is_moon(planet_name) and float(building.get("disassembly_rate", 0.0)) > 0.0:
+		return false
 	var allowed: Array = building.get("allowed_types", [])
 	return allowed.is_empty() or allowed.has(str(PLANET_TYPES.get(planet_name, "rocky")))   # moons → rocky
 
@@ -8049,6 +8352,30 @@ func _research_title(id: String) -> String:
 	var node: ResearchNode = ResearchTree.get_research_node(id)
 	return node.display_name if node != null else id.replace("_", " ").capitalize()
 
+## { "world|building" → why it is closed for now } for every standing build rule that try_build
+## would refuse today for a reason the game can lift — a world not yet settled, research not yet
+## done — so the automation panel can say why the rule is not firing (its own _rule_refusal
+## covers what can never fire).  A handful of rules; nothing walks a roster.
+func build_closures() -> Dictionary:
+	var out: Dictionary = {}
+	for r: Variant in _automation_rules:
+		if not (r is Dictionary) or str((r as Dictionary).get("type", "")) != "build":
+			continue
+		var rule: Dictionary = r
+		var planet: String = str(rule.get("planet", ""))
+		var bname: String = str(rule.get("building", ""))
+		var why: String = ""
+		if not _is_body_buildable(planet):
+			why = "nothing can be built on %s until it is settled" % _body_display_name(planet) \
+				if not _world_gone(planet) else "%s is gone" % _body_display_name(planet)
+		else:
+			var req: String = _unmet_requirement(_find_building_def(bname))
+			if req != "":
+				why = "needs %s" % _research_title(req)
+		if why != "":
+			out[planet + "|" + bname] = why
+	return out
+
 ## { mission name → { target id → why it is closed } } for every target each mission's kind rules
 ## allow, listing only the closed ones (see _launch_closed).  `count_flights` false leaves out a
 ## Colony Ship already on its way, for the automation panel's rules.
@@ -8287,11 +8614,18 @@ func _on_launch_requested(params: Dictionary) -> void:
 ## Best (lowest) launch cost & duration multipliers a planet's infrastructure
 ## grants (e.g. a Space Elevator).  Returns {"cost": float, "duration": float};
 ## {1.0, 1.0} when the planet has no launch-modifying building.
+##
+## Only a switched-on one counts.  Every standing copy did, so an elevator idled to save its
+## upkeep went on cutting every launch's bill.  Per kind off the tally, not per structure.
 func _planet_launch_mods(planet_name: String) -> Dictionary:
 	var cost_mult: float = 1.0
 	var dur_mult:  float = 1.0
-	for b_name: String in planet_buildings.get(planet_name, []):
+	for b_name: String in _planet_tally(planet_name):
 		var bdef: Dictionary = _bdef_cache.get(b_name, {})
+		if not (bdef.has("launch_cost_mult") or bdef.has("launch_duration_mult")):
+			continue
+		if active_count(planet_name, b_name) <= 0:
+			continue
 		if bdef.has("launch_cost_mult"):
 			cost_mult = minf(cost_mult, float(bdef["launch_cost_mult"]))
 		if bdef.has("launch_duration_mult"):
@@ -8416,6 +8750,7 @@ func refresh_automation_panel() -> void:
 	sidebar.automation_panel.set_body_kinds(body_kinds())
 	sidebar.automation_panel.set_launch_stock(_build_launch_stock())
 	sidebar.automation_panel.set_launch_closures(launch_closures(false))
+	sidebar.automation_panel.set_build_closures(build_closures())
 
 # ── Interstellar colonisation ─────────────────────────────────────────────────
 
@@ -14246,6 +14581,10 @@ func load_game(path: String = "") -> bool:
 				if SaveSchema.is_num(saved_inv[compound]):
 					earth_inv[compound] = float(saved_inv[compound])
 			compound_inventory["earth"] = earth_inv
+	# The Matter pool is what the solar system's stores hold, so it is taken from them and not
+	# from the save.  A save from before the cap held the stores carried a pool clamped to the cap
+	# over stores far past it, and one with colonies counted their stockpiles in as well.
+	ResearchTree.resources["minerals"] = _solar_matter_total()
 
 	if data.has("production_jobs") and data["production_jobs"] is Array:
 		_production_jobs = data["production_jobs"].duplicate(true)
@@ -14403,7 +14742,7 @@ func _consume_food(delta_days: float) -> void:
 	# roster and no inventory here, so they grow their own and are never fed from a stockpile —
 	# and they never acquire a famine record either, which is why none has to be cleared. At
 	# fifteen thousand of them, walking the lot to reject all but ten cost as much as the work.
-	for world: String in _home_worlds():
+	for world: String in _system_pop_worlds():
 		var pop: float = float(world_pop.get(world, 0.0))
 		if pop <= 0.0:
 			_famine.erase(world)
@@ -14428,8 +14767,14 @@ func _consume_food(delta_days: float) -> void:
 			_famine.erase(world)
 			continue
 		_famine[world] = unfed
-		# Exponential decay of the hungry fraction — exact at any timescale, like growth.
-		var deaths: float = pop * (1.0 - exp(-STARVATION_RATE * unfed * delta_days / 365.25))
+		# The people the food did not reach die off at STARVATION_RATE, and nobody it did reach:
+		# the hungry share decays exponentially, so a frame's deaths approach that share and never
+		# pass it.  Exact when the food arrives evenly over the frame, so a year of one-day ticks
+		# and a single year-long step lose the same people.  It was pop × (1 − e^(−rate × unfed ×
+		# t)), a hazard on EVERYONE scaled by the shortfall, which over a long enough frame kills
+		# the whole world for any shortfall at all: one 1B× frame at 99.9 % of the need emptied it,
+		# and stepping from 1k× to 10k× turned a 3 % shortfall into a third of the world dead.
+		var deaths: float = pop * unfed * (1.0 - exp(-STARVATION_RATE * delta_days / 365.25))
 		var left: float = floorf(maxf(0.0, pop - deaths))
 		starved += pop - left
 		world_pop[world] = left
@@ -14551,6 +14896,7 @@ func _update_population(delta_days: float) -> void:
 	var dspan: float = 1.0 - dfloor
 	_pop_slice = (_pop_slice + 1) % POP_SLICES
 	var closing: bool = _pop_slice == 0
+	_seat_habitat_worlds()   # before the split, which re-deals when world_pop changes size
 	_ensure_pop_parts(closing)
 	var stale: Array = []
 	# This tick's worklist: every solar-system world, plus ONE SLICE of the colonies.
@@ -14737,18 +15083,27 @@ func _update_hud() -> void:
 	# One box per resource: current amount on top, accumulation underneath (blank when there is
 	# no accumulation — Compute is itself a rate, Heat is instantaneous).
 	_set_res_box("compute", Units.format_si(compute_rate, "FLOP/s"), "")
+	# A full store keeps nothing more the mines dig (_enforce_matter_cap), so the rate under it
+	# is what they lift, not what the stores gain — and the bar says so.
+	var matter_rate: String = "+%s" % Units.format_si(prod.get("minerals", 0.0), "g/day")
+	if float(ResearchTree.resources.get("minerals", 0.0)) >= min_cap and min_cap > 0.0:
+		matter_rate += "  · full"
 	_set_res_box("minerals",
 		"%s / %s" % [Units.format_si(ResearchTree.resources.get("minerals", 0.0), "g"),
 			Units.format_si(min_cap, "g")],
-		"+%s" % Units.format_si(prod.get("minerals", 0.0), "g/day"))
+		matter_rate)
 	# Net of what the star lifters are burning, and say so: an enormous drain with no line item
-	# would just look like the reserve leaking.
+	# would just look like the reserve leaking.  Net, too, of what the habitats, domes and powered
+	# farms draw and of the disassemblers (net_energy_w): the reserve pays both, and left off,
+	# the bar showed a surplus the reserve never saw.
 	var stellar_draw: float = _star_lift_rate_w + _husbandry_rate_w
-	var net_energy: float = float(prod.get("energy", 0.0)) - stellar_draw
+	var net_energy: float = net_energy_w()
 	var energy_rate: String = "%s%s" % ["+" if net_energy >= 0.0 else "−",
 		Units.format_si(absf(net_energy), "W")]
 	if stellar_draw > 0.0:
 		energy_rate += "  · star work %s" % Units.format_si(stellar_draw, "W")
+	if _disasm_rate_w > 0.0:
+		energy_rate += "  · disassembly %s" % Units.format_si(_disasm_rate_w, "W")
 	_set_res_box("energy",
 		"%s / %s" % [Units.format_si(ResearchTree.resources.get("energy", 0.0), "J"),
 			Units.format_si(en_cap, "J")],
@@ -14905,10 +15260,15 @@ func _check_asteroid_impact() -> void:
 # ── Shelters ──────────────────────────────────────────────────────────────────
 
 ## How many people a world's Bunkers can carry through a catastrophe.
+##
+## The switched-on ones: a Bunker idled with the Active slider is not stocked or staffed, and it
+## had shed its upkeep while still sheltering its full complement.
 func _shelter_capacity(planet_name: String) -> float:
 	var cap: float = 0.0
-	for b_name: String in planet_buildings.get(planet_name, []):
-		cap += float((_bdef_cache.get(b_name, {}) as Dictionary).get("shelter", 0.0))
+	for b_name: String in _planet_tally(planet_name):
+		var per: float = float((_bdef_cache.get(b_name, {}) as Dictionary).get("shelter", 0.0))
+		if per > 0.0:
+			cap += per * float(active_count(planet_name, b_name))
 	return cap
 
 ## The structures on a world that fly in orbit rather than stand on it, every level of them: what

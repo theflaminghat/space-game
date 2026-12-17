@@ -80,6 +80,9 @@ var _title_label:    Label        = null
 var _active_planet:  String       = "earth"
 ## planet_lower → { "capacity": work/day, "demand": work/day }, pushed by Game.gd.
 var _mc_state:       Dictionary   = {}
+## Asks Game whether a world has a factory floor for a line to run on (Game.production_site),
+## set by Game when it wires the panel up.  Unset, every world is taken to have one.
+var can_host: Callable = Callable()
 
 # ── Log-scale helpers ────────────────────────────────────────────────────────────
 
@@ -198,6 +201,12 @@ func set_planet(planet: String) -> void:
 func set_mc_state(state: Dictionary) -> void:
 	_mc_state = state
 	_update_mc_label()
+	# A world can gain its first structure, or lose its last, while the tab is open.
+	_refresh_add_button()
+
+## Whether the active body has a factory floor for a line to run on.
+func _site_open() -> bool:
+	return not can_host.is_valid() or bool(can_host.call(_active_planet))
 
 ## Refresh the capacity readout for the active body.
 ## Pools a world runs, in the order they read: factory floor, then the two agricultural ones.
@@ -470,12 +479,26 @@ func _refresh_recipe_availability() -> void:
 		_selected_recipe_name = _first_available_recipe()
 		_update_io_preview()
 	_update_recipe_menu_text()
-	if _add_button:
-		var none_left: bool = _selected_recipe_name == "" \
-			or _recipe_running_here(_selected_recipe_name)
-		_add_button.disabled = none_left
-		_add_button.tooltip_text = "" if not none_left \
-			else "Already in production here. Take it off the list to start it again."
+	_refresh_add_button()
+
+
+## Keep the Add button honest: nothing selectable left, or no factory floor here to run a line on.
+##
+## The second is Game's rule (production_site).  A line on a moon or a world with nothing built
+## on it used to be accepted, and Game ran it on a free floor nobody staffed; now it would get no
+## capacity at all, so the panel does not offer one.
+func _refresh_add_button() -> void:
+	if _add_button == null:
+		return
+	if not _site_open():
+		_add_button.disabled = true
+		_add_button.tooltip_text = "Nothing is built here, so there is no factory floor to run a line on. Build something on this world first."
+		return
+	var none_left: bool = _selected_recipe_name == "" \
+		or _recipe_running_here(_selected_recipe_name)
+	_add_button.disabled = none_left
+	_add_button.tooltip_text = "" if not none_left \
+		else "Already in production here. Take it off the list to start it again."
 
 
 ## Update the MenuButton's label to reflect the current selection.
@@ -754,6 +777,8 @@ func _on_add_pressed() -> void:
 	# the one path that actually creates a job, and a popup built before the last change must
 	# not be able to get a second copy past it.
 	if _recipe_running_here(str(recipe["name"])):
+		return
+	if not _site_open():
 		return
 	var job := {
 		"id":     _next_id,

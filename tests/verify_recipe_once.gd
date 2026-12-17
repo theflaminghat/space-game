@@ -111,6 +111,10 @@ func _run() -> void:
 		"onto one that can actually be started: %s" % p._selected_recipe_name)
 
 	# ── Another world is unaffected ──
+	# One with something built on it: a world with nothing built has no factory floor, and the
+	# tab does not offer a line there (Game.production_site, verify_econ_audit).
+	g.planet_buildings["mars"] = ["Mine"]
+	g._mark_prod_dirty("mars")
 	p.set_planet("mars")
 	for _i in range(2): await process_frame
 	check(not _is_greyed(p, target),

@@ -64,6 +64,15 @@ func check(ok: bool, msg: String) -> void:
 		fails += 1
 		print("FAIL: ", msg)
 
+## Everything taken off `body` so far, by the removal ledger.
+func _removed_from(g: Node, body: String) -> float:
+	var t: float = 0.0
+	var by_layer: Dictionary = g._body_removed.get(body, {})
+	for layer in by_layer:
+		for c in by_layer[layer]:
+			t += float(by_layer[layer][c])
+	return t
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -160,12 +169,18 @@ func _run() -> void:
 	var fair: float = float(ds["layer_left"]) * float(ds["j_per_gram"]) / float(g.DAY_SECONDS)
 	check(float(ds["rate"]) > float(ds["layer_left"]) * 100.0, "and a day's rate far exceeds what is left")
 	var e0: float = float(rt.resources["energy"])
+	var r0: float = _removed_from(g, "mars")
 	g._run_disassembly(1.0)
 	var spent: float = e0 - float(rt.resources["energy"])
+	var taken: float = _removed_from(g, "mars") - r0
 	check(g._layer_mass_left("mars", "atmosphere") < 2.5e13 * 1.0e-6,
 		"the atmosphere is finished in the tick: %s g left" % str(g._layer_mass_left("mars", "atmosphere")))
-	check(absf(spent - fair) <= fair * 1.0e-6,
-		"and the bill is for what was left: %s vs %s" % [str(spent), str(fair)])
+	# The rest of the day goes on into the crust (a frame used to stop at the end of a layer), and
+	# what is paid is what was taken: the atmosphere's last at no more than its own price.
+	check(taken > float(ds["layer_left"]) * 1.5, "and the day goes on into the crust: %s g taken" % str(taken))
+	var fair_all: float = taken * float(ds["j_per_gram"]) / float(g.DAY_SECONDS)
+	check(spent >= fair * (1.0 - 1.0e-6) and absf(spent - fair_all) <= fair_all * 1.0e-6,
+		"and the bill is for what was taken: %s vs %s" % [str(spent), str(fair_all)])
 	(g.planet_buildings["mars"] as Array).erase("Planetary Disassembler")
 	g._mark_prod_dirty("mars")
 	g._recompute_production_cache()

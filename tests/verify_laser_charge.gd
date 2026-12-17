@@ -116,7 +116,13 @@ func _run() -> void:
 	check(is_equal_approx(g._laser_charge, cost), "frames keep it full: %s" % g._laser_charge)
 	ss.paused = true
 	var code: String = (load("res://Game.gd") as GDScript).source_code
-	check(code.contains("* delta_days\n\t\t_charge_lasers()"), "charged right after the grid's output goes in")
+	# After the frame's generation is credited and the habitats have drawn their power, and before
+	# the production lines and the star work can spend it.
+	var credited: int = code.find("production[resource] * delta_days")
+	var charged: int = code.find("\t\t_charge_lasers()")
+	var lines: int = code.find("\t\t_process_production(delta_days)")
+	check(credited > 0 and credited < charged and charged < lines,
+		"charged once the grid's output goes in, before anything else can spend it")
 
 	# A standing order with the reserve empty and the array charged: the 1B× case.
 	g._automation_rules = [{"id": 1, "type": "defend", "planet": "earth",
