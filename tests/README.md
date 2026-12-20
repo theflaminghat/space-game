@@ -46,7 +46,7 @@ material: do not regenerate them, or the thing they test is gone.
 | `regression.gd` | The pristine Sun against values captured before stellar engineering existed, plus a sweep of the systems each feature touched |
 | `verify_fate.gd` | Fate regimes: giant branch above 0.5 M☉, helium dwarf below it, extinguished below 0.08 |
 | `verify_shkadov.gd` | Thrust law, the published Class-A acceleration, aiming, drift milestones, save/load |
-| `verify_speed.gd` | The speed ladder and its year-gated unlocks |
+| `verify_speed.gd` | The speed ladder and its year-gated unlocks, up to 1T× at 1e9; a 400 ms frame in fast mode advances the clock at its label (Godot's 0.133 s frame cap had it at a third), and day-by-day mode has the engine's cap back |
 | `verify_chunks.gd` | Chunk determinism, the density law, the 6:4 standing:future split, the year filter |
 | `verify_sky.gd` | The sky refills as Sol travels, thins with the density law, and empties to the home cluster's real stars outside the galaxy |
 | `verify_polities.gd` | Races vs polities, name/temperament agreement, half hostile to us and half aggressive, the setup's hostile-to-us count in polities |

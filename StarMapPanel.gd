@@ -3906,7 +3906,7 @@ func _process(delta: float) -> void:
 		# is the clock both time modes run on, so this tracks the fast rungs as well as the slow
 		# ones.  The pause flags cover game over too, which sets SolarSystem.paused.
 		if not (SolarSystem.paused or SolarSystem.ui_paused):
-			_flight_year += delta / maxf(SolarSystem.seconds_per_day, 1.0e-12) / 365.25
+			_flight_year += delta / maxf(SolarSystem.seconds_per_day, 1.0e-30) / 365.25
 		queue_redraw()
 
 ## Resolve each galaxy's RA/Dec/distance into the cartesian frame the stars use, and

@@ -25,6 +25,7 @@ const SPEED_TIERS: Array = [
 	{"mult": 1.0e5,   "year": 10000,     "label": "100k×"},
 	{"mult": 1.0e7,   "year": 100000,    "label": "10M×"},
 	{"mult": 1.0e9,   "year": 10000000,  "label": "1B×"},
+	{"mult": 1.0e12,  "year": 1000000000, "label": "1T×"},
 ]
 
 # ── Planet type lookup ────────────────────────────────────────────────────────
@@ -125,6 +126,16 @@ var year = 2026:
 var month: int = 0
 var day: int = 0
 var time_accum: float = 0.0
+## The most real time one fast-mode frame may count, in seconds.  Godot hands _process no more
+## than max_physics_steps_per_frame physics ticks of time a frame — 8 at 60 Hz, 0.133 s — so a
+## frame slower than that lost the rest: at the half-second frames of a late galaxy every rung ran
+## at a quarter of its label.  The cap is there so that a day-by-day clock, whose work grows with
+## the time it is given, cannot fall further behind with every slow frame.  A fast-mode frame
+## costs the same whether it covers a year or a billion (the spans are closed forms), so there it
+## is raised to this; the second is the most a hitch (a load, a dragged window) is allowed to jump.
+const FAST_FRAME_MAX_SECONDS: float = 1.0
+## The engine's own cap, read at _ready and put back when the clock leaves fast mode.
+var _normal_physics_steps: int = 8
 var days_per_month: Array[int] = [31,28,31,30,31,30,31,31,30,31,30,31]
 var stats := {
 	"year": 1945,
@@ -1828,6 +1839,7 @@ func start_new_game() -> void:
 		statistics_page.push_snapshot(year, stats)
 
 func _ready() -> void:
+	_normal_physics_steps = Engine.max_physics_steps_per_frame
 	_init_building_cache()
 
 	# Developer console (toggle with the backtick key) — can trigger extinction events.
@@ -2057,6 +2069,19 @@ func _setup_realtime_clock() -> void:
 	pad.custom_minimum_size = Vector2(8, 0)
 	top_bar.add_child(pad)
 	_update_realtime_clock()
+
+## Let a fast-mode frame count the real time it took, up to FAST_FRAME_MAX_SECONDS, and give the
+## day-by-day clock the engine's own cap back.  It takes effect from the next frame's delta.
+## The project has no physics, so the extra ticks this allows are empty steps.
+func _sync_frame_time_cap() -> void:
+	var steps: int = _normal_physics_steps
+	if SolarSystem.seconds_per_day < FAST_THRESHOLD and not game_over:
+		steps = maxi(steps, ceili(FAST_FRAME_MAX_SECONDS * float(Engine.physics_ticks_per_second)))
+	if Engine.max_physics_steps_per_frame != steps:
+		Engine.max_physics_steps_per_frame = steps
+
+func _exit_tree() -> void:
+	Engine.max_physics_steps_per_frame = _normal_physics_steps   # the menus run on the engine's own
 
 func _update_realtime_clock() -> void:
 	if _realtime_label == null:
@@ -2921,6 +2946,7 @@ func _reserved_structure_slot(body: String, structure: String) -> int:
 
 func _process(delta: float) -> void:
 	_update_realtime_clock()   # wall clock ticks regardless of game pause/timescale
+	_sync_frame_time_cap()
 
 	# ── Drain one pending event notification per frame ────────────────────────
 	if not _pending_event_notifications.is_empty():

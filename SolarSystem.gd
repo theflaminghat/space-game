@@ -468,7 +468,7 @@ func set_solar_system_active(v: bool) -> void:
 
 ## The current speed as a multiple of the base rate: 1, 100, 1e9.
 func speed_multiplier() -> float:
-	return TIMESCALE_BASE / maxf(seconds_per_day, 1.0e-12)
+	return TIMESCALE_BASE / maxf(seconds_per_day, 1.0e-30)   # 1T× is 2.5e-13 s a day
 
 
 ## Whether individual orbital positions are still worth drawing at the current speed.

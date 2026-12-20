@@ -245,8 +245,19 @@ divided by `TIER_COST_GROWTH`, so it costs exactly what it did.
 ### Time and speed
 
 `SolarSystem.seconds_per_day` is the one dial. `SolarSystem.TIMESCALE_BASE` (0.25 s per game-day)
-never changes; the player picks a multiplier from `Game.SPEED_TIERS`, ten rungs from 1× to 10⁹×,
-each unlocked by reaching a year. Below `FAST_THRESHOLD` the game stops simulating days at all.
+never changes; the player picks a multiplier from `Game.SPEED_TIERS`, eleven rungs from 1× to
+10¹²×, each unlocked by reaching a year. Below `FAST_THRESHOLD` the game stops simulating days at all.
+
+**A slow frame in fast mode counts the time it took.** Godot hands `_process` no more than
+`max_physics_steps_per_frame` physics ticks of time a frame — 8 at 60 Hz, 0.133 s — and a frame
+slower than that loses the rest. A late galaxy's frames run to half a second, so every rung ran at
+a quarter of its label (1B× gave 2.6 million years a second, not 11 million). The cap is there so a
+clock whose work grows with the time it is given cannot fall further behind with each slow frame,
+which is the day-by-day clock. A fast-mode frame costs the same whether it covers a year or a
+billion — measured on a 10⁸–10¹¹ galaxy, 1B×, 1T× and 10¹⁵× frames were all 0.5–0.6 s — so
+`Game._sync_frame_time_cap` raises the cap to `FAST_FRAME_MAX_SECONDS` (1 s) while the clock is in
+fast mode and puts the engine's back when it leaves. The project has no physics, so the extra ticks
+are empty steps.
 
 **The year is an int until `Years.FLOAT_AT` (10¹⁸), and a float from there** (`years.gd`). An
 int64 stops at 9.2×10¹⁸, short of the degenerate era (10²⁰) and the heat death (10¹⁰⁰) the

@@ -43,7 +43,7 @@ func _run() -> void:
 		"Game and the clock agree on the base rate")
 
 	# ── Every rung of the ladder ──
-	g.year = 99_000_000            # so every speed is unlocked
+	g.year = 1_000_000_000         # so every speed is unlocked (1T× opens at 1e9)
 	g._sync_speed_unlocks()
 	for i in range(g.SPEED_TIERS.size()):
 		g.set_speed_tier(i)
