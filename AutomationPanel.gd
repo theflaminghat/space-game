@@ -49,7 +49,13 @@ var _doctrine_desc: Label = null
 
 # ── Build-form refs ───────────────────────────────────────────────────────────
 var _b_planet:   OptionButton = null
-var _b_building: OptionButton = null
+## The structure a build rule keeps, in two parts: its class (the base building, grouped by
+## category as the build panel groups it) and the level of it.  One list of every tier was three
+## to five entries per building in a roll a hundred long.  An item's metadata is the base name;
+## a heading's is null.
+var _b_class:    OptionButton = null
+## The buildable levels of the chosen class, "I" upward; an item's metadata is the tier's full name.
+var _b_level:    OptionButton = null
 var _b_count:    SpinBox      = null
 
 # ── Launch-form refs ──────────────────────────────────────────────────────────
@@ -286,6 +292,73 @@ func _bdef(building_name: String) -> Dictionary:
 	return _bdefs.get(building_name, {})
 
 
+## Roman numerals for a level, I to V (BuildingData.LEVEL_SUFFIX's five).
+const LEVEL_NUMERALS: Array = ["I", "II", "III", "IV", "V"]
+
+## Every building class, under a heading per category in the build panel's order; a category the
+## order does not name goes last, under its own name.
+func _fill_build_classes() -> void:
+	_b_class.clear()
+	var by_cat: Dictionary = {}
+	for b in BuildingData.all():
+		var d: Dictionary = b
+		if int(d.get("level", 1)) != 1:
+			continue
+		var cat: String = str(d.get("category", "other"))
+		if not by_cat.has(cat):
+			by_cat[cat] = []
+		(by_cat[cat] as Array).append(str(d["name"]))
+	var order: Array = BuildingData.CATEGORY_ORDER.duplicate()
+	for cat: String in by_cat:
+		if not order.has(cat):
+			order.append(cat)
+	for cat: String in order:
+		if not by_cat.has(cat):
+			continue
+		_b_class.add_separator(str(BuildingData.CATEGORY_LABELS.get(cat, cat.capitalize())))
+		for nm: String in by_cat[cat]:
+			_b_class.add_item(nm)
+			_b_class.set_item_metadata(_b_class.item_count - 1, nm)
+	for i in range(_b_class.item_count):
+		if not _b_class.is_item_separator(i):
+			_b_class.select(i)
+			break
+
+
+## The base building the class list has selected, or "".
+func _build_class() -> String:
+	var i: int = _b_class.selected if _b_class else -1
+	if i < 0 or _b_class.is_item_separator(i):
+		return ""
+	return str(_b_class.get_item_metadata(i))
+
+
+## The full tier name the form would make a rule for — "Mine II" — or "".
+func _build_choice() -> String:
+	var i: int = _b_level.selected if _b_level else -1
+	return str(_b_level.get_item_metadata(i)) if i >= 0 else ""
+
+
+## The levels of the chosen class a rule can keep.  A retired tier can never be built, so a rule
+## to keep some would never do anything.  The level picked before is kept where this class has it.
+func _fill_build_levels() -> void:
+	if _b_level == null:
+		return
+	var had: int = _b_level.selected
+	_b_level.clear()
+	var base: String = _build_class()
+	for b in BuildingData.all():
+		var d: Dictionary = b
+		if str(d.get("base_name", d.get("name", ""))) != base or not bool(d.get("buildable", true)):
+			continue
+		var lv: int = int(d.get("level", 1))
+		_b_level.add_item(str(LEVEL_NUMERALS[clampi(lv - 1, 0, LEVEL_NUMERALS.size() - 1)]))
+		_b_level.set_item_metadata(_b_level.item_count - 1, str(d["name"]))
+	if _b_level.item_count > 0:
+		_b_level.select(clampi(had, 0, _b_level.item_count - 1))
+	_b_level.disabled = _b_level.item_count <= 1
+
+
 ## The id this rule editor's world list means.
 func _build_world_id() -> String:
 	var i: int = _b_planet.selected if _b_planet else -1
@@ -318,20 +391,24 @@ static func _sentence(text: String) -> String:
 ## Grey out what cannot stand on the chosen world, and move a stale selection off it — the launch
 ## form's rule.  The list offered every structure on every planet, and a rule for one that could
 ## never stand there was accepted and then did nothing for ever.
+## By class: every level of a building stands where its first does.
 func _refresh_build_validity() -> void:
-	if _b_planet == null or _b_building == null or _body_kinds.is_empty():
+	if _b_planet == null or _b_class == null or _body_kinds.is_empty():
 		return
 	var world: String = _build_world_id()
 	var first_ok: int = -1
-	for i in range(_b_building.item_count):
-		var why: String = _misfit(_bdef(_b_building.get_item_text(i)), world)
-		_b_building.set_item_disabled(i, why != "")
-		_b_building.set_item_tooltip(i, _sentence(why))
+	for i in range(_b_class.item_count):
+		if _b_class.is_item_separator(i):
+			continue
+		var why: String = _misfit(_bdef(str(_b_class.get_item_metadata(i))), world)
+		_b_class.set_item_disabled(i, why != "")
+		_b_class.set_item_tooltip(i, _sentence(why))
 		if why == "" and first_ok < 0:
 			first_ok = i
-	if _b_building.selected >= 0 and _b_building.is_item_disabled(_b_building.selected) \
+	if _b_class.selected >= 0 and _b_class.is_item_disabled(_b_class.selected) \
 			and first_ok >= 0:
-		_b_building.selected = first_ok
+		_b_class.select(first_ok)
+		_fill_build_levels()
 
 
 ## The id this rule editor's target list means — its entries are planet names and the Sun.
@@ -466,14 +543,17 @@ func _build_build_form(vbox: VBoxContainer) -> void:
 	grid.add_child(_b_planet)
 
 	_form_label(grid, "Building:")
-	_b_building = OptionButton.new()
-	_b_building.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for b in BuildingData.all():
-		# A retired tier can never be built, so a rule to keep some would never do anything.
-		if not bool((b as Dictionary).get("buildable", true)):
-			continue
-		_b_building.add_item(str((b as Dictionary)["name"]))
-	grid.add_child(_b_building)
+	_b_class = OptionButton.new()
+	_b_class.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fill_build_classes()
+	grid.add_child(_b_class)
+
+	_form_label(grid, "Level:")
+	_b_level = OptionButton.new()
+	_b_level.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(_b_level)
+	_b_class.item_selected.connect(func(_i) -> void: _fill_build_levels())
+	_fill_build_levels()
 
 	_form_label(grid, "Keep at least:")
 	_b_count = _count_spin()
@@ -722,17 +802,18 @@ func _build_defend_form(vbox: VBoxContainer) -> void:
 # ── Rule creation ─────────────────────────────────────────────────────────────
 
 func _on_add_build() -> void:
-	if _b_planet.selected < 0 or _b_building.selected < 0:
+	var building: String = _build_choice()
+	if _b_planet.selected < 0 or building == "":
 		return
 	# Refused here as well as greyed in the list, as the launch form's add is: this is the one
 	# path that makes a rule.
-	if _misfit(_bdef(_b_building.get_item_text(_b_building.selected)), _build_world_id()) != "":
+	if _misfit(_bdef(building), _build_world_id()) != "":
 		return
 	_rules.append({
 		"id":       _next_id,
 		"type":     "build",
 		"planet":   str(PLANETS[_b_planet.selected]).to_lower(),
-		"building": _b_building.get_item_text(_b_building.selected),
+		"building": building,
 		"target":   int(_b_count.value),
 		"enabled":  true,
 	})

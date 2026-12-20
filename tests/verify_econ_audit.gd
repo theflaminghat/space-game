@@ -471,12 +471,14 @@ func _build_rules() -> void:
 	ap._refresh_build_validity()
 	var greyed := false
 	var mine_ok := true
-	for i in range(ap._b_building.item_count):
-		var bn: String = ap._b_building.get_item_text(i)
+	for i in range(ap._b_class.item_count):
+		if ap._b_class.is_item_separator(i):
+			continue
+		var bn: String = str(ap._b_class.get_item_metadata(i))
 		if bn == "Thermal Radiator":
-			greyed = ap._b_building.is_item_disabled(i)
+			greyed = ap._b_class.is_item_disabled(i)
 		if bn == "Mine":
-			mine_ok = not ap._b_building.is_item_disabled(i)
+			mine_ok = not ap._b_class.is_item_disabled(i)
 	check(greyed, "the build form greys a Thermal Radiator for Jupiter")
 	check(not mine_ok, "and a Mine, with no ground to stand on")
-	check(not ap._b_building.is_item_disabled(ap._b_building.selected), "the selection is moved onto something that fits")
+	check(not ap._b_class.is_item_disabled(ap._b_class.selected), "the selection is moved onto something that fits")

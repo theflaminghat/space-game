@@ -447,7 +447,8 @@ could be built before the research that opens the building at all.
 higher tiers are still generated, so a copy standing in an old save keeps its definition and keeps
 producing, but they carry `"retired": true` and `"buildable": false`. `try_build` refuses them,
 `_next_level_name` stops the upgrade line below them, the build list shows them only where copies
-stand, and the automation picker leaves them out. Tier III of the Mine, Workshop, Research Lab,
+stand, and the automation picker leaves them out (its level list, under the building class, offers
+the buildable tiers only). Tier III of the Mine, Workshop, Research Lab,
 Observatory and Battery Bank is retired. Each opens with `autonomous_factories`, by which point
 the Automated Mine, the Factory, the Data Center, the Radio Telescope Array or the Orbital Battery
 does the same job for less per tonne. Tier II of each stays, because it is the chip-free option

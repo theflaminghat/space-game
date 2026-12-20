@@ -105,14 +105,45 @@ func _run() -> void:
 
 	# The automation picker offers what can be built and nothing else.
 	var panel: Node = g.sidebar.automation_panel
-	var picker: OptionButton = panel.get("_b_building") as OptionButton
-	check(picker != null, "the automation panel has its building picker")
-	if picker != null:
+	# The picker is a class and a level of it: the classes under their categories' headings, and
+	# the levels the chosen class can still be built at.
+	var classes: OptionButton = panel.get("_b_class") as OptionButton
+	var levels: OptionButton = panel.get("_b_level") as OptionButton
+	check(classes != null and levels != null, "the automation panel picks a building class and a level")
+	if classes != null and levels != null:
 		var names: Array = []
-		for i in range(picker.item_count):
-			names.append(picker.get_item_text(i))
-		check(names.has("Mine II") and not names.has("Mine III"),
-			"the automation picker offers Mine II and not Mine III")
+		var heads: Array = []
+		var mine_at: int = -1
+		for i in range(classes.item_count):
+			if classes.is_item_separator(i):
+				heads.append(classes.get_item_text(i))
+				continue
+			names.append(str(classes.get_item_metadata(i)))
+			if str(classes.get_item_metadata(i)) == "Mine":
+				mine_at = i
+		check(heads.has("Power") and heads.has("Extraction"), "the classes are under category headings: %s" % str(heads))
+		check(names.has("Mine") and not names.has("Mine II"), "a class is a building, not a tier of one")
+		classes.select(mine_at)
+		panel._fill_build_levels()
+		var tiers: Array = []
+		for i in range(levels.item_count):
+			tiers.append(str(levels.get_item_metadata(i)))
+		check(tiers == ["Mine", "Mine II"], "the Mine's levels are I and II and not the retired III: %s" % str(tiers))
+		check(levels.get_item_text(1) == "II", "shown as numerals: %s" % levels.get_item_text(1))
+		levels.select(1)
+		var n0: int = panel._rules.size()
+		panel._b_planet.select(panel.PLANETS.find("Earth"))
+		panel._on_add_build()
+		check(panel._rules.size() == n0 + 1 and str(panel._rules.back()["building"]) == "Mine II",
+			"a rule is made for the tier chosen: %s" % str(panel._rules.back() if panel._rules.size() > n0 else {}))
+		# A class with one level has nothing to choose.
+		for i in range(classes.item_count):
+			if not classes.is_item_separator(i):
+				classes.select(i)
+				panel._fill_build_levels()
+				if levels.item_count == 1:
+					break
+		check(levels.item_count == 1 and levels.disabled, "a one-level class leaves the level picker shut: %d" % levels.item_count)
 
 	print("FAILS: %d" % fails)
 	quit()
