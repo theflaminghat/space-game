@@ -1670,7 +1670,11 @@ both traits at once (`_known_alignments`).
 
 A colony of ours that secedes becomes a state with a rolled temperament that parts **friendly**
 (`splinter_of(..., attitude)`); a client our attack fleet installs is peaceful and friendly; an
-alien breakaway rolls both.
+alien breakaway rolls both. The breakaway's friendship **fades to neutral, never further**: it is
+dated `kin_until` = secession + `AllegianceData.goodwill_years(distance)`, the span its loyalty
+lasted unsupplied, and `_fade_kinship` (on the alien tick, scanning only when `_kin_next` is due)
+turns the stored attitude, telling Sol if it knew the state as a friend. A breakaway from an older
+save is dated from its `founded`, or from the load.
 
 **Old saves** were made while temperament was the whole of it: `_migrate_attitudes` gives each
 government the attitude its temperament meant then (`legacy_attitude`), renames the "unfriendly"

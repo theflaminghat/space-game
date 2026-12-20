@@ -292,6 +292,14 @@ static func attitude_of(faction: Dictionary) -> String:
 	return a if a != "" else legacy_attitude(str(faction.get("alignment", "")))
 
 
+## A state one of our colonies became by declaring for itself: human, a splinter, and with no
+## parent government recorded, which an alien breakaway always has.
+static func is_our_breakaway(faction: Dictionary) -> bool:
+	return bool(faction.get("splinter", false)) \
+		and str(faction.get("race_name", "")) == AllegianceData.HUMAN_RACE \
+		and str(faction.get("parent_id", "")) == ""
+
+
 ## Bring a faction dict from a save made before attitude was its own trait into line: it gets the
 ## attitude its temperament implied, and "unfriendly" as a temperament is "guarded".  A colony of
 ## ours that declared for itself — a human breakaway with no parent government recorded, which
@@ -300,10 +308,7 @@ static func attitude_of(faction: Dictionary) -> String:
 static func migrate(faction: Dictionary) -> bool:
 	var changed: bool = false
 	if not faction.has("attitude"):
-		var own_colony: bool = bool(faction.get("splinter", false)) \
-			and str(faction.get("race_name", "")) == AllegianceData.HUMAN_RACE \
-			and str(faction.get("parent_id", "")) == ""
-		faction["attitude"] = "friendly" if own_colony \
+		faction["attitude"] = "friendly" if is_our_breakaway(faction) \
 			else legacy_attitude(str(faction.get("alignment", "")))
 		changed = true
 	if str(faction.get("alignment", "")) == "unfriendly":

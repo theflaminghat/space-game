@@ -5129,6 +5129,9 @@ func _secede_colony(star: String) -> void:
 	# not any government's offshoot, and that is how an old save tells one of ours apart.
 	splinter["parent_name"] = "our colony at %s" % star
 	splinter["founded"] = float(year)
+	# When it stops counting itself our friend: see _fade_kinship.
+	splinter["kin_until"] = float(year) + AllegianceData.goodwill_years(_star_distance_ly(star))
+	_kin_next = minf(_kin_next, float(splinter["kin_until"]))
 	_factions[str(splinter["id"])] = splinter
 	_attach_star_to_polity(star, str(splinter["id"]))
 	_alien_since[star] = float(year)   # its signature begins here, en route to Sol like any other
@@ -10879,6 +10882,7 @@ func _seed_star_factions() -> void:
 	_detected_aliens = {}
 	_alien_fired = {}
 	_alien_last_year = float(year)
+	_kin_next = -INF
 	# Drawn from the FULL catalogue, not the resolved one: a civilisation is out there whether or
 	# not the player's telescopes have picked its star out yet, and _detected_aliens already gates
 	# what the map shows.  Seeding from the visible list would have crowded every neighbour into
@@ -11112,6 +11116,7 @@ func _migrate_faction_known() -> void:
 ## it does now, and "unfriendly" as a temperament is "guarded" (Polities.migrate).  The per-star
 ## temperaments follow their governments.
 func _migrate_attitudes() -> void:
+	_kin_next = -INF          # the loaded governments' fade dates are worked out on the next pass
 	for pid: String in _factions:
 		if _factions[pid] is Dictionary:
 			Polities.migrate(_factions[pid])
@@ -11364,8 +11369,47 @@ func _process_aliens() -> void:
 	_detect_alien_signatures(dyears)
 	_spread_aliens(dyears)
 	_alien_wars(dyears)
+	_fade_kinship()
 	_launch_alien_attacks(dyears)
 
+
+## The earliest year a former colony of ours stops counting itself our friend, so the pass below
+## looks at the governments only when one is due: there can be thousands, and this runs every
+## frame.  Derived, not saved — -INF has the next pass work it out, which a load and a new run do.
+var _kin_next: float = -INF
+
+## A colony that declared for itself parted friendly; that wears off, and to neutral only
+## (AllegianceData.goodwill_years).  Its attitude is a stored trait every reader takes through
+## Polities.attitude_of, so it is changed in place rather than worked out on the fly.  A
+## breakaway from a save made before the fade has no date: it is given one from its founding, or
+## from now if that is missing too.  Sol is told if it knew the state was friendly.
+func _fade_kinship() -> void:
+	if float(year) < _kin_next:
+		return
+	_kin_next = INF
+	var star_of: Dictionary = {}
+	for pid: String in _factions:
+		var f: Dictionary = _factions[pid]
+		if not Polities.is_our_breakaway(f) or Polities.attitude_of(f) != "friendly":
+			continue
+		if not f.has("kin_until"):
+			if star_of.is_empty():
+				for s: String in star_polity:
+					star_of[str(star_polity[s])] = s
+			var since: float = float(f.get("founded", float(year)))
+			f["kin_until"] = since + AllegianceData.goodwill_years(
+				_star_distance_ly(str(star_of.get(pid, ""))) if star_of.has(pid) else 1.0)
+		var due: float = float(f["kin_until"])
+		if float(year) < due:
+			_kin_next = minf(_kin_next, due)
+			continue
+		f["attitude"] = "neutral"
+		_star_map_stale = true
+		if bool((_faction_known.get(pid, {}) as Dictionary).get("aligned", false)):
+			_announce("Old ties fade",
+				"%s, once %s, no longer counts itself our friend. It regards us neutrally now: what it thinks of us from here on is what passes between us." % [
+					str(f.get("name", "?")), str(f.get("parent_name", "a colony of ours"))],
+				"kin_fade_%s" % pid)
 ## How many known civilisations it takes before a distant detection stops earning a card, and how
 ## far "distant" is.  Counted over every civilisation the player knows of, however it was found —
 ## a signature resolved by telescope or a system opened up by a survey probe both make the sky

@@ -161,6 +161,41 @@ func _run() -> void:
 	check(tempers.has("aggressive") and tempers.size() >= 3,
 		"and their temperaments vary: %s" % str(tempers.keys()))
 
+	# The goodwill wears off on the clock the loyalty did, and only as far as neutral.
+	var kin_pid: String = str(g.star_polity.get(far_star, ""))
+	var kin: Dictionary = g._factions.get(kin_pid, {})
+	var kin_span: float = AD.goodwill_years(g._star_distance_ly(far_star))
+	check(is_equal_approx(float(kin.get("kin_until", 0.0)) - float(kin.get("founded", 0.0)), kin_span),
+		"its friendship is dated to last as its loyalty did: %s yr" % str(kin_span))
+	var y_kin = g.year
+	g._faction_known[kin_pid] = {"since": float(g.year), "aligned": true}
+	var kn0: int = g._pending_event_notifications.size()
+	g.year = int(ceil(float(kin["kin_until"]))) - 1
+	g._fade_kinship()
+	check(str(kin.get("attitude", "")) == "friendly", "a year short of it, it is still our friend")
+	g.year += 2
+	g._fade_kinship()
+	check(str(kin.get("attitude", "")) == "neutral",
+		"past it, it is neutral: %s" % str(kin.get("attitude", "")))
+	var told: bool = false
+	for i in range(kn0, g._pending_event_notifications.size()):
+		told = told or str(g._pending_event_notifications[i].get("title", "")) == "Old ties fade"
+	check(told, "and Sol, which knew it as a friend, is told")
+	g.year += 10000000
+	g._kin_next = -INF
+	g._fade_kinship()
+	check(str(kin.get("attitude", "")) == "neutral", "and it goes no further than neutral")
+	check(not g._hostile_systems().has(far_star), "nor fires on us for it")
+	# A breakaway from a save made before the fade is given its date on the next pass.
+	g.year = y_kin
+	kin["attitude"] = "friendly"
+	kin.erase("kin_until")
+	g._kin_next = -INF
+	g._fade_kinship()
+	check(is_equal_approx(float(kin.get("kin_until", 0.0)), float(kin["founded"]) + kin_span)
+		and str(kin["attitude"]) == "friendly",
+		"an old save's breakaway is dated from its founding: %s" % str(kin.get("kin_until")))
+
 	# The news crosses at light speed, and then the map agrees with the world.
 	# Through the allegiance tick, not by landing the report by hand: the seceded colony has left
 	# the roster that tick walks, and landing its news anyway is the tick's job.
