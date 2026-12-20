@@ -212,5 +212,98 @@ func _run() -> void:
 	check(text.begins_with("Route") and text.contains("/day delivered") and text.contains("on the way"),
 		"the rule reads as a route with its rate: %s" % text)
 
+	# ── A standing Solar Deployment is a route of whole panels ──
+	_check_deployment(g, ap)
+
 	print("FAILS: %d" % fails)
 	quit()
+
+func _deploy_rule(id: int, keep: int) -> Dictionary:
+	return {"id": id, "type": "launch", "mission": "Solar Deployment", "origin": "earth", "target": "sun",
+		"fuel": "Propellant", "arrival": "orbit", "keep": keep, "enabled": true}
+
+## Panels the swarm has had from launches, and the slots reserved for those on their way.
+func _swarm(g: Node) -> Array:
+	return [int(g.solar_satellites_deployed), int(g._pending_swarm)]
+
+func _check_deployment(g: Node, ap: Node) -> void:
+	var U: float = MissionData.PAYLOAD_MASS_PER_UNIT
+	var inv: Dictionary = g._planet_inv("earth")
+	_stock(g)
+	inv["SolarSatellite"] = 10.0 * U
+	g._supply_routes.clear()
+	g._automation_rules = [_deploy_rule(20, 3)]
+	var Ds: float = _days(g, "sun")
+	var s0: Array = _swarm(g)
+	var room0: int = g.swarm_room()
+	check(room0 >= 20, "the swarm has room to fill: %d" % room0)
+
+	# Day-long frames: a load leaves every third of a flight, and lands a flight later.
+	_drive(g, Ds * 0.3, 1.0)
+	check(_swarm(g) == s0, "nothing leaves before the fleet's first whole load: %s" % str(_swarm(g)))
+	_drive(g, Ds * 2.75, 1.0)                    # 3.05 flights in all
+	var sw: Array = _swarm(g)
+	var sent: float = 10.0 - float(inv["SolarSatellite"]) / U
+	check(sent == 9.0, "nine whole arrays have left in three flights' time: %s" % sent)
+	check(sw[0] - s0[0] == 6, "the six that left a flight ago are in the swarm: %d" % (sw[0] - s0[0]))
+	check(sw[1] - s0[1] == 3, "and the three on the road hold their slots: %d" % (sw[1] - s0[1]))
+	check(g.swarm_room() == room0 - 9, "the room is down by every array sent: %d of %d" % [g.swarm_room(), room0])
+	check(g.active_launches.is_empty(), "and no flight is spawned for any of them")
+	var st: Dictionary = g.supply_route_status().get(20, {})
+	check(str(st.get("unit", "")) == "panels" and int(round(float(st.get("transit", 0.0)))) == 3,
+		"the panel is told it in panels: %s" % str(st))
+	ap.load_rules(g._automation_rules)
+	ap.set_route_status(g.supply_route_status())
+	var text: String = ap._describe(g._automation_rules[0])
+	check(text.begins_with("Route") and text.contains("panels/day"), "and reads it as a route of panels: %s" % text)
+
+	# The road is kept across a save, with the slots it holds.
+	var path: String = "user://saves/routes_deploy_test.json"
+	check(g.save_game(path), "a run with arrays on the road saves")
+	var before: Array = _swarm(g)
+	g._supply_routes.clear()
+	g._pending_swarm = 0
+	check(g.load_game(path), "and loads")
+	check(_swarm(g) == before, "with the swarm and its reserved slots as they were: %s of %s" % [
+		str(_swarm(g)), str(before)])
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	inv = g._planet_inv("earth")                 # the load put new stores in place
+
+	# Out of arrays, it says so and the last of the road still lands.  The tenth left a third of
+	# a flight after the ninth.
+	_drive(g, Ds * 1.5, 1.0)
+	check(int(g._pending_swarm) == 0 and g.solar_satellites_deployed - s0[0] == 10,
+		"all ten arrays are in the swarm and no slot is left held: %s" % str(_swarm(g)))
+	check(str(g.supply_route_status().get(20, {}).get("held", "")).contains("Solar Satellite"),
+		"and the route is short of satellites: %s" % str(g.supply_route_status().get(20, {})))
+
+	# The same span sends the same whole arrays in any frame.
+	var span: float = Ds * 7.3
+	var got: Array = []
+	for step: float in [1.0, Ds * 0.7, span]:
+		g._supply_routes.clear()
+		g._pending_swarm = 0
+		g.solar_satellites_deployed = s0[0]
+		inv["SolarSatellite"] = 100.0 * U
+		g._automation_rules = [_deploy_rule(21, 3)]
+		_drive(g, span, step)
+		got.append(_swarm(g))
+	check(int(got[0][0]) - int(s0[0]) >= 15, "the span sends a good many: %s" % str(got[0]))
+	for i in range(got.size()):
+		check(absi(int(got[i][0]) - int(got[0][0])) <= 1 and absi(int(got[i][1]) - int(got[0][1])) <= 1,
+			"frames of %s days give the swarm the same, to an array: %s vs %s" % [
+				[1.0, Ds * 0.7, span][i], str(got[i]), str(got[0])])
+
+	# At the top speed it fills the swarm in a frame, and never past it.
+	g._supply_routes.clear()
+	g._pending_swarm = 0
+	g.solar_satellites_deployed = 0
+	inv["SolarSatellite"] = float(g._swarm_max() + 50) * U
+	g._automation_rules = [_deploy_rule(22, 5)]
+	g._process_automation(1.0e6 * 365.25)
+	g._process_automation(1.0e6 * 365.25)
+	check(g.swarm_panels() == g._swarm_max() and g.swarm_room() == 0 and g._pending_swarm == 0,
+		"a million years of it fills the swarm exactly: %d of %d, %d held" % [
+			g.swarm_panels(), g._swarm_max(), g._pending_swarm])
+	check(str(g.supply_route_status().get(22, {}).get("held", "")).contains("no room"),
+		"and then says there is no room: %s" % str(g.supply_route_status().get(22, {})))

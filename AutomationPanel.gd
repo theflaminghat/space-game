@@ -6,9 +6,9 @@ extends PanelContainer
 ##   • build  — keep N of a building on a world (the game builds more whenever it can
 ##              afford one and the count is short).
 ##   • launch — keep N missions of a kind in flight (the game re-launches whenever a
-##              slot frees up and the origin can supply the rockets + fuel).  A Supply Run is a
-##              ROUTE instead: N ships' worth of holds every flight time, moved continuously
-##              (Game._run_supply_route), so it keeps pace at every speed.
+##              slot frees up and the origin can supply the rockets + fuel).  A Supply Run and a
+##              Solar Deployment are ROUTES instead: N ships' worth of loads every flight time,
+##              moved continuously (Game._run_supply_route), so they keep pace at every speed.
 ##   • defend — shoot down asteroids and/or weapons aimed at a world, without stopping
 ##              the clock to ask, for as long as the array is up and the shot affordable.
 ##
@@ -363,7 +363,8 @@ func _refresh_launch_validity() -> void:
 	if _l_cargo_box:
 		_l_cargo_box.visible = bool(m_def.get("cargo", false))
 	if _l_count_label:
-		_l_count_label.text = "Ships on route:" if bool(m_def.get("cargo", false)) else "Keep active:"
+		_l_count_label.text = "Ships on route:" \
+			if bool(m_def.get("cargo", false)) or str(m_def.get("payload", "")) != "" else "Keep active:"
 	var can_land: bool = MissionData.allows_arrival(m_def, kind, "land")
 	_l_arrival.set_item_disabled(1, not can_land)
 	_l_arrival.set_item_tooltip(1, "" if can_land
@@ -925,7 +926,12 @@ func _describe(rule: Dictionary) -> String:
 			fuel_name,
 			str(rule.get("arrival", "orbit"))]
 		var st: Dictionary = _route_status.get(int(rule.get("id", 0)), {})
-		if not st.is_empty():
+		if not st.is_empty() and str(st.get("unit", "g")) == "panels":
+			var r: float = float(st.get("rate", 0.0))
+			line += "  ·  %s panels/day delivered, %d on the way" % [
+				("%.2f" % r) if r < 100.0 else Units.format_si(r, ""),
+				int(round(float(st.get("transit", 0.0))))]
+		elif not st.is_empty():
 			line += "  ·  %s/day delivered, %s on the way" % [
 				Units.format_si(float(st.get("rate", 0.0)), "g"),
 				Units.format_si(float(st.get("transit", 0.0)), "g")]
@@ -944,11 +950,12 @@ func _describe(rule: Dictionary) -> String:
 	return line
 
 
-## Whether a launch rule is a route: its mission has a hold.
+## Whether a launch rule is a route: its mission has a hold or deploys a payload.
 func _is_route(rule: Dictionary) -> bool:
 	for m in MissionData.MISSION_TYPES:
 		if str((m as Dictionary)["name"]) == str(rule.get("mission", "")):
-			return bool((m as Dictionary).get("cargo", false))
+			return bool((m as Dictionary).get("cargo", false)) \
+				or str((m as Dictionary).get("payload", "")) != ""
 	return false
 
 

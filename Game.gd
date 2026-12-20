@@ -6214,16 +6214,26 @@ func _run_launch_rule(rule: Dictionary, angles: Dictionary) -> void:
 #
 # Flights still out from before a rule became a route (an older save) hold their places in the
 # fleet until they land.  A one-off Supply Run from the launch panel is still a flight.
+#
+# A standing Solar Deployment is a route too, with two differences, because what it carries is a
+# collector array and the swarm counts them whole: its loads leave whole, the fleet's share of a
+# load carried over in "due" until it comes to one, and each reserves its swarm slot as it leaves
+# (_pending_swarm, as a flight's does); its road holds panels under ROUTE_PANELS, and they join
+# the swarm as each whole one lands ("landed" keeps the part of the next).  "units_out" is what
+# the route has reserved and not yet landed, so a load can put _pending_swarm back.
 
 ## Route key → { "origin", "target", "transit": [ {"from", "to", "cargo": {good → g}} ],
 ##   "rate": g/day it delivered over the last frame, "held": why it is not running at strength }
 var _supply_routes: Dictionary = {}
 ## How finely a flight's length of transit is kept: segments a route holds at most, at 1×.
 const ROUTE_SEGMENTS: float = 32.0
+## The road's key for swarm panels, which land in the swarm rather than in a store.
+const ROUTE_PANELS: String = "@panels"
 
-## Whether a launch rule is a route: a mission with a hold.
+## Whether a launch rule is a route: a mission with a hold, or one that deploys a payload.
 func _is_route_rule(rule: Dictionary) -> bool:
-	return bool(_mission_def(str(rule.get("mission", ""))).get("cargo", false))
+	var m: Dictionary = _mission_def(str(rule.get("mission", "")))
+	return bool(m.get("cargo", false)) or str(m.get("payload", "")) != ""
 
 func _mission_def(mission: String) -> Dictionary:
 	var i: int = _mission_index(mission)
@@ -6283,10 +6293,11 @@ func _route_departures(rule: Dictionary, route: Dictionary, angles: Dictionary, 
 	if fuel_id == "":
 		return "no propellant chosen"
 	var manifest: Dictionary = _hold_manifest(mission_def, rule.get("cargo", {}) as Dictionary)
+	var payload: String = str(mission_def.get("payload", ""))
 	var cargo_mass: float = 0.0
 	for res: String in manifest:
 		cargo_mass += float(manifest[res])
-	if cargo_mass <= 0.0:
+	if cargo_mass <= 0.0 and payload == "":
 		return "the hold is empty"        # a fleet flying nothing would only burn rockets
 	# Priced exactly as _auto_launch prices one flight of the rule.
 	var m_idx: int = _mission_index(mission)
@@ -6305,11 +6316,17 @@ func _route_departures(rule: Dictionary, route: Dictionary, angles: Dictionary, 
 		+ _launch_rocket_mass(LaunchPlanner.rockets(m_idx, origin_cap, target_cap, cost_mult), manifest)
 	for res: String in manifest:
 		bill[res] = float(bill.get(res, 0.0)) + float(manifest[res])
+	var per_load: int = maxi(1, int(mission_def.get("payload_per_launch", 1)))
+	if payload != "":
+		bill[payload] = float(bill.get(payload, 0.0)) \
+			+ float(per_load) * MissionData.PAYLOAD_MASS_PER_UNIT
 	# The fleet, less any of its ships still flying as flights from before it was a route.
 	var ships: int = maxi(1, int(rule.get("keep", 1))) - _count_active_launches(mission, origin, target)
 	if ships <= 0:
 		return ""
 	var loads: float = float(ships) * delta_days / float(duration)
+	if payload != "":
+		return _route_deploy(route, bill, per_load, loads, ships, origin, float(duration), delta_days)
 	var short: String = ""
 	for res: String in bill:
 		var per: float = float(bill[res])
@@ -6327,6 +6344,49 @@ func _route_departures(rule: Dictionary, route: Dictionary, angles: Dictionary, 
 			cargo[res] = float(manifest[res]) * loads
 		_route_ship(route, cargo, float(duration), delta_days)
 	return "" if short == "" else "short of %s" % TradeData.display_name(short)
+
+## A deployment route's departures: whole loads only, each reserving its slot in the swarm.
+func _route_deploy(route: Dictionary, bill: Dictionary, per_load: int, loads: float, ships: int,
+		origin: String, duration: float, delta_days: float) -> String:
+	var due: float = SaveSchema.num(route.get("due", 0.0)) + loads
+	var n: float = floorf(due)
+	var short: String = ""
+	var room: float = floorf(float(swarm_room()) / float(per_load))
+	if room < n:
+		n = room
+		short = "the swarm has no room"
+	for res: String in bill:
+		var per: float = float(bill[res])
+		if per <= 0.0:
+			continue
+		var can: float = floorf(maxf(0.0, _get_stockpile(res, origin)) / per)
+		if can < n:
+			n = can
+			short = "short of %s" % TradeData.display_name(res)
+	n = maxf(n, 0.0)
+	# What could not go waits, up to a fleet's worth: a route held up does not bank a backlog.
+	route["due"] = minf(due - n, float(ships))
+	if n > 0.0:
+		for res: String in bill:
+			_deduct_stockpile(res, float(bill[res]) * n, origin)
+		var units: int = int(n) * per_load
+		route["units_out"] = SaveSchema.whole(route.get("units_out"), 0) + units
+		_pending_swarm += units
+		_route_ship(route, {ROUTE_PANELS: float(units)}, duration, delta_days)
+	return short
+
+## Panels landing at the Sun: each whole one joins the swarm and gives back the slot it held.
+func _land_panels(route: Dictionary, amt: float) -> void:
+	var landed: float = SaveSchema.num(route.get("landed", 0.0)) + amt
+	var whole: int = int(floorf(landed + 1.0e-6))
+	if whole > 0:
+		landed = maxf(0.0, landed - float(whole))
+		route["units_out"] = maxi(0, SaveSchema.whole(route.get("units_out"), 0) - whole)
+		_pending_swarm = maxi(0, _pending_swarm - whole)
+		solar_satellites_deployed = clampi(
+			solar_satellites_deployed + whole, 0, _swarm_max() - _swarm_built())
+		_mark_prod_dirty()   # the swarm beams back more power
+	route["landed"] = landed
 
 ## Put a frame's departures on the route: they left evenly through the frame, so they land evenly
 ## over [duration − frame, duration] from now, and whatever of that is already past is unloaded.
@@ -6375,6 +6435,9 @@ func _age_supply_routes(delta_days: float) -> void:
 				return float(s["to"]) > 0.0 and not (s.get("cargo", {}) as Dictionary).is_empty())
 			route["rate"] = got / delta_days
 		if (route["transit"] as Array).is_empty() and not live.has(key):
+			# Everything it sent has landed, so this is nothing; but a slot left reserved by
+			# a rounding would be a slot the swarm never got back.
+			_pending_swarm = maxi(0, _pending_swarm - SaveSchema.whole(route.get("units_out"), 0))
 			_supply_routes.erase(key)
 
 ## Unload the part of a segment that has arrived (everything with no days left to run) at the
@@ -6398,7 +6461,11 @@ func _route_unload(route: Dictionary, seg: Dictionary) -> float:
 	for res: String in cargo.keys():
 		var have: float = maxf(0.0, SaveSchema.num(cargo[res]))
 		var amt: float = have * frac
-		if amt > 0.0 and unload_at != "":
+		if res == ROUTE_PANELS:
+			if amt > 0.0:
+				_land_panels(route, amt)
+				got += amt
+		elif amt > 0.0 and unload_at != "":
 			_add_stockpile(res, amt, unload_at)
 			got += amt
 		if frac >= 1.0 or have - amt <= 0.0:
@@ -6445,11 +6512,15 @@ func _clean_supply_routes(routes: Dictionary) -> Dictionary:
 		out[key] = {"origin": str(r["origin"]), "target": str(r["target"]), "transit": transit,
 			"rate": SaveSchema.num((r as Dictionary).get("rate"), 0.0),
 			"held": str((r as Dictionary).get("held", "")),
-			"returned": SaveSchema.flag((r as Dictionary).get("returned"), false)}
+			"returned": SaveSchema.flag((r as Dictionary).get("returned"), false),
+			"due": SaveSchema.num((r as Dictionary).get("due"), 0.0),
+			"landed": SaveSchema.num((r as Dictionary).get("landed"), 0.0),
+			"units_out": maxi(0, SaveSchema.whole((r as Dictionary).get("units_out"), 0))}
 	return out
 
-## What each standing Supply Run is doing, by rule id, for the automation panel:
-## { id → { "rate": g/day delivered, "transit": g on the way, "held": why it is short } }
+## What each standing route is doing, by rule id, for the automation panel:
+## { id → { "rate": delivered a day, "transit": on the way, "held": why it is short,
+##   "unit": "g" for a Supply Run's goods, "panels" for a Solar Deployment's arrays } }
 func supply_route_status() -> Dictionary:
 	var out: Dictionary = {}
 	for rule_v in _automation_rules:
@@ -6461,7 +6532,8 @@ func supply_route_status() -> Dictionary:
 			for res: String in (seg.get("cargo", {}) as Dictionary):
 				on_way += float(seg["cargo"][res])
 		out[int((rule_v as Dictionary).get("id", 0))] = {"rate": float(route.get("rate", 0.0)),
-			"transit": on_way, "held": str(route.get("held", ""))}
+			"transit": on_way, "held": str(route.get("held", "")),
+			"unit": "panels" if str(_mission_def(str(rule_v.get("mission", ""))).get("payload", "")) != "" else "g"}
 	return out
 
 ## Build a launch params dict from a rule (mirroring the LaunchPanel via LaunchPlanner)
@@ -14983,6 +15055,8 @@ func load_game(path: String = "") -> bool:
 	else:
 		_automation_rules = []
 	_supply_routes = _clean_supply_routes(data.get("supply_routes") if data.get("supply_routes") is Dictionary else {})
+	for _route: Dictionary in _supply_routes.values():
+		_pending_swarm += int(_route["units_out"])   # slots its arrays on the road hold
 	if sidebar and sidebar.automation_panel:
 		sidebar.automation_panel.load_rules(_automation_rules)
 

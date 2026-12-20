@@ -1926,6 +1926,15 @@ removed; a target that goes sends it home (`_cargo_home`). Flights still out fro
 was a route hold their ships until they land, and a one-off Supply Run from the launch panel is
 still a flight. The routes are saved (`supply_routes`, cleaned on load), and the automation panel
 reads each as "Route · N ships … X/day delivered, Y on the way" with what it is short of.
+
+**A standing Solar Deployment is a route too**, of whole collector arrays, since the swarm counts
+them whole. Its loads leave whole, the fleet's share of a load carried over in `due` until it comes
+to one (and only to a fleet's worth: a route held up banks no backlog); each reserves its slot in
+`_pending_swarm` as it leaves, as a flight's does, and no more leave than `swarm_room()` allows.
+Its road carries panels under `ROUTE_PANELS`, which join the swarm as each whole one lands
+(`landed` keeps the part of the next) and give their slot back. `units_out` is what a route has
+reserved and not landed, so a load adds it back to `_pending_swarm`. At 1× a five-ship rule sends
+an array every fifth of a flight; at 1B× it fills the swarm in a frame, where it used to send one.
 `verify_supply_routes`.
 
 **A standing Supply Run flew empty for ever.** The rule had no manifest and `_auto_launch` had
