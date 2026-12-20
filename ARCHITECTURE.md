@@ -248,6 +248,30 @@ divided by `TIER_COST_GROWTH`, so it costs exactly what it did.
 never changes; the player picks a multiplier from `Game.SPEED_TIERS`, ten rungs from 1× to 10⁹×,
 each unlocked by reaching a year. Below `FAST_THRESHOLD` the game stops simulating days at all.
 
+**The year is an int until `Years.FLOAT_AT` (10¹⁸), and a float from there** (`years.gd`). An
+int64 stops at 9.2×10¹⁸, short of the degenerate era (10²⁰) and the heat death (10¹⁰⁰) the
+deep-time achievements ask for, and GDScript does not fail on a float past that typed into an int:
+it converts it to −9 223 372 036 854 775 808 without a word, so every roll salted with the year
+rolled alike, every dated announcement key collided (and was deduplicated away), the Sun's age went
+negative and the save wrote the wrapped number. So `Game.year` is untyped, with a setter that runs
+every assignment through `Years.held` — an int below the threshold (a float handed in is the int it
+would have been typed into, as before) and a float above. Below it nothing has changed: a save, a
+roll, a key and a date are what they were. The conversions live in `Years`: `add` (int sums
+while they stay under the threshold), `salt` (the year itself while an int holds it, a hash of the
+float past that — `_roll_seed` takes every salt through it, so no caller converts), `cal` (a
+stand-in year with the same remainder by 400, all the leap rule reads), `held` and `digits`.
+Text goes through `Game.year_text` / `TimelineCanvas.fmt_year`; keys through `"%s"`, which prints
+an int exactly as `"%d"` did. Year-valued state (`_next_*_year`, `peak_population_year`, the
+snapshot and extinction clocks, `SolarSystem.current_year`, the timeline's and the graph's years)
+is untyped too, and the save has `YEAR` / `DICT_YEAR` kinds (`SaveSchema.year_of`).
+
+At 10²⁰ a double resolves the year to the nearest 16 000 years, which is finer than anything that
+happens there. The places that would notice: a schedule a few decades on adds nothing
+(`_next_on_schedule` restarts from the present rather than spinning; the forecast stops listing);
+and an absolute day count overflows past 2.5×10¹⁶ years, so flights go by `_days_from`, exact while
+both years are ints under 10¹² and an estimate in floats past that. `verify_deep_year` runs the
+game at 2×10¹⁸, 10²⁰, 10⁵⁰ and 10⁹⁹ and scans every property for the wrapped number.
+
 **Above `ORBIT_BLUR_ABOVE_MULT` (100×) the solar system stops being drawn body by body.** A planet
 crosses its whole year between two frames at that speed, so the dot the player sees sits at an
 essentially random point on its orbit. Past the threshold the bodies hide and each draws a

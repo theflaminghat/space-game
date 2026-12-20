@@ -66,7 +66,7 @@ var ui_paused: bool = false:
 
 ## Current in-game year — written by Game.gd each year tick so any node can
 ## read it without depending on Game directly.
-var current_year: int = 1945
+var current_year = 1945          # Game.year: an int, a float past Years.FLOAT_AT
 
 ## Year the frozen planets snap to when shown.  Normally tracks current_year, but
 ## Game.gd overrides it just before a pause so the planet the player is viewing

@@ -114,7 +114,14 @@ var world_pop: Dictionary = {"earth": 2_300_000_000.0}
 const CO2_K_HALF:            float = 2.0e19
 const CO2_SEQUESTRATION_DAYS: float = 80_000.0   # carbon-cycle time constant (~150 yr half-life)
 
-var year: int = 2026
+## The calendar year: an int, until it passes Years.FLOAT_AT, and a float from there (see Years).
+## Untyped for that reason.  Below the threshold it is the int it always was, so nothing a run
+## short of the degenerate era does — a save, a roll, a key — has changed.  Every assignment goes
+## through Years.held, so a float handed in below the threshold (a console, a test) is the int it
+## would have been typed into, and an int that has climbed past it is a float.
+var year = 2026:
+	set(value):
+		year = Years.held(value)
 var month: int = 0
 var day: int = 0
 var time_accum: float = 0.0
@@ -253,7 +260,7 @@ func _check_thermal_labor_alerts() -> void:
 				"Power draw %s exceeds radiating capacity %s. Usable output curtailed to %d%%." % [
 					Units.format_si_verbose(raw_load, "Watts"),
 					Units.format_si_verbose(cap, "Watts"), usable_pct],
-				"heat_%d" % year)
+				"heat_%s" % year)
 	elif _thermal_ratio < 1.02:
 		_heat_alerted = false
 
@@ -264,7 +271,7 @@ func _check_thermal_labor_alerts() -> void:
 			_announce("Labour shortfall",
 				"Labour force staffs %d%% of built manufacturing capacity. Remainder idle." % \
 					int(round(staffing * 100.0)),
-				"labor_%d" % year)
+				"labor_%s" % year)
 	elif staffing > 0.8:
 		_labor_alerted = false
 
@@ -474,7 +481,7 @@ func _announce_flight_lost(target: String, probe: bool) -> void:
 	_announce("No arrival at %s" % target,
 		"%s is overdue at %s. No signal. The interstellar medium is not empty at these speeds." % [
 			"The probe" if probe else "The colony ship", target],
-		"flight_lost_%s_%d" % [target, year])
+		"flight_lost_%s_%s" % [target, year])
 
 
 ## Whether a craft crossing `dist_ly` at `gamma` arrives.
@@ -495,7 +502,7 @@ func _announce_flight_lost(target: String, probe: bool) -> void:
 ## lost probe meant the colony ship beside it was lost too.  The kind is enough to tell them
 ## apart: a star never has two flights of one kind in the air at once (each launch refuses a
 ## second), and the answer is stored on the mission, so a reload never asks again.
-func _flight_survives(dist_ly: float, gamma: float, target: String, launch_year: int,
+func _flight_survives(dist_ly: float, gamma: float, target: String, launch_year,
 		craft: String = "colony") -> bool:
 	return _roll("flight_loss_" + craft, launch_year, target.hash()) \
 		>= StarMapPanel.loss_chance(dist_ly, gamma)
@@ -691,7 +698,7 @@ var cluster_colonized: Dictionary = {}
 ## Per-tile settled fraction from detailed colonies and clusters, cached per game-year because
 ## the galaxy maps read it every frame and on every mouse move.
 var _tile_presence: Dictionary = {}
-var _tile_presence_year: int = -1
+var _tile_presence_year = -1
 ## How fast a seeded cluster settles itself, per year.  One probe is the whole requirement: it
 ## lands, the cluster starts at nothing, and the foothold spreads from there without being sent
 ## anything else.  The rate is REGION_SATURATE_RATE, the same law the statistical regions fill
@@ -945,7 +952,7 @@ var _user_speed_mult: float = 1.0
 var _speed_buttons: Array = []
 var _speed_tiers_unlocked: int = 0
 ## Last year we pushed a stats snapshot (used to throttle in fast mode).
-var _last_snapshot_year: int = 2026
+var _last_snapshot_year = 2026
 ## Cumulative number of humans ever born (Population Reference Bureau-style estimate)
 ## shown on the game-over screen.  Seeded with the ~85 billion who had already lived
 ## by 1945, then grows with births each tick.
@@ -1016,7 +1023,7 @@ const IMPACT_COMET_SHARE: float = 0.1
 ## Neptune perturbs its bodies inward; mining that belt makes them rarer in turn.  The rest are
 ## long-period comets from the Oort cloud, which nothing here reaches.
 const IMPACT_KUIPER_SHARE: float = 0.05
-var _next_impact_year: int = 0
+var _next_impact_year = 0
 ## Whatever is inbound and waiting on the player's answer — an asteroid, or a relativistic
 ## projectile someone fired — plus the pause it borrowed.  One at a time, because answering it is
 ## a modal decision.  Not saved, and the autosave waits while one is up (see _process): a save
@@ -1084,7 +1091,7 @@ const PANDEMIC_BASE: float  = 0.017
 const PANDEMIC_BIOTECH: Array = [
 	"advanced_biomedical_engineering", "bioinformatics", "genome_engineering", "synthetic_biology",
 ]
-var _next_pandemic_year: int = 0
+var _next_pandemic_year = 0
 var _pandemic_cooldown_ms: int = 0
 
 ## ── Nuclear war ───────────────────────────────────────────────────────────────
@@ -1107,7 +1114,7 @@ const NUCLEAR_PROLIF_HALF: float = 12.0
 ## PoliticsData.arms_safeguards.
 const ARMS_SAFEGUARD_CUT: float = 0.70    # of the latent arsenal put out of reach at full safeguards
 const ARMS_STRAIN_RELIEF: float = 0.60    # of the standoff's carry between checks that a treaty unwinds
-var _next_nuclear_year: int = 0
+var _next_nuclear_year = 0
 var _nuclear_cooldown_ms: int = 0
 var _arms_strain: float = 0.0             # compounding pressure from a sustained arms race
 
@@ -1153,7 +1160,7 @@ const AI_EXPOSURE_FLOOR: float = 0.35
 ## Chance per check at full exposure, before the square.  At the mean gap, a civilisation running
 ## maximum investment with no alignment work has about a third of a millennium.
 const AI_RUNAWAY_BASE: float = 0.03
-var _next_ai_year: int = 0
+var _next_ai_year = 0
 var _ai_cooldown_ms: int = 0
 var _ai_capability: float = 0.0
 var _ai_understood: float = 0.0
@@ -1465,8 +1472,9 @@ var _manufacturing_tab_index: int = -1   # index of the Manufacturing tab within
 
 ## Plays once when an extinction event ends the game.
 
-func is_leap(y: int) -> bool:
-	return (y % 4 == 0 and y % 100 != 0) or (y % 400 == 0)
+func is_leap(y) -> bool:
+	var c: int = Years.cal(y)        # the year, or one with the same leap rule past an int's reach
+	return (c % 4 == 0 and c % 100 != 0) or (c % 400 == 0)
 
 func _input(event: InputEvent) -> void:
 	if game_over:
@@ -2844,7 +2852,6 @@ func _refresh_launch_craft() -> void:
 ## carriers in the air must not come back aiming at the same berth.
 func _respawn_launch_craft() -> void:
 	_clear_launch_craft()
-	var today_abs: int = _to_abs_day(year, month, day)
 	var swarm_next: int = swarm_panels()
 	var berth_next: Dictionary = {}
 	for l in active_launches:
@@ -2860,13 +2867,13 @@ func _respawn_launch_craft() -> void:
 		if origin_planet == null or target_planet == null:
 			continue   # a body the Sun has since swallowed, or a save from another layout
 
-		var start_abs: int = _to_abs_day(int(launch.get("start_year", year)),
-			int(launch.get("start_month", 0)), int(launch.get("start_day", 0)))
-		var end_abs: int = _to_abs_day(int(launch.get("end_year", year)),
-			int(launch.get("end_month", 0)), int(launch.get("end_day", 0)))
-		var total: float = maxf(1.0, float(end_abs - start_abs))
+		var sy = launch.get("start_year", year)
+		var sm: int = int(launch.get("start_month", 0))
+		var sd: int = int(launch.get("start_day", 0))
+		var total: float = maxf(1.0, _days_from(sy, sm, sd, launch.get("end_year", year),
+			int(launch.get("end_month", 0)), int(launch.get("end_day", 0))))
 		# Negative for a launch that has not departed yet: it goes back on its pad to wait.
-		var flown: float = minf(float(today_abs - start_abs), total)
+		var flown: float = minf(_days_from(sy, sm, sd, year, month, day), total)
 
 		var lid: int = int(launch.get("id", 0))
 		var payload: int = int(launch.get("payload", 0))
@@ -2961,10 +2968,12 @@ func _process(delta: float) -> void:
 		# ── Fast mode: skip months/days, advance whole years per frame ────────
 		var secs_per_year: float = spd * 365.25
 		if secs_per_year > 0.0 and time_accum >= secs_per_year:
-			var years_to_add: int = int(time_accum / secs_per_year)
-			if years_to_add > 0:
-				time_accum -= float(years_to_add) * secs_per_year
-				year += years_to_add
+			# Whole years, as an int while the clock is one: a float span past the threshold.
+			var span: float = floorf(time_accum / secs_per_year)
+			var years_to_add = int(span) if span < Years.FLOAT_AT else span
+			if span >= 1.0:
+				time_accum -= span * secs_per_year
+				year = Years.add(year, years_to_add)
 				month = 0
 				day   = 0
 				_update_timescale()
@@ -3113,7 +3122,7 @@ func _process(delta: float) -> void:
 			if _build_ui_dirty:
 				launch_panel.set_launch_mods(_build_launch_mods_map())
 				_push_colony_stock()
-			launch_panel.set_game_date(year, month + 1, day + 1)
+			launch_panel.set_game_date(Years.cal(year), month + 1, day + 1)
 			launch_panel.set_orbital_state(_build_orbital_state())
 			launch_panel.set_swarm_state(_build_satellite_stock(), swarm_panels(),
 				_swarm_max(), swarm_room())
@@ -3169,7 +3178,7 @@ func advance_day() -> void:
 		month += 1
 		if month >= 12:
 			month = 0
-			year += 1
+			year = Years.add(year, 1)
 			_advance_star_formation()
 			_update_timescale()
 			_refresh_stats()
@@ -3211,14 +3220,11 @@ func advance_day() -> void:
 ## only in that loop stayed in flight forever once the player passed 1000x - which is exactly
 ## the speed they reach for after despatching a star lifter and waiting for the Sun to answer.
 func _process_launch_arrivals() -> void:
-	var today_abs := _to_abs_day(year, month, day)
 	var any_completed := false
 	for launch in active_launches:
 		if launch["status"] == "active":
-			var end_abs := _to_abs_day(
-				int(launch["end_year"]), int(launch["end_month"]), int(launch["end_day"])
-			)
-			if today_abs >= end_abs:
+			if _days_from(launch["end_year"], int(launch["end_month"]), int(launch["end_day"]),
+					year, month, day) >= 0.0:
 				launch["status"] = "completed"
 				_free_launch_craft(int(launch.get("id", -1)))
 				# Not at the press of the button: a launch that never arrives is not a step.
@@ -3687,10 +3693,10 @@ func forecast_events() -> Array:
 	# Each simulation reaches as far as its OWN budget has pushed it, so a civilisation watching
 	# for rocks and ignoring plagues sees exactly that: the sky out to the wall, and nothing
 	# about the next outbreak.
-	var until: int = year + int(forecast_horizon_years("asteroid"))
+	var until = Years.add(year, int(forecast_horizon_years("asteroid")))
 
 	# ── Asteroids: scheduled, and they always land ──
-	var y: int = _next_impact_year
+	var y = _next_impact_year
 	var gap_lo: int = _impact_gap_min()
 	var gap_hi: int = _impact_gap_max()
 	var guard: int = 0
@@ -3712,7 +3718,11 @@ func forecast_events() -> Array:
 				_body_display_name(tgt), TimelineCanvas.fmt_year(float(y)),
 				Units.format_si(float(y - year), "yr"), int(round(kill * 100.0))],
 		})
-		y += _roll_int("impact_schedule", gap_lo, gap_hi, y)
+		# A gap the year is too large to tell apart is the end of what can be forecast.
+		var y_next = Years.add(y, _roll_int("impact_schedule", gap_lo, gap_hi, y))
+		if y_next == y:
+			break
+		y = y_next
 
 	# ── Plague and war: scheduled, but only a chance each time ──
 	for spec: Array in [
@@ -3722,10 +3732,10 @@ func forecast_events() -> Array:
 			["nuclear", "nuclear_fires", "nuclear_schedule", NUCLEAR_GAP_MIN, NUCLEAR_GAP_MAX,
 				_next_nuclear_year, nuclear_probability(), "Projected exchange",
 				"A strategic exchange is due in year %s (%s from now), and at today's odds (%d%%) it happens. Military spending, the reactor fleet and the standing tension all move that number."]]:
-		var py: int = int(spec[5])
+		var py = spec[5]
 		var prob: float = float(spec[6])
 		var pguard: int = 0
-		var puntil: int = year + int(forecast_horizon_years(str(spec[0])))
+		var puntil = Years.add(year, int(forecast_horizon_years(str(spec[0]))))
 		while py <= puntil and pguard < FORECAST_MAX_EVENTS:
 			pguard += 1
 			if prob > 0.0 and _roll(str(spec[1]), py) < prob:
@@ -3737,10 +3747,13 @@ func forecast_events() -> Array:
 					"desc": str(spec[8]) % [TimelineCanvas.fmt_year(float(py)),
 						Units.format_si(float(py - year), "yr"), int(round(prob * 100.0))],
 				})
-			py += _roll_int(str(spec[2]), int(spec[3]), int(spec[4]), py)
+			var py_next = Years.add(py, _roll_int(str(spec[2]), int(spec[3]), int(spec[4]), py))
+			if py_next == py:
+				break
+			py = py_next
 
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a["year"]) < int(b["year"]))
+		return float(a["year"]) < float(b["year"]))
 	return out
 
 
@@ -3772,33 +3785,35 @@ var _roll_rng := RandomNumberGenerator.new()
 
 ## Seed for one decision on one occasion.  Mixes like Polities._seed_for does: the same
 ## avalanche constants, so a one-bit change in the year or the tag moves the whole value.
-func _roll_seed(tag: String, salt: int, salt2: int) -> int:
+## The salts are untyped because a year is one of them, and past an int's reach a year typed
+## into an int arrives as the same number every year (see Years.salt).
+func _roll_seed(tag: String, salt, salt2) -> int:
 	var h: int = (galaxy_seed ^ tag.hash()) * 0x9E3779B1
-	h = (h ^ (salt * 0x85EBCA6B)) * 0xC2B2AE35
-	h = (h ^ (salt2 * 0x27D4EB2F)) * 0x165667B1
+	h = (h ^ (Years.salt(salt) * 0x85EBCA6B)) * 0xC2B2AE35
+	h = (h ^ (Years.salt(salt2) * 0x27D4EB2F)) * 0x165667B1
 	return absi(h) & 0x7FFFFFFF
 
 
 ## A repeatable roll in [0, 1).
-func _roll(tag: String, salt: int = 0, salt2: int = 0) -> float:
+func _roll(tag: String, salt = 0, salt2 = 0) -> float:
 	_roll_rng.seed = _roll_seed(tag, salt, salt2)
 	return _roll_rng.randf()
 
 
 ## A repeatable roll in [lo, hi).
-func _roll_range(tag: String, lo: float, hi: float, salt: int = 0, salt2: int = 0) -> float:
+func _roll_range(tag: String, lo: float, hi: float, salt = 0, salt2 = 0) -> float:
 	return lo + (hi - lo) * _roll(tag, salt, salt2)
 
 
 ## A repeatable whole number in [lo, hi], inclusive at both ends like randi_range.
-func _roll_int(tag: String, lo: int, hi: int, salt: int = 0, salt2: int = 0) -> int:
+func _roll_int(tag: String, lo: int, hi: int, salt = 0, salt2 = 0) -> int:
 	if hi <= lo:
 		return lo
 	return lo + int(_roll(tag, salt, salt2) * float(hi - lo + 1)) % (hi - lo + 1)
 
 
 ## A repeatable index into a list of `n` things.
-func _roll_pick(tag: String, n: int, salt: int = 0, salt2: int = 0) -> int:
+func _roll_pick(tag: String, n: int, salt = 0, salt2 = 0) -> int:
 	if n <= 1:
 		return 0
 	return mini(n - 1, int(_roll(tag, salt, salt2) * float(n)))
@@ -4601,7 +4616,7 @@ func request_lineage(world: String) -> String:
 		"A request goes out to %s (%.1f ly) for the %s sequence%s its laboratories wrote. Expected back in ~%s." % [
 			_body_display_name(world), d, _trait_list_text(novel),
 			"" if novel.size() == 1 else "s", Units.format_si(2.0 * d, "yr")],
-		"lineage_req_%s_%d" % [world, year])
+		"lineage_req_%s_%s" % [world, year])
 	return ""
 
 
@@ -4634,7 +4649,7 @@ func _check_lineage_transfers() -> void:
 			_announce("No answer from %s" % _body_display_name(str(m.get("world", ""))),
 				"The request to %s for its sequence data has gone unanswered." % \
 					_body_display_name(str(m.get("world", ""))),
-				"lineage_none_%s_%d" % [str(m.get("world", "")), year])
+				"lineage_none_%s_%s" % [str(m.get("world", "")), year])
 			continue
 		var got: Array = []
 		for v in (m.get("traits", []) as Array):
@@ -4651,7 +4666,7 @@ func _check_lineage_transfers() -> void:
 				"is" if got.size() == 1 else "are",
 				"it" if got.size() == 1 else "them",
 				"it" if got.size() == 1 else "them"],
-			"lineage_got_%s_%d" % ["_".join(got), year])
+			"lineage_got_%s_%s" % ["_".join(got), year])
 	lineage_transfers = still
 
 
@@ -4744,7 +4759,7 @@ func _on_lineage_direct_requested(world: String, trait_id: String) -> void:
 			"The %s sequence is going into the population of %s. A rollout takes about %s." % [
 				StockData.trait_label(trait_id), _body_display_name(world),
 				Units.format_si(StockData.splice_years_needed(stock_of(world)), "yr")],
-			"splice_%s_%s_%d" % [world, trait_id, year])
+			"splice_%s_%s_%s" % [world, trait_id, year])
 	_on_star_selected_info(world)
 	refresh_star_map()
 
@@ -5236,7 +5251,7 @@ func _advance_lineages(dt_years: float) -> void:
 				_announce("Sequence in the population",
 					"Everyone born on %s now carries %s." % [
 						_body_display_name(w), StockData.trait_label(splicing)],
-					"spliced_%s_%s_%d" % [w, splicing, year])
+					"spliced_%s_%s_%s" % [w, splicing, year])
 			_world_stock[w] = st
 			continue
 		# Only a lineage of its own writes anything: a colony that is still recognisably the
@@ -5271,7 +5286,7 @@ func _advance_lineages(dt_years: float) -> void:
 				_announce("A colony writes its own sequence",
 					"The laboratories of %s have worked out %s, and their people carry it. The sequence can be asked for." % [
 						_body_display_name(w), StockData.trait_label(found)],
-					"wrote_%s_%s_%d" % [w, found, year])
+					"wrote_%s_%s_%s" % [w, found, year])
 		_world_stock[w] = st
 
 
@@ -5301,7 +5316,7 @@ func _check_population_splits() -> void:
 		if _world_gone(world) or float(world_pop.get(world, 0.0)) <= 0.0:
 			continue
 		var threshold: int     = _split_thresholds.get(world, 500_000)
-		var years_elapsed: int = year - int(_colonized_year[world])
+		var years_elapsed: float = float(year) - float(_colonized_year[world])
 		if years_elapsed < threshold:
 			continue
 
@@ -5315,7 +5330,7 @@ func _check_population_splits() -> void:
 			continue   # node already existed (e.g. replay) — no notification
 
 		var epithet: String = EvolutionTreeData.epithet_for(world)
-		print("[Game] Lineage divergence: H. sapiens %s after %d years on %s" % [
+		print("[Game] Lineage divergence: H. sapiens %s after %.0f years on %s" % [
 			epithet, years_elapsed, EvolutionTreeData.world_name(world)
 		])
 		var notif: Dictionary = {
@@ -5446,7 +5461,7 @@ func _refresh_speed_buttons() -> void:
 
 ## The Sun's radius in AU at a year, from the star's own state (mass included).  Kept as a method
 ## because the engulfment checks below read it every year.
-func _get_sun_radius_au(y: int) -> float:
+func _get_sun_radius_au(y) -> float:
 	return SolarSystem.sun_radius_au(float(y))
 
 
@@ -5584,7 +5599,7 @@ func aim_star_thruster(star_name: String) -> bool:
 	_announce("Thruster aimed at %s" % star_name,
 		"The Shkadov mirror is trimmed to push Sol towards %s, %s light-years away. The aim is a heading, not a guidance system: it holds until it is set again, and the star does not stop when it gets there." % [
 			star_name, Units.format_si(heading.length(), "").strip_edges()],
-		"star_aim_%s_%d" % [star_name, year])
+		"star_aim_%s_%s" % [star_name, year])
 	return true
 
 
@@ -5651,7 +5666,7 @@ func _check_extinction_events() -> void:
 	# The largest it has been since the last check, not its size now: at speed one tick covers
 	# tens of thousands of years, and the red-giant tip is past Earth's orbit for under a million.
 	# A clock that moved backwards (a new run, the console) starts the span afresh.
-	var since: int = _extinction_checked_year
+	var since = _extinction_checked_year
 	if since < 0 or since > year:
 		since = year
 	_extinction_checked_year = year
@@ -5694,7 +5709,7 @@ func _check_extinction_events() -> void:
 				_announce(cause,
 					"%s Inhabited worlds in the Sol system: 0. Settled holdings beyond Sol: %d." % [
 						event_line, beyond],
-					"sol_lost_%s_%d" % [cause, year])
+					"sol_lost_%s_%s" % [cause, year])
 			elif year >= sun_nebula_year():
 				trigger_game_over(cause, event_line + " Inhabited worlds: 0. Remnant: white dwarf, cooling.")
 			else:
@@ -5706,7 +5721,7 @@ const _PLANET_NAMES: Array = ["mercury", "venus", "earth", "mars", "asteroid_bel
 var _engulfed_planets: Dictionary = {}   # planet name → true once destroyed by the Sun
 ## The year _check_extinction_events last ran for, so the next one can take the photosphere's peak
 ## over the span between them.  -1 until the first check.
-var _extinction_checked_year: int = -1
+var _extinction_checked_year = -1
 
 ## Destroy any planet now inside the Sun's radius: remove its 3-D body (moons, rings, orbital
 ## infrastructure, orbit line) and wipe its colony, population and roster, and its moons' with
@@ -5727,7 +5742,7 @@ func _destroy_engulfed_planets(sun_au: float) -> void:
 			changed = true
 			_announce("World destroyed",
 				"%s falls within Sol's photosphere." % pname.capitalize(),
-				"engulf_%s_%d" % [pname, year])
+				"engulf_%s_%s" % [pname, year])
 		# Its moons go with it: they orbit inside the same photosphere.  Walked for every engulfed
 		# planet rather than only the newly engulfed one, so a save written before moons were
 		# taken with their planet catches up on its next year.
@@ -5742,7 +5757,7 @@ func _destroy_engulfed_planets(sun_au: float) -> void:
 				_announce("World destroyed",
 					"%s falls within Sol's photosphere with %s." % [
 						_body_display_name(mid), pname.capitalize()],
-					"engulf_%s_%d" % [mid, year])
+					"engulf_%s_%s" % [mid, year])
 	if changed:
 		_refresh_launch_endpoints()
 
@@ -5787,7 +5802,7 @@ func _on_restart_requested() -> void:
 ## stays in the signature because it is what makes the call meaningful to read at the two places
 ## that make it, and it is the obvious thing to reach for if any of this work ever has to scale
 ## with the gap instead of being evaluated at the far end of it.
-func _on_years_advanced_fast(_years_advanced: int) -> void:
+func _on_years_advanced_fast(_years_advanced) -> void:
 	_advance_star_formation()   # fast-forward can cross many stellar generations at once
 	_refresh_stats()
 	# Snapshot interval scales with the timescale so that roughly the same
@@ -7284,7 +7299,7 @@ func _finish_disassembly(body: String) -> void:
 		stores = "Its stores stay with its moons."
 	_announce("World disassembled",
 		"The last of %s is in orbit. %s" % [_body_display_name(body), stores],
-		"disasm_%s_%d" % [body, year])
+		"disasm_%s_%s" % [body, year])
 
 
 ## Per-world extraction allocation: planet → { compound → weight }.  Empty (the default) means
@@ -8235,7 +8250,7 @@ func _on_research_completed(node: ResearchNode) -> void:
 
 # ── Date helpers ─────────────────────────────────────────────────────────────
 
-func _days_in_month(m: int, y: int) -> int:
+func _days_in_month(m: int, y) -> int:
 	var base: Array[int] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 	if m == 1 and is_leap(y):
 		return 29
@@ -8245,7 +8260,7 @@ func _days_in_month(m: int, y: int) -> int:
 ## Only a damaged or hand-edited file is ever off it, but _days_in_month indexes a twelve-entry
 ## table with the month and _to_abs_day does that for every month up to it, so one month of
 ## 700 002 was seven hundred thousand script errors on a single load.
-func _calendar_date(y: int, m: int, d: int) -> Array:
+func _calendar_date(y, m: int, d: int) -> Array:
 	var cm: int = clampi(m, 0, 11)
 	return [y, cm, clampi(d, 0, _days_in_month(cm, y) - 1)]
 
@@ -8276,8 +8291,8 @@ func _leap_years_through(y: int) -> int:
 	var count := y / 4 - y / 100 + y / 400
 	return count
 
-func _date_add_days(sy: int, sm: int, sd: int, n: int) -> Array:
-	var ry := sy
+func _date_add_days(sy, sm: int, sd: int, n: int) -> Array:
+	var ry = sy
 	var rm := sm
 	var rd := sd + n
 	while rd >= _days_in_month(rm, ry):
@@ -8285,24 +8300,40 @@ func _date_add_days(sy: int, sm: int, sd: int, n: int) -> Array:
 		rm += 1
 		if rm >= 12:
 			rm = 0
-			ry += 1
+			ry = Years.add(ry, 1)
 	return [ry, rm, rd]
+
+## Days from one date to another (negative if the second is earlier).  The calendar's own exact
+## count while both years are ints a day count can hold; past that, an estimate in floats — a year
+## near 1e20 cannot tell its days apart, and an absolute day count there overflows an int.
+const _DAY_COUNT_EXACT_YEARS: int = 1_000_000_000_000
+func _days_from(y1, m1: int, d1: int, y2, m2: int, d2: int) -> float:
+	y1 = Years.held(y1)      # a launch record's year comes back from JSON a float, whole or not
+	y2 = Years.held(y2)
+	if y1 is int and y2 is int and absi(y1) < _DAY_COUNT_EXACT_YEARS \
+			and absi(y2) < _DAY_COUNT_EXACT_YEARS:
+		return float(_to_abs_day(y2, m2, d2) - _to_abs_day(y1, m1, d1))
+	return (float(y2) - float(y1)) * 365.2425 + float(_day_of_year(m2, d2) - _day_of_year(m1, d1))
+
+## Days into a common year of month `m` (0-11) and day `d` (0-based).
+func _day_of_year(m: int, d: int) -> int:
+	var total: int = d
+	for i in range(clampi(m, 0, 12)):
+		total += _days_in_month(i, 2001)
+	return total
 
 # ── Launch logic ──────────────────────────────────────────────────────────────
 
 func _compute_launch_display_data() -> Array:
 	var result: Array = []
-	var today_abs := _to_abs_day(year, month, day)
 	for launch in active_launches:
 		var entry: Dictionary = (launch as Dictionary).duplicate()
 		if launch["status"] == "active":
-			var end_abs := _to_abs_day(
-				int(launch["end_year"]), int(launch["end_month"]), int(launch["end_day"])
-			)
-			entry["days_remaining"] = max(0, end_abs - today_abs)
-			var start_abs := _to_abs_day(int(launch.get("start_year", year)),
-				int(launch.get("start_month", month)), int(launch.get("start_day", day)))
-			entry["days_to_departure"] = max(0, start_abs - today_abs)
+			entry["days_remaining"] = maxi(0, int(_days_from(year, month, day,
+				launch["end_year"], int(launch["end_month"]), int(launch["end_day"]))))
+			entry["days_to_departure"] = maxi(0, int(_days_from(year, month, day,
+				launch.get("start_year", year), int(launch.get("start_month", month)),
+				int(launch.get("start_day", day)))))
 		result.append(entry)
 	return result
 
@@ -8530,8 +8561,9 @@ func _on_launch_requested(params: Dictionary) -> void:
 	# the flight time were priced for.  A date already gone by is flown now.
 	var booked: Variant = params.get("start_date", null)
 	if booked is Array and (booked as Array).size() == 3:
-		start_offset = maxi(0, _to_abs_day(int(booked[0]), int(booked[1]) - 1, int(booked[2]) - 1)
-			- _to_abs_day(year, month, day))
+		# Against the date the panel was given (Years.cal), which past an int's reach is a stand-in.
+		start_offset = maxi(0, int(_days_from(Years.cal(year), month, day,
+			int(booked[0]), int(booked[1]) - 1, int(booked[2]) - 1)))
 	# The panel already folded the origin's duration discount into params.duration,
 	# so use it directly — re-applying here would shorten the trip twice and make
 	# the actual arrival disagree with the time shown at launch.
@@ -8732,7 +8764,7 @@ func _build_launch_mods_map() -> Dictionary:
 ## the current date, defaults its origin to the planet being viewed, and shows any
 ## launch-infrastructure discounts (e.g. a Space Elevator).
 func refresh_launch_panel() -> void:
-	launch_panel.set_game_date(year, month + 1, day + 1)
+	launch_panel.set_game_date(Years.cal(year), month + 1, day + 1)
 	launch_panel.set_current_planet(current_planet)
 	launch_panel.set_launch_mods(_build_launch_mods_map())
 	_push_colony_stock()
@@ -8928,9 +8960,10 @@ func _on_colonize_requested(star_name: String, gamma_max: float, accel: float) -
 	var speed_desc: String = ("%d%% c" % int(round(peak_beta * 100.0))) if peak_gamma < 100.0 \
 		else ("γ %s" % Units.format_si(peak_gamma, ""))
 	_announce("Interstellar Launch",
-		"A colony ship departs Sol for %s, cruising at %s. Estimated arrival: year %d (%s transit)." % [
-			star_name, speed_desc, int(round(float(year) + years)), Units.format_si(years, "yr")],
-		"interstellar_launch_%s_%d" % [star_name, year])
+		"A colony ship departs Sol for %s, cruising at %s. Estimated arrival: year %s (%s transit)." % [
+			star_name, speed_desc, year_text(Years.held(round(float(year) + years))),
+			Units.format_si(years, "yr")],
+		"interstellar_launch_%s_%s" % [star_name, year])
 	refresh_star_map()
 
 ## Complete any colony ships whose arrival year has passed → the star is colonised.
@@ -8983,7 +9016,7 @@ func _check_interstellar_arrivals() -> void:
 						_reveal_alignment(target)
 					_announce("Survey complete — %s" % target,
 						"The probe resolves %s and passes the report home, then builds copies that leave for the next unsurveyed stars." % target,
-						"vn_recon_%s_%d" % [target, year])
+						"vn_recon_%s_%s" % [target, year])
 					newly_vn.append(target)
 					continue
 				if vn and vmission == "comms":
@@ -8991,7 +9024,7 @@ func _check_interstellar_arrivals() -> void:
 					_infra_probed[target] = true
 					_announce("Relay online — %s" % target,
 						"A communication relay begins operating at %s. The network now listens from somewhere that is not here." % target,
-						"vn_relay_%s_%d" % [target, year])
+						"vn_relay_%s_%s" % [target, year])
 					newly_vn.append(target)
 					continue
 
@@ -9009,7 +9042,7 @@ func _check_interstellar_arrivals() -> void:
 					if seeded:
 						_announce("Arrival — %s" % target,
 							"Another %s reaches %s, which is already settling itself. Nothing here needed a second landing." % [craft, target],
-							"cluster_extra_%s_%d" % [target, year])
+							"cluster_extra_%s_%s" % [target, year])
 					else:
 						_announce("Foothold in %s" % target,
 							"A %s has landed in %s. The cluster is settled from that one foothold from here on, spreading star to star on its own." % [craft, target],
@@ -9048,7 +9081,7 @@ func _check_interstellar_arrivals() -> void:
 					if not vn:
 						_announce("Interstellar Colony",
 							"A self-sustaining human colony is established around %s, far enough out that it is counted with its region of the galaxy." % target,
-							"interstellar_arrival_%s_%d" % [target, year])
+							"interstellar_arrival_%s_%s" % [target, year])
 				else:
 					_colonize_star(target)
 					_colony_year[target] = year   # start its infrastructure clock
@@ -9080,7 +9113,7 @@ func _check_interstellar_arrivals() -> void:
 						_announce("Interstellar Colony",
 							"A self-sustaining human colony is established around %s. Inhabited star systems: %d." % [
 								target, colonized_stars.size() + 1],
-							"interstellar_arrival_%s_%d" % [target, year])
+							"interstellar_arrival_%s_%s" % [target, year])
 					else:
 						newly_vn.append(target)
 		else:
@@ -10390,7 +10423,7 @@ func _check_front_detected() -> void:
 	_announce("Something else is replicating",
 		"Probes not ours are spreading from the galactic centre, %s away. The light saying so left %s ago, so the front is already nearer than it looks — and it is taking every system it reaches." % [
 			Units.format_si(dist, "ly"), Units.format_si(float(year) - front_year, "yr")],
-		"front_seen_%d" % year)
+		"front_seen_%s" % year)
 
 
 ## Distance from Sol to the nearest cell the front holds — from where Sol IS, so a Shkadov
@@ -11447,7 +11480,7 @@ func _detect_alien_signatures(dyears: float) -> void:
 				_announce("Signature detected",
 					"A non-thermal electromagnetic signature resolves at %s (%.1f ly). Emission predates detection by ≥%d yr (light-travel time)." % [
 						star, dist, int(dist)],
-					"detect_%s_%d" % [star, year],
+					"detect_%s_%s" % [star, year],
 					{"star": star})
 
 ## Alien civilisations expand: each occupied system has a per-year chance to found a colony
@@ -11659,12 +11692,12 @@ func _alien_wars(dyears: float) -> void:
 				_announce("%s is gone" % str(loser["name"]),
 					"%s has taken the last system of %s. The %s hold nothing there now." % [
 						str(winner["name"]), str(loser["name"]), str(loser["race_name"])],
-					"conquest_end_%s_%d" % [loser_pid, year])
+					"conquest_end_%s_%s" % [loser_pid, year])
 			else:
 				_announce("A system changes hands",
 					"%s has taken %s from %s." % [str(winner["name"]), tgt,
 						str(loser.get("name", "its neighbour"))],
-					"conquest_%s_%d" % [tgt, year])
+					"conquest_%s_%s" % [tgt, year])
 
 
 ## Polity id → how many systems it holds that still have a civilisation in them.  A system our
@@ -11704,11 +11737,11 @@ func _launch_alien_attacks(dyears: float) -> void:
 				"Berserker stockpile: %d. Hostile strike rate: %d%% of baseline." % [
 					_item_stock("Berserker"),
 					int(round(_deterrence_mult(deter_strength) * 100.0))],
-				"deterrent_on_%d" % year)
+				"deterrent_on_%s" % year)
 		else:
 			_announce("Deterrence lapsed",
 				"Berserker stockpile: 0. Hostile strike rate: 100% of baseline.",
-				"deterrent_off_%d" % year)
+				"deterrent_off_%s" % year)
 	# Hard-cap the number of missiles in flight — this bounds the array, the per-tick
 	# resolution work, and the event/timeline spam even when aliens have overrun the map.
 	if incoming_attacks.size() >= RKKV_MAX_INFLIGHT:
@@ -11800,7 +11833,7 @@ func _launch_alien_attacks(dyears: float) -> void:
 		_rkkv_notice_year = float(year)
 		var note: String = "%d relativistic projectiles are tracked inbound toward human worlds." % launched \
 			if launched > 1 else "A relativistic projectile is tracked inbound toward a human world."
-		_announce("Relativistic projectiles inbound", note, "rkkv_notice_%d" % year)
+		_announce("Relativistic projectiles inbound", note, "rkkv_notice_%s" % year)
 
 ## Resolve relativistic missiles whose arrival year has passed.  A colony strike wipes that
 ## colony out; a Sol strike guts the home population.  Impacts are COALESCED into at most two
@@ -11910,7 +11943,7 @@ func _check_incoming_attacks() -> void:
 			_announce("%s — Earth" % _strike_title(str(earth_by["kind"])),
 				"%s%s The species endures in %d settled place%s beyond it." % [
 					struck, "" if why_e == "" else " " + why_e, elsewhere, "" if elsewhere == 1 else "s"],
-				"rkkv_hit_earth_%d" % year)
+				"rkkv_hit_earth_%s" % year)
 	if not worlds_lost.is_empty():
 		var first: Dictionary = lost_by[0]
 		var same: bool = true
@@ -11933,7 +11966,7 @@ func _check_incoming_attacks() -> void:
 			desc = "%d worlds are annihilated by strikes%s." % [worlds_lost.size(),
 				", %d of them by laser, which nothing can intercept" % lasers if lasers > 0 else ""]
 		_announce("%s — colony lost" % _strike_title(str(first["kind"])) if same else "Colonies lost",
-			desc, "rkkv_hit_world_%d" % year)
+			desc, "rkkv_hit_world_%s" % year)
 	if resolved:
 		_star_map_changed()
 
@@ -12085,7 +12118,7 @@ func _on_laser_requested(star_name: String) -> void:
 	_announce("Laser Fired",
 		"A directed-energy pulse streaks toward %s at the speed of light. Impact in ~%s." % [
 			star_name, Units.format_si(dist, "yr")],
-		"laser_%s_%d" % [star_name, year])
+		"laser_%s_%s" % [star_name, year])
 	refresh_star_map()
 
 ## Launch a von Neumann berserker swarm at a star system.  Uses the same speed/accel flight
@@ -12125,7 +12158,7 @@ func _on_berserker_requested(star_name: String, gamma_max: float, accel: float, 
 		"%d von Neumann berserker seed%s accelerate toward %s at %s. Arrival in ~%s; they will replicate." % [
 			launched, "" if launched == 1 else "s", star_name,
 			StarMapPanel.fmt_beta(float(plan["peak_gamma"])), Units.format_si(years, "yr")],
-		"berserker_%s_%d" % [star_name, year])
+		"berserker_%s_%s" % [star_name, year])
 	refresh_star_map()
 
 ## Relativistic weaponry (player missiles + recon probes) unlock with interstellar flight.
@@ -12175,14 +12208,14 @@ func _on_missile_requested(star_name: String, gamma_max: float, accel: float, co
 		launched, "" if launched == 1 else "s", star_name,
 		StarMapPanel.fmt_beta(float(plan["peak_gamma"])), Units.format_si(years, "yr")]
 	if why == "":
-		_announce("Relativistic missiles launched", flight, "pmissile_%s_%d" % [star_name, year])
+		_announce("Relativistic missiles launched", flight, "pmissile_%s_%s" % [star_name, year])
 	else:
 		var dname: String = str(DoctrineData.get_doctrine(contact_doctrine).get("name", contact_doctrine))
 		var order: String = ("%s answers the strike from %s." % [dname, star_name]) if why == "answer" \
 			else ("%s fires first on a civilisation for having been found." % dname)
 		_announce("Doctrine: missiles launched",
 			"Standing orders, not a command: %s %s The Contact Doctrine is set in the Automation panel; under Appeasement nothing is fired." % [order, flight],
-			"pmissile_%s_%d" % [star_name, year])
+			"pmissile_%s_%s" % [star_name, year])
 	# The player's own launch is drawn at once.  A doctrine can fire at thousands of systems in one
 	# tick, and rebuilding an open map for each was a freeze of its own: it is marked, and redrawn once.
 	if why == "":
@@ -12236,7 +12269,7 @@ func _on_fleet_requested(star_name: String, gamma_max: float, accel: float, coun
 		"%s accelerate toward %s at %s. Arrival in ~%s. If they outnumber its defences, it will be taken and given a government allied to us; nothing there is destroyed." % [
 			FactionIntel.weapon_text("fleet", launched), star_name,
 			StarMapPanel.fmt_beta(float(plan["peak_gamma"])), Units.format_si(years, "yr")],
-		"fleet_%s_%d" % [star_name, year])
+		"fleet_%s_%s" % [star_name, year])
 	refresh_star_map()
 
 ## Where a flight launched at a colony left from, as the map needs it: the position recorded at
@@ -12455,7 +12488,7 @@ func _record_aggression(src: String, what: String, against_us: bool) -> void:
 	_announce("The alliance will answer %s" % src,
 		"%s %s. Our allies (%d system%s) will strike it until it has been punished: each acts once the light of it reaches them, and the nearest to have seen it fires." % [
 			src, what, allies.size(), "" if allies.size() == 1 else "s"],
-		"punish_owed_%s_%d" % [src, year], {"star": src})
+		"punish_owed_%s_%s" % [src, year], {"star": src})
 
 ## The chance the target's lasers stop one punitive strike.
 static func _allied_intercept_chance(lasers: int) -> float:
@@ -12511,7 +12544,7 @@ func _apply_alliance_punishment() -> void:
 			"%s fires on %s to punish it: %s %s. Impact in ~%s.%s" % [by, off, off,
 				str(rec.get("act", "attacked the alliance")), Units.format_si(due - float(year), "yr"),
 				"" if int(rec["attempts"]) == 1 else " Attempt %d." % int(rec["attempts"])],
-			"punish_launch_%s_%d" % [off, year], {"star": off})
+			"punish_launch_%s_%s" % [off, year], {"star": off})
 	if launched:
 		_star_map_changed()
 
@@ -12545,7 +12578,7 @@ func _check_allied_strikes() -> void:
 			_announce("Allied strike stopped",
 				"The lasers at %s stop the strike from %s. The alliance will try again once word of it reaches %s, in ~%s." % [
 					t, by, by, Units.format_si(maxf(heard - float(year), 0.0), "yr")],
-				"punish_stopped_%s_%d" % [t, year], {"star": t})
+				"punish_stopped_%s_%s" % [t, year], {"star": t})
 			continue
 		var what: String = str((_punish_owed.get(t, {}) as Dictionary).get("act", "attacked the alliance"))
 		_chronicle_known_at(t, "Allied strike from %s reached %s. Civilisation at %s removed: punished for an aggression against the alliance." % [by, t, t])
@@ -12568,7 +12601,7 @@ func _close_punishment(off: String, how: String, by: String = "", what: String =
 		_announce("Punished: %s" % off,
 			"The allied strike from %s reaches %s, which %s. The civilisation there is gone and the alliance stands down%s." % [
 				by, off, what, "" if n <= 1 else ", after %d strikes" % n],
-			"punish_done_%s_%d" % [off, year], {"star": off})
+			"punish_done_%s_%s" % [off, year], {"star": off})
 	elif how == "taken":
 		_chronicle_known_at(off, "The alliance stands down at %s: the government that attacked it no longer holds the system." % off)
 	elif how == "allied":
@@ -12630,7 +12663,7 @@ func _on_vn_probe_requested(star_name: String, gamma_max: float, accel: float,
 	_announce("von Neumann probe away",
 		"A self-replicating seed departs for %s under %s orders. %s" % [
 			star_name, str(mi["name"]).to_lower(), str(mi["desc"])],
-		"vn_launch_%s_%d" % [star_name, year])
+		"vn_launch_%s_%s" % [star_name, year])
 	refresh_star_map()
 
 func _on_probe_requested(star_name: String, gamma_max: float, accel: float) -> void:
@@ -12661,7 +12694,7 @@ func _on_probe_requested(star_name: String, gamma_max: float, accel: float) -> v
 	_announce("Recon probe launched",
 		"A lightweight probe departs Sol for %s. Arrival in ~%s; it will resolve the system's full state." % [
 			star_name, Units.format_si(years, "yr")],
-		"probe_%s_%d" % [star_name, year])
+		"probe_%s_%s" % [star_name, year])
 	refresh_star_map()
 
 ## Resolve probes that have arrived: full current intel on their target (overrides the
@@ -12684,11 +12717,11 @@ func _check_probe_arrivals() -> void:
 				_announce("Probe report — %s" % t,
 					"The probe resolves %s. Its government is %s. Full infrastructure recorded." % [
 						t, _traits_text(t)],
-					"probe_report_%s_%d" % [t, year])
+					"probe_report_%s_%s" % [t, year])
 			else:
 				_announce("Probe report — %s" % t,
 					"The probe resolves %s: no civilisation present." % t,
-					"probe_report_%s_%d" % [t, year])
+					"probe_report_%s_%s" % [t, year])
 		else:
 			still.append(m)
 	probe_missions = still
@@ -12722,7 +12755,7 @@ func _on_message_requested(star_name: String, kind: String) -> void:
 	_announce("Transmission sent",
 		"%s message dispatched to %s (%.1f ly). A reply, if any, returns in ~%s." % [
 			kind.capitalize(), star_name, dist, Units.format_si(2.0 * dist, "yr")],
-		"msg_%s_%s_%d" % [kind, star_name, year])
+		"msg_%s_%s_%s" % [kind, star_name, year])
 	refresh_star_map()
 
 ## Resolve message round-trips whose reply has arrived.
@@ -12805,12 +12838,12 @@ func _resolve_own_colony_trade(m: Dictionary, star: String, world: String, where
 			_announce("Consignment refused at %s" % star,
 				"The consignment to %s came back: it has declared independence and takes no consignments from us. Returned to %s: %s." % [
 					star, where, TradeData.bundle_text(offer)],
-				"ship_lost_%s_%d" % [star, year])
+				"ship_lost_%s_%s" % [star, year])
 		else:
 			_announce("Nothing left at %s" % star,
 				"The consignment to %s came back: the colony is gone. Returned to %s: %s." % [
 					star, where, TradeData.bundle_text(offer)],
-				"ship_lost_%s_%d" % [star, year])
+				"ship_lost_%s_%s" % [star, year])
 		return
 	var got: Dictionary = m.get("got", {})
 	var short: Dictionary = m.get("short", {})
@@ -12823,7 +12856,7 @@ func _resolve_own_colony_trade(m: Dictionary, star: String, world: String, where
 	_announce("Consignment from %s" % star,
 		"Received at %s: %s. Delivered to the colony: %s.%s" % [
 			where, text, TradeData.bundle_text(offer), tail],
-		"ship_%s_%d" % [star, year])
+		"ship_%s_%s" % [star, year])
 
 
 ## Apply a diplomatic reply, by how the system's government regards us (Polities.ATTITUDES): a
@@ -12842,7 +12875,7 @@ func _resolve_message(star: String, kind: String) -> void:
 			_chronicle_known_at(star, "Reply from %s: contact acknowledged." % star)
 			_announce("Reply from %s" % star,
 				"Contact established. %s is %s." % [star, _traits_text(star)],
-				"reply_%s_%d" % [star, year])
+				"reply_%s_%s" % [star, year])
 		"ally":
 			# Who accepts depends on attitude: a friendly system allies with us, a neutral one
 			# only once it already trades with us, an unfriendly one never — and a hostile one
@@ -12854,21 +12887,21 @@ func _resolve_message(star: String, kind: String) -> void:
 				_diplo_status[star] = "war"
 				_chronicle_known_at(star, "Reply from %s: overture rebuffed. Standing: at war." % star)
 				_announce("Reply from %s" % star,
-					"%s rebuffs the overture and turns openly hostile." % star, "reply_%s_%d" % [star, year])
+					"%s rebuffs the overture and turns openly hostile." % star, "reply_%s_%s" % [star, year])
 			elif standing == "war":
 				_chronicle_known_at(star, "Reply from %s: alliance refused. Standing: at war." % star)
 				_announce("Reply from %s" % star,
-					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
+					"%s refuses: the two civilisations are at war." % star, "reply_%s_%s" % [star, year])
 			elif standing == "allied":
 				# An overture to an ally — a second one sent before the first was answered, or one
 				# sent since.  A neutral ally is no longer "trading", so this fell to the refusal
 				# below and the reply said it declined an alliance it is in.
 				_chronicle_known_at(star, "Reply from %s: the alliance stands." % star)
-				_announce("Reply from %s" % star, "%s reaffirms the alliance." % star, "reply_%s_%d" % [star, year])
+				_announce("Reply from %s" % star, "%s reaffirms the alliance." % star, "reply_%s_%s" % [star, year])
 			elif att == "friendly" or (att == "neutral" and standing == "trading"):
 				_diplo_status[star] = "allied"
 				_chronicle_known_at(star, "Reply from %s: alliance accepted." % star)
-				_announce("Reply from %s" % star, "%s accepts an alliance." % star, "reply_%s_%d" % [star, year])
+				_announce("Reply from %s" % star, "%s accepts an alliance." % star, "reply_%s_%s" % [star, year])
 			else:
 				# Declined, not resented: the standing is what it was, or contact if there was none.
 				if standing == "":
@@ -12878,7 +12911,7 @@ func _resolve_message(star: String, kind: String) -> void:
 				_chronicle_known_at(star, "Reply from %s: alliance declined (%s toward us). Standing: %s." % [
 					star, att, FactionIntel.standing_label(str(_diplo_status[star])).to_lower()])
 				_announce("Reply from %s" % star,
-					"%s declines the alliance: %s." % [star, why], "reply_%s_%d" % [star, year])
+					"%s declines the alliance: %s." % [star, why], "reply_%s_%s" % [star, year])
 		"trade":
 			# A fixed-cache trade message, from saves made before trade proposals existed (a
 			# proposal carries an "offer" and is resolved by _resolve_trade instead).  A neutral
@@ -12888,7 +12921,7 @@ func _resolve_message(star: String, kind: String) -> void:
 			if trades and str(_diplo_status.get(star, "")) == "war":
 				_chronicle_known_at(star, "Reply from %s: trade refused. Standing: at war." % star)
 				_announce("Reply from %s" % star,
-					"%s refuses: the two civilisations are at war." % star, "reply_%s_%d" % [star, year])
+					"%s refuses: the two civilisations are at war." % star, "reply_%s_%s" % [star, year])
 			elif trades:
 				if _diplo_status.get(star, "") != "allied":
 					_diplo_status[star] = "trading"
@@ -12898,15 +12931,15 @@ func _resolve_message(star: String, kind: String) -> void:
 				_chronicle_known_at(star, "Reply from %s: trade accepted." % star)
 				_announce("Reply from %s" % star,
 					"%s agrees to trade. A cache of science, energy, and materials is received." % star,
-					"reply_%s_%d" % [star, year])
+					"reply_%s_%s" % [star, year])
 			else:
 				_chronicle_known_at(star, "Reply from %s: trade refused." % star)
-				_announce("Reply from %s" % star, "%s refuses to trade." % star, "reply_%s_%d" % [star, year])
+				_announce("Reply from %s" % star, "%s refuses to trade." % star, "reply_%s_%s" % [star, year])
 		"war":
 			_diplo_status[star] = "war"
 			_chronicle_known_at(star, "Reply from %s: declaration of war received. Standing: at war." % star)
 			_announce("Reply from %s" % star,
-				"%s registers your declaration of war." % star, "reply_%s_%d" % [star, year])
+				"%s registers your declaration of war." % star, "reply_%s_%s" % [star, year])
 
 # ── Interstellar trade ────────────────────────────────────────────────────────
 # A proposal is composed in the trade panel (trade_panel.gd), valued and judged by TradeData, and
@@ -13066,7 +13099,7 @@ func propose_trade(star: String, world: String, offer: Dictionary, request: Dict
 		"Proposal transmitted to %s (%.1f ly) from %s. Offered: %s. Requested: %s. Reply expected in ~%s." % [
 			star, dist, _body_display_name(world), TradeData.bundle_text(clean_offer),
 			TradeData.bundle_text(clean_request), Units.format_si(2.0 * dist, "yr")],
-		"trade_sent_%s_%d" % [star, year])
+		"trade_sent_%s_%s" % [star, year])
 	refresh_star_map()
 	return ""
 
@@ -13102,7 +13135,7 @@ func _resolve_trade(m: Dictionary) -> void:
 		_announce("No reply from %s" % star,
 			"The proposal to %s went unanswered: no civilisation remains there. Offered goods returned to %s: %s." % [
 				star, where, TradeData.bundle_text(offer)],
-			"trade_none_%s_%d" % [star, year])
+			"trade_none_%s_%s" % [star, year])
 		return
 	_reveal_alignment(star)
 	var vals: Dictionary = TradeData.values(self)
@@ -13124,7 +13157,7 @@ func _resolve_trade(m: Dictionary) -> void:
 		_announce("Trade accepted — %s" % star,
 			"%s accepts the proposal. Received at %s: %s. Delivered: %s." % [
 				star, where, got, TradeData.bundle_text(offer)],
-			"trade_yes_%s_%d" % [star, year])
+			"trade_yes_%s_%s" % [star, year])
 		return
 	_trade_transfer(offer, world)
 	var why: String = ""
@@ -13142,7 +13175,7 @@ func _resolve_trade(m: Dictionary) -> void:
 	_chronicle_known_at(star, "Trade proposal refused. %s" % why)
 	_announce("Trade refused — %s" % star,
 		"%s Offered goods returned to %s: %s." % [why, where, TradeData.bundle_text(offer)],
-		"trade_no_%s_%d" % [star, year])
+		"trade_no_%s_%s" % [star, year])
 
 ## Move a bundle into `world`: materials to its inventory, energy and science to the reserves.
 ## A `world` of "" means every world in the solar system has gone: the reserves still take what
@@ -13233,19 +13266,19 @@ func _check_interstellar_attacks() -> void:
 					("%d berserker swarms" % n) if many else "The berserker swarm",
 					"reach" if many else "reaches", target, "" if many else "s",
 					"The hostile force is annihilated." if had else "Nothing organised remained."],
-				"berserker_hit_%s_%d" % [target, year])
+				"berserker_hit_%s_%s" % [target, year])
 		elif kind == "missile":
 			_announce("Relativistic Impact",
 				"%s %s %s. %s" % [
 					("%d relativistic missiles" % n) if many else "The relativistic missile",
 					"shatter" if many else "shatters", target, outcome],
-				"pmissile_hit_%s_%d" % [target, year])
+				"pmissile_hit_%s_%s" % [target, year])
 		else:
 			_announce("Laser Strike",
 				"%s %s %s. %s" % [
 					("%d laser pulses" % n) if many else "The laser pulse",
 					"lance" if many else "lances", target, outcome],
-				"laser_hit_%s_%d" % [target, year])
+				"laser_hit_%s_%s" % [target, year])
 	_star_map_changed()
 
 ## An attack fleet of `n` warships reached `target`; `struck` if our own weapons emptied it this
@@ -13260,14 +13293,14 @@ func _fleet_arrives(target: String, n: int, struck: bool) -> void:
 			"%s %s %s and find%s no one to take: %s" % [ships, "reach" if many else "reaches",
 				target, "" if many else "s",
 				"our own strike arrived first." if struck else "nothing organised remains there."],
-			"fleet_hit_%s_%d" % [target, year])
+			"fleet_hit_%s_%s" % [target, year])
 		return
 	if str(_diplo_status.get(target, "")) == "allied":
 		_chronicle_known_at(target, "Attack fleet of %s reached %s and stood down: the system is allied with us." % [ships, target])
 		_announce("Attack fleet stands down",
 			"%s %s %s and stand%s down: it allied with us while the fleet was on its way." % [
 				ships, "reach" if many else "reaches", target, "" if many else "s"],
-			"fleet_hit_%s_%d" % [target, year])
+			"fleet_hit_%s_%s" % [target, year])
 		return
 	var lasers: int = int(_alien_infra_at(target, float(year))["lasers"])
 	var need: float = StarMapPanel.fleet_defence(lasers)
@@ -13281,7 +13314,7 @@ func _fleet_arrives(target: String, n: int, struck: bool) -> void:
 			"%s %s %s and %s destroyed by its defences: %d orbital laser%s, which only more than %s warships get through. %s is at war with us." % [
 				ships, "reach" if many else "reaches", target, "are" if many else "is",
 				lasers, "" if lasers == 1 else "s", _n_int(need), target],
-			"fleet_hit_%s_%d" % [target, year], {"star": target})
+			"fleet_hit_%s_%s" % [target, year], {"star": target})
 		return
 	_install_client(target, n, lasers)
 
@@ -13317,7 +13350,7 @@ func _install_client(target: String, n: int, lasers: int) -> void:
 		"%s break the defences of %s (%d orbital laser%s). The %s now hold it, a government of its own %s people allied with us, in place of %s. Nothing there was destroyed." % [
 			ships, target, lasers, "" if lasers == 1 else "s", str(client["name"]),
 			str(client["race_name"]), str(old.get("name", "its government"))],
-		"fleet_hit_%s_%d" % [target, year], {"star": target})
+		"fleet_hit_%s_%s" % [target, year], {"star": target})
 
 ## A whole number of warships, as said.
 static func _n_int(v: float) -> String:
@@ -13398,7 +13431,7 @@ var achievements_earned: Dictionary = {}
 ## stars_at_front is the one the whole rival-front feature exists to produce: how much of the
 ## galaxy was yours when somebody else's probes turned up. Captured once, and never moved again.
 var peak_population: float = 0.0
-var peak_population_year: int = 0
+var peak_population_year = 0
 var peak_stars: int = 0
 var peak_worlds: int = 0
 var stars_at_front: int = -1          # -1 = the front was never seen
@@ -13447,7 +13480,7 @@ func run_summary() -> Array:
 
 	# The rival front, which is the comparison the feature exists to produce.
 	if front_seen:
-		rows.append(["Rival front seen", "year %s" % _summary_year(int(front_year))])
+		rows.append(["Rival front seen", "year %s" % _summary_year(Years.held(front_year))])
 		if stars_at_front >= 0:
 			rows.append(["Stars held when it arrived", str(stars_at_front)])
 
@@ -13467,8 +13500,14 @@ func run_summary() -> Array:
 ## digits than a column can carry, and "1945" is not "1.9 kyr". The unit is carried above the
 ## threshold because "4.2 G" alone does not say what it counts — the same way
 ## _announce_star_lifting already writes a date.
-func _summary_year(y: int) -> String:
-	return str(y) if absi(y) < 10000 else Units.format_si(float(y), "yr")
+## A year as the game prints it: the digits while it is an int, and the timeline's short form
+## (TimelineCanvas.fmt_year) once it is a float — 10²⁰ rather than twenty-one digits.
+func year_text(y) -> String:
+	return str(y) if y is int else TimelineCanvas.fmt_year(float(y))
+
+
+func _summary_year(y) -> String:
+	return str(y) if (y is int and absi(y) < 10000) else Units.format_si(float(y), "yr")
 
 
 ## The record as one block of text, for the clipboard.  Two runs are compared by someone pasting
@@ -13480,7 +13519,7 @@ func run_summary_text() -> String:
 	var earned: Array = []
 	for id: String in achievements_earned:
 		earned.append("%s (%s)" % [AchievementData.name_of(id),
-			_summary_year(int(achievements_earned[id]))])
+			_summary_year(Years.held(achievements_earned[id]))])
 	earned.sort()
 	if not earned.is_empty():
 		out += "\n" + "\n".join(earned) + "\n"
@@ -13536,7 +13575,7 @@ const CATASTROPHE_BLAME_WINDOW_YEARS: int = 500
 func _recent_catastrophe() -> String:
 	if _last_catastrophe.is_empty():
 		return ""
-	if year - int(_last_catastrophe.get("year", 0)) > CATASTROPHE_BLAME_WINDOW_YEARS:
+	if float(year) - float(_last_catastrophe.get("year", 0)) > CATASTROPHE_BLAME_WINDOW_YEARS:
 		return ""
 	return str(_last_catastrophe.get("kind", ""))
 
@@ -13654,24 +13693,24 @@ func _collapse_ending() -> Array:
 	var kind: String = _recent_catastrophe()
 	if kind == "":
 		return ["Population collapse", tail]
-	var hit: int = int(_last_catastrophe.get("year", year))
-	var gap: int = maxi(year - hit, 0)
+	var hit = Years.held(_last_catastrophe.get("year", year))
+	var gap = Years.held(maxf(float(year) - float(hit), 0.0))
 	var what: String = ""
 	var cause: String = "Population collapse"
 	match kind:
 		"asteroid":
 			cause = "Impact"
-			what = "Impactor: year %d." % hit
+			what = "Impactor: year %s." % year_text(hit)
 		"pandemic":
 			cause = "Pandemic"
-			what = "Outbreak: year %d." % hit
+			what = "Outbreak: year %s." % year_text(hit)
 		"nuclear":
 			cause = "Nuclear war"
-			what = "Exchange: year %d." % hit
+			what = "Exchange: year %s." % year_text(hit)
 		_:
 			return ["Population collapse", tail]
 	var span: String = "Collapse followed in the same year." if gap == 0 \
-		else "Interval to collapse: %d year%s." % [gap, "" if gap == 1 else "s"]
+		else "Interval to collapse: %s year%s." % [year_text(gap), "" if gap == 1 else "s"]
 	return [cause, "%s %s %s" % [what, span, tail]]
 
 
@@ -14366,7 +14405,7 @@ func load_game(path: String = "") -> bool:
 				var dk: String = side + "_day"
 				if not (rec.has(mk) or rec.has(dk)):
 					continue
-				var cal: Array = _calendar_date(SaveSchema.whole(rec.get(side + "_year"), year),
+				var cal: Array = _calendar_date(SaveSchema.year_of(rec.get(side + "_year"), year),
 					SaveSchema.whole(rec.get(mk), 0), SaveSchema.whole(rec.get(dk), 0))
 				if rec.has(mk):
 					rec[mk] = cal[1]
@@ -14460,7 +14499,7 @@ func load_game(path: String = "") -> bool:
 	if data.has("colonized_year") and data["colonized_year"] is Dictionary:
 		for k: String in data["colonized_year"]:
 			if SaveSchema.is_num(data["colonized_year"][k]):
-				_colonized_year[k] = int(data["colonized_year"][k])
+				_colonized_year[k] = Years.held(data["colonized_year"][k])
 	if data.has("split_thresholds") and data["split_thresholds"] is Dictionary:
 		for k: String in data["split_thresholds"]:
 			if SaveSchema.is_num(data["split_thresholds"][k]):
@@ -14673,17 +14712,17 @@ func load_game(path: String = "") -> bool:
 		stats["current_population"] = _total_population()
 
 	# Asteroid-impact schedule (old saves: schedule a fresh one from the current year).
-	_next_impact_year = SaveSchema.whole(data.get("next_impact_year"),
-		year + _roll_int("impact_schedule", _impact_gap_min(), _impact_gap_max(), year))
+	_next_impact_year = SaveSchema.year_of(data.get("next_impact_year"),
+		Years.add(year, _roll_int("impact_schedule", _impact_gap_min(), _impact_gap_max(), year)))
 	_impact_cooldown_ms = 0
-	_next_pandemic_year = SaveSchema.whole(data.get("next_pandemic_year"),
-		year + _roll_int("pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX, year))
+	_next_pandemic_year = SaveSchema.year_of(data.get("next_pandemic_year"),
+		Years.add(year, _roll_int("pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX, year)))
 	_pandemic_cooldown_ms = 0
-	_next_nuclear_year = SaveSchema.whole(data.get("next_nuclear_year"),
-		year + _roll_int("nuclear_schedule", NUCLEAR_GAP_MIN, NUCLEAR_GAP_MAX, year))
+	_next_nuclear_year = SaveSchema.year_of(data.get("next_nuclear_year"),
+		Years.add(year, _roll_int("nuclear_schedule", NUCLEAR_GAP_MIN, NUCLEAR_GAP_MAX, year)))
 	_nuclear_cooldown_ms = 0
-	_next_ai_year = SaveSchema.whole(data.get("next_ai_year"),
-		year + _roll_int("ai_schedule", AI_GAP_MIN, AI_GAP_MAX, year))
+	_next_ai_year = SaveSchema.year_of(data.get("next_ai_year"),
+		Years.add(year, _roll_int("ai_schedule", AI_GAP_MIN, AI_GAP_MAX, year)))
 	_ai_cooldown_ms = 0
 	_pending_event_notifications = []
 
@@ -15094,6 +15133,8 @@ func _refresh_stats() -> void:
 func _fmt_year_hud() -> String:
 	if SolarSystem.seconds_per_day < FAST_THRESHOLD:
 		# Fast mode — months/days are meaningless, show compact year
+		if float(year) >= 1.0e12:
+			return TimelineCanvas.fmt_year(float(year))
 		if year >= 1_000_000_000:
 			return "%.3f B" % (float(year) / 1_000_000_000.0)
 		if year >= 1_000_000:
@@ -15105,7 +15146,7 @@ func _fmt_year_hud() -> String:
 			return "%d K" % millennia
 		return str(year)
 	else:
-		return "%d : %02d : %02d" % [year, month + 1, day + 1]
+		return "%s : %02d : %02d" % [year_text(year), month + 1, day + 1]
 
 func _update_hud() -> void:
 	# The star map's thruster controls, refreshed with the rest of the HUD.  This used to sit in
@@ -15175,7 +15216,7 @@ func _default_save_name() -> String:
 	var cur: String = str(GameSession.current_save_path)
 	if cur != "":
 		return cur.get_file().get_basename()
-	return "Humanity %d" % year
+	return "Humanity %s" % Years.digits(year)
 
 
 var _save_dialog: SaveDialog = null
@@ -15240,14 +15281,19 @@ const SCHEDULE_CATCHUP_MAX: int = 256
 ## there to thin catastrophes at speed, and a bank would empty at one every five seconds long
 ## after the player slowed down.  Past SCHEDULE_CATCHUP_MAX of them the chain restarts from the
 ## present, which only a speed far beyond anything a forecast can be read at reaches.
-func _next_on_schedule(due: int, tag: String, gap_min: int, gap_max: int) -> int:
-	var nxt: int = due + _roll_int(tag, gap_min, gap_max, due)
+##
+## Past Years.FLOAT_AT a gap of decades can be smaller than the year can tell apart, and adding it
+## leaves the date where it was; the chain restarts from the present at once rather than spinning
+## through the catch-up on the spot.
+func _next_on_schedule(due, tag: String, gap_min: int, gap_max: int):
+	var nxt = Years.add(due, _roll_int(tag, gap_min, gap_max, due))
 	var steps: int = 0
 	while nxt < year:
 		steps += 1
-		if steps > SCHEDULE_CATCHUP_MAX:
-			return year + _roll_int(tag, gap_min, gap_max, year)
-		nxt += _roll_int(tag, gap_min, gap_max, nxt)
+		var after = Years.add(nxt, _roll_int(tag, gap_min, gap_max, nxt))
+		if steps > SCHEDULE_CATCHUP_MAX or after == nxt:
+			return Years.add(year, _roll_int(tag, gap_min, gap_max, year))
+		nxt = after
 	return nxt
 
 ## What is left of a belt by mass, 0 to 1 — the main belt unless another is named.  The whole
@@ -15296,7 +15342,7 @@ func _check_asteroid_impact() -> void:
 	if Time.get_ticks_msec() < _impact_cooldown_ms:
 		return   # too soon since the last strike (deep fast-forward guard)
 	# The rock scheduled for this entry, however late the check reaches it (_next_on_schedule).
-	var due: int = _next_impact_year
+	var due = _next_impact_year
 	_next_impact_year   = _next_on_schedule(due, "impact_schedule", _impact_gap_min(), _impact_gap_max())
 	_impact_cooldown_ms = Time.get_ticks_msec() + IMPACT_REAL_COOLDOWN_MS
 	_raise_asteroid_threat(due)
@@ -15426,7 +15472,7 @@ func _raise_strike_threat(a: Dictionary) -> bool:
 			"Standing orders hold the array on the inbound %s until it comes apart short of %s." % [
 				"impactor" if str(a.get("kind", "missile")) == "missile" else "berserker swarm",
 				_body_display_name(sbody)],
-			"auto_intercept_%s_%d" % [sbody, year])
+			"auto_intercept_%s_%s" % [sbody, year])
 		_star_map_changed()
 		return true
 	_pending_threat = {"kind": "strike", "attack": a}
@@ -15503,7 +15549,7 @@ func _impact_targets() -> Array:
 	return out
 
 ## `at` is the year the rock was scheduled for; left out, it is the present.
-func _raise_asteroid_threat(at: int = -1) -> void:
+func _raise_asteroid_threat(at = -1) -> void:
 	if not _pending_threat.is_empty():
 		return                        # see _check_asteroid_impact: one warning at a time
 	var inhabited: Array = _impact_targets()
@@ -15512,7 +15558,7 @@ func _raise_asteroid_threat(at: int = -1) -> void:
 	# Repeatable in the year it was scheduled for: reloading to dodge the rock, or to be told a
 	# smaller number, gives the same rock and the same number — and so does the forecast, which
 	# rolls with the same year.
-	var occasion: int = year if at < 0 else at
+	var occasion = year if at < 0 else at
 	var target: String = str(inhabited[_roll_pick("impact_target", inhabited.size(), occasion)])
 	# Rolled now, not at impact, so the warning and the aftermath agree about the toll.
 	var kill_frac: float = _roll_range("impact_kill", 0.50, 0.85, occasion) / float(inhabited.size())
@@ -15522,7 +15568,7 @@ func _raise_asteroid_threat(at: int = -1) -> void:
 		_announce("Impactor destroyed",
 			"Standing orders hold the array on the incoming body until it comes apart%s. %s takes a meteor shower instead of a crater." % [
 				_shot_count_text(int(t["shots"])), _body_display_name(target)],
-			"auto_impact_%d" % year)
+			"auto_impact_%s" % year)
 		_refresh_stats()
 		return
 	_pending_threat = t
@@ -15543,7 +15589,7 @@ func _raise_asteroid_threat(at: int = -1) -> void:
 ##
 ## "grid_rate" is the grid's output per day when it was found, which recharges the array over the
 ## days of the approach; "charged_day" is the day the array's charge has been brought up to.
-func _new_impact_engagement(target: String, kill_frac: float, occasion: int) -> Dictionary:
+func _new_impact_engagement(target: String, kill_frac: float, occasion) -> Dictionary:
 	var ready: Array = []
 	for _i in range(_orbital_laser_count()):
 		ready.append(0.0)
@@ -15668,7 +15714,7 @@ func _asteroid_shot(t: Dictionary) -> String:
 	t["early"] = false
 	var shot: int = int(t.get("shots", 0))
 	t["shots"] = shot + 1
-	return "hit" if _roll("impact_laser", int(t.get("occasion", year)), shot) < LASER_HIT_CHANCE else "miss"
+	return "hit" if _roll("impact_laser", t.get("occasion", year), shot) < LASER_HIT_CHANCE else "miss"
 
 ## " on shot 3", or nothing for the first: how the destruction is reported.
 func _shot_count_text(shots: int) -> String:
@@ -15738,14 +15784,14 @@ func _on_threat_divert() -> void:
 	t["early"] = false
 	t["day"] = float(t.get("day", 0.0)) + DIVERT_DAYS
 	var target: String = str(t["target"])
-	if _roll("impact_divert", int(t.get("occasion", year))) < DIVERT_SUCCESS:
+	if _roll("impact_divert", t.get("occasion", year)) < DIVERT_SUCCESS:
 		_pending_threat = {}
 		_resume_after_threat()
 		_announce("Impactor diverted",
 			"%d rockets burned %s of %s against the incoming body for %d days and pushed it off course. It will pass %s by." % [
 				DIVERT_ROCKETS, Units.format_si(float(plan["fuel_g"]), "g"), str(plan["fuel_name"]),
 				int(DIVERT_DAYS), _body_display_name(target)],
-			"impact_divert_%d" % year)
+			"impact_divert_%s" % year)
 		_refresh_stats()
 		return
 	t["news"] = "The diversion failed. The fleet burned for %d days and the body is still on course." % int(DIVERT_DAYS)
@@ -15923,7 +15969,7 @@ func _on_threat_fire() -> void:
 		"The orbital array burns down the inbound %s short of %s." % [
 			"impactor" if kind == "missile" else "berserker swarm",
 			_body_display_name(str(a.get("target", "earth")))],
-		"intercept_%s_%d" % [str(a.get("target", "")), year])
+		"intercept_%s_%s" % [str(a.get("target", "")), year])
 	refresh_star_map()
 
 ## One shot from the next laser.  A hit ends it; a miss brings the warning back with the clock
@@ -15940,7 +15986,7 @@ func _fire_at_asteroid() -> void:
 			"The orbital array holds on the incoming body until it comes apart%s, %d days out. %s takes a meteor shower instead of a crater." % [
 				_shot_count_text(int(t["shots"])), int(round(IMPACT_WARNING_DAYS - float(t["day"]))),
 				_body_display_name(target)],
-			"impact_deflect_%d" % year)
+			"impact_deflect_%s" % year)
 		_refresh_stats()
 		return
 	if r == "miss":
@@ -16001,7 +16047,7 @@ func _trigger_asteroid_impact(target: String = "", kill_frac: float = -1.0) -> v
 	_refresh_stats()
 
 	var notif: Dictionary = {
-		"id":       "impact_%d" % year,
+		"id":       "impact_%s" % year,
 		"year":     year,
 		"title":    "Asteroid Impact",
 		"desc":     "Impact event recorded on %s. Surface structures: 0 remaining.%s Population change: −%s (−%d%%).%s" % [
@@ -16028,7 +16074,7 @@ func _check_pandemic() -> void:
 	if Time.get_ticks_msec() < _pandemic_cooldown_ms:
 		return
 	# The entry this check is handling, however late it reaches it (_next_on_schedule).
-	var due: int = _next_pandemic_year
+	var due = _next_pandemic_year
 	_next_pandemic_year   = _next_on_schedule(due, "pandemic_schedule", PANDEMIC_GAP_MIN, PANDEMIC_GAP_MAX)
 	_pandemic_cooldown_ms = Time.get_ticks_msec() + IMPACT_REAL_COOLDOWN_MS
 
@@ -16077,7 +16123,7 @@ func _resolve_cluster_strike(cluster_name: String, kind: String, count: int) -> 
 				cluster_name, Units.format_si(struck, " systems"),
 				("%s of them held somebody" % Units.format_si(killed, "")) if killed > 0.0
 					else "all of them empty rock"],
-			"pmissile_hit_%s_%d" % [cluster_name, year])
+			"pmissile_hit_%s_%s" % [cluster_name, year])
 		_star_map_changed()
 		return
 
@@ -16105,7 +16151,7 @@ func _resolve_cluster_strike(cluster_name: String, kind: String, count: int) -> 
 				("including %s of our own." % Units.format_si(
 					(ours_before - float(cluster_colonized.get(cluster_name, 0.0))) * total_stars, ""))
 					if ours_before > 0.0 else "none of them ours."],
-			"berserker_hit_%s_%d" % [cluster_name, year])
+			"berserker_hit_%s_%s" % [cluster_name, year])
 		if lost > 0.0 or ours_before > 0.0:
 			_mark_prod_dirty()
 		_star_map_changed()
@@ -16115,7 +16161,7 @@ func _resolve_cluster_strike(cluster_name: String, kind: String, count: int) -> 
 	# gesture.  Said plainly rather than pretending otherwise.
 	_announce("Laser Strike",
 		"The pulse crosses into %s and burns out against one of its thousands of stars." % cluster_name,
-		"laser_hit_%s_%d" % [cluster_name, year])
+		"laser_hit_%s_%s" % [cluster_name, year])
 	_star_map_changed()
 
 
@@ -16248,7 +16294,7 @@ const PANDEMIC_SURVEILLANCE_MAX: float = 0.65
 ## the loss persists instead of being re-summed away on the next frame.
 ## `at` is the year the outbreak was scheduled for, which the toll is rolled with; left out, the
 ## present.
-func _trigger_pandemic(at: int = -1) -> void:
+func _trigger_pandemic(at = -1) -> void:
 	var inhabited: int = 1 + colonized_planets.size()
 	var affected: Array = []
 	var pop: float = 0.0
@@ -16273,7 +16319,7 @@ func _trigger_pandemic(at: int = -1) -> void:
 	_refresh_stats()
 
 	var notif: Dictionary = {
-		"id":       "pandemic_%d" % year,
+		"id":       "pandemic_%s" % year,
 		"year":     year,
 		"title":    "Engineered Pandemic",
 		"desc":     "Engineered-pathogen outbreak recorded. Population change: −%s (−%d%%)." % [
@@ -16342,7 +16388,7 @@ func _check_nuclear_war() -> void:
 	if Time.get_ticks_msec() < _nuclear_cooldown_ms:
 		return
 	# The entry this check is handling, however late it reaches it (_next_on_schedule).
-	var due: int = _next_nuclear_year
+	var due = _next_nuclear_year
 	_next_nuclear_year   = _next_on_schedule(due, "nuclear_schedule", NUCLEAR_GAP_MIN, NUCLEAR_GAP_MAX)
 	_nuclear_cooldown_ms = Time.get_ticks_msec() + IMPACT_REAL_COOLDOWN_MS
 
@@ -16410,7 +16456,7 @@ func _check_ai_runaway() -> void:
 		return
 	# Rolled on the scheduled year rather than the one the check happens to run in, as the other
 	# catastrophes are (_next_on_schedule): a late frame must not re-roll the outcome on reload.
-	var due: int = _next_ai_year
+	var due = _next_ai_year
 	_next_ai_year   = _next_on_schedule(due, "ai_schedule", AI_GAP_MIN, AI_GAP_MAX)
 	_ai_cooldown_ms = Time.get_ticks_msec() + IMPACT_REAL_COOLDOWN_MS
 
@@ -16475,7 +16521,7 @@ func _trigger_ai_runaway() -> void:
 ## the colonies' people to a war they took no part in.
 ## `at` is the year the exchange was scheduled for, which the toll is rolled with; left out, the
 ## present.
-func _trigger_nuclear_war(at: int = -1) -> void:
+func _trigger_nuclear_war(at = -1) -> void:
 	var pop: float = float(world_pop.get("earth", 0.0))
 	if pop <= 0.0:
 		return   # nobody left on Earth to fight it
@@ -16484,7 +16530,7 @@ func _trigger_nuclear_war(at: int = -1) -> void:
 	_last_catastrophe = {"kind": "nuclear", "year": year}
 	# Every roll below is salted with the year the exchange was scheduled for, so a check that
 	# reaches it late — a fast-mode frame crossing years — gives the same war it would have on time.
-	var occasion: int = year if at < 0 else at
+	var occasion = year if at < 0 else at
 	var inhabited: int = 1 + colonized_planets.size()
 	var kill_frac: float = _roll_range("nuclear_kill", 0.55, 0.90, occasion) / float(inhabited)
 	# Whoever Earth's bunkers can hold survives the exchange no matter how bad it gets.
@@ -16519,7 +16565,7 @@ func _trigger_nuclear_war(at: int = -1) -> void:
 	_refresh_stats()
 
 	var notif: Dictionary = {
-		"id":       "nuclear_%d" % year,
+		"id":       "nuclear_%s" % year,
 		"year":     year,
 		"title":    "Nuclear War",
 		"desc":     "Strategic nuclear exchange recorded on Earth. Population change: −%s (−%d%%). Surface industry: heavily degraded.%s" % [
@@ -16601,7 +16647,7 @@ func _show_event_card(ev: Dictionary) -> void:
 	# so in fast mode the clock can be thousands of years past the event by the time its card
 	# is drawn; the present year only stands in for one that somehow lacks a date.
 	var year_lbl := Label.new()
-	year_lbl.text = str(int(ev.get("year", year)))
+	year_lbl.text = year_text(Years.held(ev.get("year", year)))
 	year_lbl.add_theme_font_size_override("font_size", 10)
 	year_lbl.add_theme_color_override("font_color", cat_col)
 	txt_vbox.add_child(year_lbl)

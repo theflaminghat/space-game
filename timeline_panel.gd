@@ -117,9 +117,10 @@ func _ready() -> void:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-func set_current_year(year: int) -> void:
+func set_current_year(year) -> void:
 	if _year_label:
-		_year_label.text = "Year: %d" % year
+		_year_label.text = "Year: %s" % (str(year) if year is int \
+			else TimelineCanvas.fmt_year(float(year)))
 	if _canvas:
 		_canvas.set_current_year(year)
 

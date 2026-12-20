@@ -1363,7 +1363,10 @@ func _fill_launch_row(row: Button, launch: Dictionary) -> void:
 		var arrival_tag: String = " [land]" if arrival == "land" else ""
 		info.text = "%s  %s → %s%s" % [launch["mission"], origin, target, arrival_tag]
 
-	dates.text = "%d/%02d" % [launch["start_year"], launch["start_month"] + 1]
+	# The year as Game holds it: past Years.FLOAT_AT a float, which "%d" wraps.
+	var sy: Variant = Years.held(launch["start_year"])     # JSON gives it back a float
+	dates.text = "%s/%02d" % [str(sy) if sy is int else TimelineCanvas.fmt_year(float(sy)),
+		launch["start_month"] + 1]
 
 	if launch["status"] == "completed":
 		status.text = "Done"

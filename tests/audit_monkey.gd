@@ -128,7 +128,7 @@ func _run() -> void:
 				await _frames(5)
 			_act()
 			await _frames(2 if n % 20 else 40)
-		print("era +%d done: year %d, %d stars known, %d script error sites so far" % [
+		print("era +%d done: year %s, %d stars known, %d script error sites so far" % [
 			jump, g.year, stars.size(), elog.seen.size()])
 
 	OS.remove_logger(elog)
@@ -153,11 +153,11 @@ func _frames(k: int) -> void:
 		await process_frame
 		var took: int = Time.get_ticks_msec() - t
 		if trace and took > 1000:
-			print("SLOW FRAME %d ms after [%s] year %d" % [took, elog.action, g.year])
+			print("SLOW FRAME %d ms after [%s] year %s" % [took, elog.action, g.year])
 		# MONKEY_SLOW_SAVE=<path>: keep the state a frame this slow came out of, and stop there.
 		if took > 5000 and OS.get_environment("MONKEY_SLOW_SAVE") != "":
 			g.save_game(OS.get_environment("MONKEY_SLOW_SAVE"))
-			print("SLOW STATE SAVED: %d ms frame at year %d" % [took, g.year])
+			print("SLOW STATE SAVED: %d ms frame at year %s" % [took, g.year])
 			print("FAILS: 0")
 			quit()
 			return
@@ -201,7 +201,7 @@ func _act() -> void:
 	counts[kind] = int(counts.get(kind, 0)) + 1
 	var w: String = _world()
 	var star: String = str(_pick(stars)) if not stars.is_empty() else ""
-	elog.action = "%s @ year %d" % [kind, g.year]
+	elog.action = "%s @ year %s" % [kind, g.year]
 	if trace:
 		print("ACT %s w=%s star=%s" % [elog.action, w, star])
 	match kind:

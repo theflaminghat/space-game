@@ -32,6 +32,8 @@ enum {
 	RAW_ARRAY,    ## an Array taken as it comes
 	DICT_FLOAT,   ## { key -> float }
 	DICT_INT,     ## { key -> int }
+	YEAR,         ## a calendar year: an int below Years.FLOAT_AT, a float above (Years.held)
+	DICT_YEAR,    ## { key -> year }
 	DICT_STR,     ## { key -> String }
 	DICT_TRUE,    ## a set: every key present maps to true
 	DICT_DICT,    ## { key -> Dictionary }, each one duplicated
@@ -66,7 +68,7 @@ const FIELDS: Array[Dictionary] = [
 	# ── The clock.  First, because several defaults below are "the loaded year". ──
 	# Month and day carry a `sample` (see achievements below): load_game puts a date off the
 	# calendar back on it, so a generic probe of 700 002 would come back as December.
-	{"key": "year",  "kind": INT, "default": 2026},
+	{"key": "year",  "kind": YEAR, "default": 2026},
 	{"key": "month", "kind": INT, "default": 0, "sample": 7},
 	{"key": "day",   "kind": INT, "default": 0, "sample": 13},
 
@@ -169,7 +171,7 @@ const FIELDS: Array[Dictionary] = [
 	# own colonies had, and load filters out any id that is no longer a trait.
 	{"key": "lineage_archive",    "kind": DICT_TRUE, "default": null},
 	{"key": "lineage_transfers",  "kind": ARRAY_DICT, "default": null},
-	{"key": "colony_year",        "prop": "_colony_year", "kind": DICT_INT, "default": null},
+	{"key": "colony_year",        "prop": "_colony_year", "kind": DICT_YEAR, "default": null},
 	{"key": "variant_parent",     "custom": true},   # replays the evolution tree into the UI
 	{"key": "engulfed_planets",   "prop": "_engulfed_planets", "kind": DICT_TRUE, "default": null},
 	# What has been dug or lifted out of each body, and which bodies are gone entirely.  The
@@ -202,13 +204,13 @@ const FIELDS: Array[Dictionary] = [
 	# here, namely ids that are no longer in the catalogue (`dont_go_extinct` was a slug of the
 	# old title). A generic probe id would be thrown away and the round trip would read as a field
 	# that is never loaded at all, so the table supplies a value the field can really hold.
-	{"key": "achievements",       "prop": "achievements_earned", "kind": DICT_INT, "default": null,
+	{"key": "achievements",       "prop": "achievements_earned", "kind": DICT_YEAR, "default": null,
 	 "sample": {"kardashev": 1960}},
 	# High-water marks for the run summary.  Kept rather than derived: the stats graph is
 	# downsampled, and when a record was set is not recoverable from it afterwards.  An older
 	# save has none, and a zero peak simply starts being beaten on the next tick.
 	{"key": "peak_population",      "kind": FLOAT, "default": 0.0},
-	{"key": "peak_population_year", "kind": INT,   "default": 0},
+	{"key": "peak_population_year", "kind": YEAR,  "default": 0},
 	{"key": "peak_stars",           "kind": INT,   "default": 0},
 	{"key": "peak_worlds",          "kind": INT,   "default": 0},
 	# -1, not 0: "the front was never seen" and "it arrived before we had anything" are
@@ -416,6 +418,15 @@ static func _from_json(v: Variant, kind: int, fallback: Variant) -> Variant:
 					if is_num(v[k]):
 						di[k] = int(v[k])
 			return di
+		YEAR:
+			return year_of(v, fallback)
+		DICT_YEAR:
+			var dy: Dictionary = {}
+			if v is Dictionary:
+				for k: String in v:
+					if is_num(v[k]):
+						dy[k] = Years.held(v[k])
+			return dy
 		DICT_STR:
 			var ds: Dictionary = {}
 			if v is Dictionary:
@@ -485,6 +496,13 @@ static func num(v: Variant, fallback: float = 0.0) -> float:
 ## The same, as a whole number.
 static func whole(v: Variant, fallback: int = 0) -> int:
 	return int(v) if is_num(v) else fallback
+
+
+## A calendar year off the file, held as Game holds the year (Years.held): an int below the
+## threshold, as whole() gave, and the float it is past it, where whole() wrapped it to the most
+## negative number an int has.
+static func year_of(v: Variant, fallback: Variant = 0) -> Variant:
+	return Years.held(v) if is_num(v) else Years.held(fallback)
 
 
 ## A yes or no off the file: a bool, or a number read as one; `fallback` for anything else.

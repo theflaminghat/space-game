@@ -263,7 +263,7 @@ func set_graph_history(source: StatsGraph) -> void:
 ## Display the screen with cause info and final stats.
 ## `summary` is Game.run_summary(): [[label, value], …]. Passed in rather than read, because the
 ## screen has no business knowing what a high-water mark is.
-func show_game_over(cause: String, description: String, final_year: int, stats: Dictionary,
+func show_game_over(cause: String, description: String, final_year, stats: Dictionary,
 		people_ever_lived: float = 0.0, summary: Array = [], summary_text: String = "") -> void:
 	_summary_text = summary_text
 	# Start the music first — gives the MP3 decoder a head-start so no frames
@@ -359,7 +359,9 @@ func _on_copy_record() -> void:
 	_copy_button.text = "Copied"
 
 
-func _fmt_year(y: int) -> String:
+func _fmt_year(y) -> String:
+	if float(y) >= 1.0e12:
+		return TimelineCanvas.fmt_year(float(y))     # past an int's reach too (Years)
 	if y >= 1_000_000_000:
 		return "%.3f billion" % (float(y) / 1_000_000_000.0)
 	if y >= 1_000_000:

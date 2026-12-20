@@ -59,7 +59,7 @@ const MAX_LIVE_EVENTS := 200
 const REBUILD_SEC := 0.25
 
 ## Current in-game year; drives the green "now" marker.
-var _current_year: int = START_YEAR
+var _current_year = START_YEAR     # an int, or a float past Years.FLOAT_AT
 ## Game events added at runtime.  Bounded so a deep-time flood of alerts can't grow the rebuild
 ## cost without limit — the oldest live events fall off; the fixed history events never do.
 var _live_events: Array = []
@@ -174,7 +174,7 @@ func ticks() -> Array:
 	return out
 
 
-func current_year() -> int:
+func current_year():
 	return _current_year
 
 
@@ -523,7 +523,7 @@ func _process(delta: float) -> void:
 
 ## The axis is fixed (start to heat death), so a new year only moves the present marker: a redraw,
 ## never a rebuild of the cards.
-func set_current_year(y: int) -> void:
+func set_current_year(y) -> void:
 	_current_year = y
 	queue_redraw()
 	layout_changed.emit()

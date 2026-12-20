@@ -251,7 +251,7 @@ const SUN_STAGES: Array = StarModel.SUN_STAGES
 var _sun_base_scale: Vector3 = Vector3.ONE
 ## The photosphere (sun_surface.gdshader): the star's colour, its cells and spots, animated.
 var _sun_mat: ShaderMaterial = null
-var _sun_last_year: int = -1   # throttle updates to once per year
+var _sun_last_year = -1   # throttle updates to once per year
 ## Where the surface animation is in its loop, 0 to 1 (the shader's `phase`).
 var _sun_phase: float = 0.0
 ## Whether the surface is being drawn as its average because the game is too fast to follow it.
@@ -1439,7 +1439,7 @@ func _process(delta: float) -> void:
 	if type == Type.STAR:
 		_advance_sun_surface(delta)
 		_update_star_mirror()
-		var cur_year: int = SolarSystem.current_year
+		var cur_year = SolarSystem.current_year
 		if cur_year != _sun_last_year:
 			_sun_last_year = cur_year
 			_update_sun_appearance(cur_year)
@@ -2708,7 +2708,7 @@ func _update_star_mirror() -> void:
 ## track the physics reads (StarModel.appearance_at_age), so what the player sees and what
 ## engulfs their planets can never disagree.
 ## Only called once per in-game year, so it is essentially free.
-func _update_sun_appearance(current_year: int) -> void:
+func _update_sun_appearance(current_year) -> void:
 	if _sun_mat == null:
 		return
 	# appearance_at() applies the mass scalings and substitutes the other fates, so a star lifted

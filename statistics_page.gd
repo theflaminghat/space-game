@@ -120,7 +120,9 @@ func set_stats(new_stats: Dictionary) -> void:
 	_stats = new_stats.duplicate(true)
 
 	if _year_label:
-		_year_label.text = "Year %d" % int(_stats.get("year", 2026))
+		# An int, or past Years.FLOAT_AT a float that "%d" would print as the bottom of an int.
+		var y: Variant = Years.held(_stats.get("year", 2026))
+		_year_label.text = "Year %s" % (str(y) if y is int else TimelineCanvas.fmt_year(float(y)))
 
 	# Update each toggle button to show the current live value
 	for m: Dictionary in GRAPH_METRICS:
@@ -133,7 +135,7 @@ func set_stats(new_stats: Dictionary) -> void:
 		btn.text = "%s\n%s" % [str(m["label"]), fmt]
 
 ## Called once per in-game year from Game.gd — records a permanent history point.
-func push_snapshot(snap_year: int, data_dict: Dictionary) -> void:
+func push_snapshot(snap_year, data_dict: Dictionary) -> void:
 	if _graph != null:
 		_graph.push_snapshot(snap_year, data_dict)
 
@@ -164,9 +166,9 @@ func load_save_data(saved: Dictionary) -> void:
 	if _graph == null:
 		return
 	_graph.history_years.clear()
-	var last_year: int = 0
+	var last_year: Variant = 0
 	for v: Variant in (saved["years"] as Array if saved.get("years") is Array else []):
-		last_year = SaveSchema.whole(v, last_year)
+		last_year = SaveSchema.year_of(v, last_year)
 		_graph.history_years.append(last_year)
 
 	_graph.history_data.clear()

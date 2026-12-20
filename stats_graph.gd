@@ -26,7 +26,7 @@ const COL_EMPTY:Color = UIPalette.DISABLED
 const MAX_POINTS: int = 4000
 
 ## Parallel arrays — one entry per recorded year.
-var history_years: Array[int]   = []
+var history_years: Array        = []   # Game.year each: ints, floats past Years.FLOAT_AT
 ## key → Array[float]   (same length as history_years)
 var history_data: Dictionary    = {}
 
@@ -51,7 +51,7 @@ var _py1: float = 0.0
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-func push_snapshot(year: int, data_dict: Dictionary) -> void:
+func push_snapshot(year, data_dict: Dictionary) -> void:
 	history_years.append(year)
 	for m: Dictionary in series_meta:
 		var key: String = m["key"]
@@ -170,12 +170,13 @@ func _draw_grid() -> void:
 
 	# Vertical grid (year ticks)
 	var n := history_years.size()
-	var year_min: int = history_years[0]
-	var year_max: int = history_years[n - 1]
-	var span: float   = maxf(float(year_max - year_min), 1.0)
+	var year_min: float = float(history_years[0])
+	var year_max: float = float(history_years[n - 1])
+	var span: float   = maxf(year_max - year_min, 1.0)
 
-	var step: int = _tick_step(year_max - year_min)
-	var t_year: int = int(ceil(year_min / float(step))) * step
+	# In floats: a run past an int's reach (Years) spans more years than an int holds.
+	var step: float = _tick_step(year_max - year_min)
+	var t_year: float = ceil(year_min / step) * step
 	while t_year <= year_max:
 		var tx: float = _px0 + (t_year - year_min) / span * pw
 		draw_line(Vector2(tx, _py0), Vector2(tx, _py1), COL_GRID, 1.0)
@@ -189,9 +190,9 @@ func _draw_axes() -> void:
 
 func _draw_series() -> void:
 	var n: int       = history_years.size()
-	var year_min: int = history_years[0]
-	var year_max: int = history_years[n - 1]
-	var span: float   = maxf(float(year_max - year_min), 1.0)
+	var year_min: float = float(history_years[0])
+	var year_max: float = float(history_years[n - 1])
+	var span: float   = maxf(year_max - year_min, 1.0)
 	var pw: float     = _px1 - _px0
 	var ph: float     = _py1 - _py0
 	var font := ThemeDB.fallback_font
@@ -219,9 +220,11 @@ func _draw_series() -> void:
 		# Build polyline
 		var pts := PackedVector2Array()
 		for i in range(min(n, data.size())):
-			var yr: int   = history_years[i]
+			var yr: float  = float(history_years[i])
 			var val: float = float(data[i])
-			var tx: float  = _px0 + (yr - year_min) / span * pw
+			# On the chart even for a history that is not in order: a point 1e49 widths off it is
+			# past what Vector2's 32-bit floats hold, and the polyline draws nothing.
+			var tx: float  = clampf(_px0 + (yr - year_min) / span * pw, _px0, _px0 + pw)
 			var ny: float  = (val - vmin) / (vmax - vmin)
 			var ty: float  = _py1 - ny * ph
 			pts.append(Vector2(tx, ty))
@@ -246,9 +249,9 @@ func _draw_series() -> void:
 
 func _draw_hover_cursor() -> void:
 	var n: int        = history_years.size()
-	var year_min: int = history_years[0]
-	var year_max: int = history_years[n - 1]
-	var span: float   = maxf(float(year_max - year_min), 1.0)
+	var year_min: float = float(history_years[0])
+	var year_max: float = float(history_years[n - 1])
+	var span: float   = maxf(year_max - year_min, 1.0)
 	var pw: float     = _px1 - _px0
 	var ph: float     = _py1 - _py0
 	var font := ThemeDB.fallback_font
@@ -258,12 +261,12 @@ func _draw_hover_cursor() -> void:
 
 	# Nearest year index
 	var t_frac: float = (_hover_x - _px0) / pw
-	var hover_year: int = int(year_min + t_frac * span)
+	var hover_year: float = year_min + t_frac * span
 	var best_i: int = 0
 	for i in range(n):
-		if absi(history_years[i] - hover_year) < absi(history_years[best_i] - hover_year):
+		if absf(float(history_years[i]) - hover_year) < absf(float(history_years[best_i]) - hover_year):
 			best_i = i
-	var snapped_x: float = _px0 + (history_years[best_i] - year_min) / span * pw
+	var snapped_x: float = _px0 + (float(history_years[best_i]) - year_min) / span * pw
 
 	# Year label
 	draw_string(font, Vector2(snapped_x - 14, _py1 + 18),
@@ -296,24 +299,25 @@ func _draw_hover_cursor() -> void:
 
 ## Returns a tick interval that keeps the number of X-axis ticks to ≤ 8.
 ## Works across the full range from a few years to 10 billion years.
-func _tick_step(span: int) -> int:
+func _tick_step(span: float) -> float:
 	# Target ≤ 8 ticks by finding the smallest "round" step >= span/8.
-	var raw: float = float(span) / 8.0
+	var raw: float = maxf(span / 8.0, 1.0)
 	# Round up to 1, 2, or 5 × a power of 10.
 	var mag: float = pow(10.0, floor(log(raw) / log(10.0)))
 	for mult in [1, 2, 5, 10]:
-		var candidate: int = int(mag * mult)
-		if candidate >= int(raw):
-			return maxi(candidate, 1)
-	return maxi(int(mag * 10), 1)
+		var candidate: float = floorf(mag * mult)
+		if candidate >= floorf(raw):
+			return maxf(candidate, 1.0)
+	return maxf(floorf(mag * 10.0), 1.0)
 
 ## Compact year label for X-axis — keeps ticks readable at any timescale.
-func _fmt_year(y: int) -> String:
+func _fmt_year(y) -> String:
 	var v := float(y)
+	if absf(v) >= 1.0e12: return TimelineCanvas.fmt_year(v)
 	if absf(v) >= 1.0e9: return "%.2fB" % (v / 1.0e9)
 	if absf(v) >= 1.0e6: return "%.1fM" % (v / 1.0e6)
 	if absf(v) >= 1.0e3: return "%.1fK" % (v / 1.0e3)
-	return str(y)
+	return str(int(v))
 
 func _fmt(val: float, type: String) -> String:
 	match type:
