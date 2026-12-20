@@ -1771,6 +1771,7 @@ func start_new_game() -> void:
 	if production_panel:
 		production_panel.load_jobs(_production_jobs)
 	_automation_rules = []
+	_supply_routes = {}
 	if sidebar and sidebar.automation_panel:
 		sidebar.automation_panel.load_rules([])
 		# The dropdown opens on its first entry, which is not the setup's doctrine, and picking the
@@ -3047,7 +3048,7 @@ func _process(delta: float) -> void:
 		_run_star_thrust(delta_days)
 		_enforce_keep_limits()           # standing storage limits, after everything has deposited
 		_process_construction(delta_days)
-		_process_automation()
+		_process_automation(delta_days)
 		_accumulate_entropy(delta_days)   # heat shed to the cooling universe, dS = Q/T
 		_advance_foresight(delta_days)    # each simulation's frontier, pushed by its own budget
 		_check_thermal_labor_alerts()     # one-shot overheating / labour-shortage notices
@@ -3165,6 +3166,8 @@ func _process(delta: float) -> void:
 			sidebar.automation_panel.set_launch_stock(_build_launch_stock())
 			sidebar.automation_panel.set_launch_closures(launch_closures(false))
 			sidebar.automation_panel.set_build_closures(build_closures())
+		if sidebar and sidebar.automation_panel and sidebar.automation_panel.visible:
+			sidebar.automation_panel.set_route_status(supply_route_status())
 		_build_ui_dirty = false
 
 ## The calendar as a real number: the integer year plus how far into it the date is.
@@ -6140,7 +6143,11 @@ func _on_automation_changed(rules: Array) -> void:
 ## Toggle autonomous von Neumann colonisation.  Turning it ON kicks off seeding on the next tick;
 ## turning it OFF stops new seeds but can't recall a swarm already replicating in the void.
 
-func _process_automation() -> void:
+func _process_automation(delta_days: float = 0.0) -> void:
+	# Cargo already on a route arrives whether or not its rule is still there or switched on: the
+	# ships are in the air.
+	if not _supply_routes.is_empty():
+		_age_supply_routes(delta_days)
 	if _automation_rules.is_empty():
 		return
 	var angles: Dictionary = {}
@@ -6156,7 +6163,10 @@ func _process_automation() -> void:
 				if not angles_built:
 					angles = _build_orbital_state()
 					angles_built = true
-				_run_launch_rule(rule, angles)
+				if _is_route_rule(rule):
+					_run_supply_route(rule, angles, delta_days)
+				else:
+					_run_launch_rule(rule, angles)
 
 ## Maintain at least rule.target of a building on its world, building one at a time
 ## while affordable.  Stops the instant a build fails so it never busy-loops when broke.
@@ -6184,6 +6194,275 @@ func _run_launch_rule(rule: Dictionary, angles: Dictionary) -> void:
 	if _count_active_launches(mission, origin, target) >= keep:
 		return   # fleet already at strength
 	_auto_launch(rule, angles)   # one launch per tick; retries next tick if it can afford more
+
+# ── Supply routes ─────────────────────────────────────────────────────────────
+#
+# A standing Supply Run is a ROUTE: goods moved at a rate, not a string of flights.  As flights
+# it launched at most one ship a frame, which at 1× kept its fleet in the air and at 1B× — a
+# frame of 180 000 years — sent one hold where the mines feeding it had dug 180 000 years' worth:
+# shipping between worlds fell ten-million-fold per game-year while everything it connected kept
+# pace.  A route runs on the frame's game-days like the mines and the production lines.
+#
+#   departures   keep ÷ flight days loads a day (the fleet a rule keeps, each ship one flight's
+#                length out), as far as the origin can pay for them; a load costs what one
+#                flight does — the rockets, the propellant and the hold, summed per good
+#   transit      what has left arrives one flight time later.  Held as segments whose "from" and
+#                "to" are days until the first and last of their cargo lands, counted from now and
+#                taken down by every frame, so the delay is exact at any year, with no absolute
+#                date to lose precision against.  A segment's cargo is spread evenly between the
+#                two; at most ROUTE_SEGMENTS of them span a flight's length.
+#
+# Flights still out from before a rule became a route (an older save) hold their places in the
+# fleet until they land.  A one-off Supply Run from the launch panel is still a flight.
+
+## Route key → { "origin", "target", "transit": [ {"from", "to", "cargo": {good → g}} ],
+##   "rate": g/day it delivered over the last frame, "held": why it is not running at strength }
+var _supply_routes: Dictionary = {}
+## How finely a flight's length of transit is kept: segments a route holds at most, at 1×.
+const ROUTE_SEGMENTS: float = 32.0
+
+## Whether a launch rule is a route: a mission with a hold.
+func _is_route_rule(rule: Dictionary) -> bool:
+	return bool(_mission_def(str(rule.get("mission", ""))).get("cargo", false))
+
+func _mission_def(mission: String) -> Dictionary:
+	var i: int = _mission_index(mission)
+	return MissionData.MISSION_TYPES[i] if i >= 0 else {}
+
+## One key per rule and leg, so a rule id reused for another leg does not inherit a hold.
+func _route_key(rule: Dictionary) -> String:
+	return "%d|%s|%s" % [int(rule.get("id", 0)), str(rule.get("origin", "")), str(rule.get("target", ""))]
+
+## The goods a launch may carry out of what was asked: only a mission with a hold takes one, and
+## no civilisation-wide pool goes in it (MissionData.can_hold).
+func _hold_manifest(mission_def: Dictionary, asked: Dictionary) -> Dictionary:
+	var manifest: Dictionary = {}
+	if not bool(mission_def.get("cargo", false)):
+		return manifest
+	for res: String in asked:
+		if MissionData.can_hold(res):
+			manifest[res] = maxf(0.0, SaveSchema.num(asked[res]))
+	return manifest
+
+## Grams of Rocket one launch expends: the empty vehicle, and the hold's own mass on top.
+func _launch_rocket_mass(rockets: int, manifest: Dictionary) -> float:
+	var cargo_mass: float = 0.0
+	for res: String in manifest:
+		cargo_mass += float(manifest[res])
+	var cargo_rockets: int = int(ceil(cargo_mass / MissionData.CARGO_PER_ROCKET_G))
+	return float(maxi(0, rockets) + cargo_rockets) * MissionData.ROCKET_UNIT_MASS_G
+
+## Send this frame's loads down a standing Supply Run, and say why it is short if it is.
+func _run_supply_route(rule: Dictionary, angles: Dictionary, delta_days: float) -> void:
+	var key: String = _route_key(rule)
+	var route: Dictionary = _supply_routes.get(key, {})
+	if route.is_empty():
+		route = {"origin": str(rule.get("origin", "earth")), "target": str(rule.get("target", "")),
+			"transit": [], "rate": 0.0, "held": ""}
+		_supply_routes[key] = route
+	if delta_days > 0.0:
+		route["held"] = _route_departures(rule, route, angles, delta_days)
+
+## The departures themselves: "" when the route ran at strength, else what held it back.
+func _route_departures(rule: Dictionary, route: Dictionary, angles: Dictionary, delta_days: float) -> String:
+	var mission: String = str(rule.get("mission", ""))
+	var mission_def: Dictionary = _mission_def(mission)
+	var origin: String = str(route["origin"])
+	var target: String = str(route["target"])
+	if _world_gone(origin):
+		return "%s no longer exists" % _body_display_name(origin)
+	if _world_gone(target):
+		return "%s no longer exists" % _body_display_name(target)
+	var arrival: String = str(rule.get("arrival", "orbit"))
+	if not MissionData.allows_arrival(mission_def, body_kind(target), arrival):
+		return "cannot arrive there"
+	var closed: String = _launch_closed(mission_def, target)
+	if closed != "":
+		return closed
+	var fuel_id: String = str(rule.get("fuel", ""))
+	if fuel_id == "":
+		return "no propellant chosen"
+	var manifest: Dictionary = _hold_manifest(mission_def, rule.get("cargo", {}) as Dictionary)
+	var cargo_mass: float = 0.0
+	for res: String in manifest:
+		cargo_mass += float(manifest[res])
+	if cargo_mass <= 0.0:
+		return "the hold is empty"        # a fleet flying nothing would only burn rockets
+	# Priced exactly as _auto_launch prices one flight of the rule.
+	var m_idx: int = _mission_index(mission)
+	var origin_cap: String = origin.capitalize()
+	var target_cap: String = target.capitalize()
+	var mods: Dictionary = _planet_launch_mods(origin)
+	var cost_mult: float = float(mods.get("cost", 1.0))
+	var duration: int = LaunchPlanner.duration_days(origin_cap, target_cap, arrival,
+		_fuel_accel(fuel_id), angles, 0.0, float(mods.get("duration", 1.0)))
+	if duration <= 0:
+		return "no such transfer"
+	var bill: Dictionary = {}
+	bill[fuel_id] = LaunchPlanner.propellant_mass(m_idx, origin_cap, target_cap, angles, 0.0,
+		cost_mult, fuel_id)
+	bill["Rocket"] = float(bill.get("Rocket", 0.0)) \
+		+ _launch_rocket_mass(LaunchPlanner.rockets(m_idx, origin_cap, target_cap, cost_mult), manifest)
+	for res: String in manifest:
+		bill[res] = float(bill.get(res, 0.0)) + float(manifest[res])
+	# The fleet, less any of its ships still flying as flights from before it was a route.
+	var ships: int = maxi(1, int(rule.get("keep", 1))) - _count_active_launches(mission, origin, target)
+	if ships <= 0:
+		return ""
+	var loads: float = float(ships) * delta_days / float(duration)
+	var short: String = ""
+	for res: String in bill:
+		var per: float = float(bill[res])
+		if per <= 0.0:
+			continue
+		var can: float = maxf(0.0, _get_stockpile(res, origin)) / per
+		if can < loads:
+			loads = can
+			short = res
+	if loads > 0.0:
+		for res: String in bill:
+			_deduct_stockpile(res, float(bill[res]) * loads, origin)
+		var cargo: Dictionary = {}
+		for res: String in manifest:
+			cargo[res] = float(manifest[res]) * loads
+		_route_ship(route, cargo, float(duration), delta_days)
+	return "" if short == "" else "short of %s" % TradeData.display_name(short)
+
+## Put a frame's departures on the route: they left evenly through the frame, so they land evenly
+## over [duration − frame, duration] from now, and whatever of that is already past is unloaded.
+func _route_ship(route: Dictionary, cargo: Dictionary, duration: float, delta_days: float) -> void:
+	var transit: Array = route["transit"]
+	var seg: Dictionary = {}
+	if not transit.is_empty():
+		var last: Dictionary = transit.back()
+		# Merged into the last segment while the two together span no more than a
+		# ROUTE_SEGMENTS-th of a flight — and only if they meet, which a change of window does
+		# not guarantee.
+		var bucket: float = duration / ROUTE_SEGMENTS
+		if duration - float(last["from"]) <= bucket \
+				and absf(float(last["to"]) - (duration - delta_days)) <= bucket:
+			seg = last
+			seg["to"] = maxf(float(seg["to"]), duration)
+			var held: Dictionary = seg["cargo"]
+			for res: String in cargo:
+				held[res] = float(held.get(res, 0.0)) + float(cargo[res])
+	if seg.is_empty():
+		seg = {"from": duration - delta_days, "to": duration, "cargo": cargo}
+		transit.append(seg)
+	var got: float = _route_unload(route, seg)
+	if got > 0.0:
+		route["rate"] = float(route.get("rate", 0.0)) + got / maxf(delta_days, 1.0e-9)
+	if (seg["cargo"] as Dictionary).is_empty() or float(seg["to"]) <= 0.0:
+		transit.erase(seg)
+
+## Take every route's transit on by a frame, unloading what has arrived; a route nobody keeps
+## any more is dropped once its last hold is in.
+func _age_supply_routes(delta_days: float) -> void:
+	var live: Dictionary = {}
+	for rule_v in _automation_rules:
+		if rule_v is Dictionary and str((rule_v as Dictionary).get("type", "")) == "launch":
+			live[_route_key(rule_v)] = true
+	for key: String in _supply_routes.keys():
+		var route: Dictionary = _supply_routes[key]
+		var transit: Array = route.get("transit", [])
+		var got: float = 0.0
+		if delta_days > 0.0:
+			for seg: Dictionary in transit:
+				seg["from"] = SaveSchema.num(seg.get("from", 0.0)) - delta_days
+				seg["to"] = SaveSchema.num(seg.get("to", 0.0)) - delta_days
+				got += _route_unload(route, seg)
+			route["transit"] = transit.filter(func(s: Dictionary) -> bool:
+				return float(s["to"]) > 0.0 and not (s.get("cargo", {}) as Dictionary).is_empty())
+			route["rate"] = got / delta_days
+		if (route["transit"] as Array).is_empty() and not live.has(key):
+			_supply_routes.erase(key)
+
+## Unload the part of a segment that has arrived (everything with no days left to run) at the
+## target — or, with the target gone, back where it came from — and keep the rest in transit.
+func _route_unload(route: Dictionary, seg: Dictionary) -> float:
+	var from: float = float(seg["from"])
+	var to: float = float(seg["to"])
+	var frac: float = 0.0
+	if to <= 0.0:
+		frac = 1.0
+	elif from < 0.0:
+		frac = -from / (to - from)
+	if frac <= 0.0:
+		return 0.0
+	var cargo: Dictionary = seg.get("cargo", {})
+	var target: String = str(route.get("target", ""))
+	var unload_at: String = target
+	if _world_gone(target):
+		unload_at = _cargo_home(str(route.get("origin", HOME_WORLD)))
+	var got: float = 0.0
+	for res: String in cargo.keys():
+		var have: float = maxf(0.0, SaveSchema.num(cargo[res]))
+		var amt: float = have * frac
+		if amt > 0.0 and unload_at != "":
+			_add_stockpile(res, amt, unload_at)
+			got += amt
+		if frac >= 1.0 or have - amt <= 0.0:
+			cargo.erase(res)
+		else:
+			cargo[res] = have - amt
+	seg["from"] = maxf(from, 0.0)
+	if got > 0.0:
+		grant_achievement("small_step")      # as a flight's landing does
+		if unload_at != target and not bool(route.get("returned", false)):
+			route["returned"] = true
+			_announce("Supply route ended",
+				"%s no longer exists. Cargo still on its way is unloaded at %s." % [
+					_body_display_name(target), _body_display_name(unload_at)],
+				"route_gone_%s_%s" % [str(route.get("origin", "")), target])
+	return got
+
+## A loaded route table with anything malformed taken out: a route needs its two ends, a segment
+## its two times, and a hold of goods by weight.  What is left is what the run that wrote it had.
+func _clean_supply_routes(routes: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	for key: String in routes:
+		var r: Variant = routes[key]
+		if not (r is Dictionary) or not ((r as Dictionary).get("origin") is String) \
+				or not ((r as Dictionary).get("target") is String):
+			continue
+		var transit: Array = []
+		var raw: Variant = (r as Dictionary).get("transit", [])
+		if raw is Array:
+			for s: Variant in raw:
+				if not (s is Dictionary) or not ((s as Dictionary).get("cargo") is Dictionary):
+					continue
+				var cargo: Dictionary = {}
+				var c: Dictionary = (s as Dictionary)["cargo"]
+				for res: Variant in c:
+					var g: float = SaveSchema.num(c[res], 0.0)
+					if res is String and g > 0.0:
+						cargo[res] = g
+				var to: float = SaveSchema.num((s as Dictionary).get("to"), 0.0)
+				if cargo.is_empty() or to <= 0.0:
+					continue
+				transit.append({"from": minf(SaveSchema.num((s as Dictionary).get("from"), 0.0), to),
+					"to": to, "cargo": cargo})
+		out[key] = {"origin": str(r["origin"]), "target": str(r["target"]), "transit": transit,
+			"rate": SaveSchema.num((r as Dictionary).get("rate"), 0.0),
+			"held": str((r as Dictionary).get("held", "")),
+			"returned": SaveSchema.flag((r as Dictionary).get("returned"), false)}
+	return out
+
+## What each standing Supply Run is doing, by rule id, for the automation panel:
+## { id → { "rate": g/day delivered, "transit": g on the way, "held": why it is short } }
+func supply_route_status() -> Dictionary:
+	var out: Dictionary = {}
+	for rule_v in _automation_rules:
+		if not (rule_v is Dictionary) or not _is_route_rule(rule_v):
+			continue
+		var route: Dictionary = _supply_routes.get(_route_key(rule_v), {})
+		var on_way: float = 0.0
+		for seg: Dictionary in route.get("transit", []):
+			for res: String in (seg.get("cargo", {}) as Dictionary):
+				on_way += float(seg["cargo"][res])
+		out[int((rule_v as Dictionary).get("id", 0))] = {"rate": float(route.get("rate", 0.0)),
+			"transit": on_way, "held": str(route.get("held", ""))}
+	return out
 
 ## Build a launch params dict from a rule (mirroring the LaunchPanel via LaunchPlanner)
 ## and submit it through the same _on_launch_requested path the manual UI uses.
@@ -8537,17 +8816,8 @@ func _on_launch_requested(params: Dictionary) -> void:
 	# arrival — and its grams-of-joules mass would price the rockets for it.  Dropping the entry
 	# flies the rest of the hold; refusing the launch outright would strand a rule the player
 	# cannot see the manifest of.
-	var asked: Dictionary = params.get("cargo", {}) if bool(mission_def.get("cargo", false)) else {}
-	var manifest: Dictionary = {}
-	for res: String in asked:
-		if MissionData.can_hold(res):
-			manifest[res] = maxf(0.0, float(asked[res]))
-	var cargo_mass: float = 0.0
-	for res: String in manifest:
-		cargo_mass += float(manifest[res])
-	var cargo_rockets: int = int(ceil(cargo_mass / MissionData.CARGO_PER_ROCKET_G))
-	var rocket_mass: float = float(maxi(0, int(params.get("rockets", 0))) + cargo_rockets) \
-		* MissionData.ROCKET_UNIT_MASS_G
+	var manifest: Dictionary = _hold_manifest(mission_def, params.get("cargo", {}) as Dictionary)
+	var rocket_mass: float = _launch_rocket_mass(int(params.get("rockets", 0)), manifest)
 	# Everything the launch takes from the origin, summed per key and checked as totals.  Checked
 	# one part at a time, a hold full of the propellant (or of Rocket) passed against the whole
 	# stockpile and so did the fuel; the deductions then clamped at zero while the whole hold was
@@ -14050,6 +14320,7 @@ func save_game(path: String = "") -> bool:
 	data["compound_inventory"] = compound_inventory
 	data["production_jobs"]    = production_panel.get_jobs()
 	data["automation_rules"]   = _automation_rules
+	data["supply_routes"]      = _supply_routes
 	data["policies"]           = policies
 	data["stats_history"]      = statistics_page.get_save_data()
 	data["solar_satellites_deployed"] = solar_satellites_deployed
@@ -14711,6 +14982,7 @@ func load_game(path: String = "") -> bool:
 				_rule_v["building"] = BuildingData.renamed_building(str(_rule_v["building"]))
 	else:
 		_automation_rules = []
+	_supply_routes = _clean_supply_routes(data.get("supply_routes") if data.get("supply_routes") is Dictionary else {})
 	if sidebar and sidebar.automation_panel:
 		sidebar.automation_panel.load_rules(_automation_rules)
 

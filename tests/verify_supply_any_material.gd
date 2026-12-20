@@ -142,28 +142,11 @@ func _run() -> void:
 		"fuel": str((MissionData.FUELS[0] as Dictionary)["id"]), "arrival": "orbit",
 		"keep": 1, "cargo": {odd: 1.0e9}, "enabled": true,
 	}]
-	var n0: int = g.active_launches.size()
-	g._process_automation()
-	check(g.active_launches.size() > n0, "the rule launches: %d -> %d" % [n0, g.active_launches.size()])
-	var flew: Dictionary = {}
-	for l in g.active_launches:
-		if str((l as Dictionary).get("mission", "")) == cm:
-			flew = (l as Dictionary).get("cargo", {})
-	check(absf(float(flew.get(odd, 0.0)) - 1.0e9) < 1.0,
-		"carrying the material it was told to: %s" % str(flew))
+	# A standing Supply Run is a route (verify_supply_routes): a thousand days of it.
+	g._process_automation(1000.0)
 	check(float(g._planet_inv("earth").get(odd, 0.0)) < held_before,
 		"charged to the origin: %s -> %s" % [
 			str(held_before), str(g._planet_inv("earth").get(odd, 0.0))])
-	# Landed. Fast-forward the flight rather than waiting out the transfer. A year in the PAST,
-	# so the arrival has passed whichever basis the stored month/day are in — _process_launch_arrivals
-	# compares against the 0-based `month`/`day` while the panel hands it 1-based ones.
-	for l in g.active_launches:
-		var d: Dictionary = l
-		if str(d.get("mission", "")) == cm:
-			d["end_year"] = g.year - 1
-			d["end_month"] = 1
-			d["end_day"] = 1
-	g._process_launch_arrivals()
 	check(float(g._planet_inv("mars").get(odd, 0.0)) > mars_before,
 		"and unloaded at the target: %s -> %s" % [
 			str(mars_before), str(g._planet_inv("mars").get(odd, 0.0))])
@@ -181,24 +164,23 @@ func _run() -> void:
 		"fuel": str((MissionData.FUELS[0] as Dictionary)["id"]), "arrival": "orbit",
 		"keep": 40, "cargo": {"energy": 1.0e12, odd: 2.0e8}, "enabled": true,
 	}]
-	var n1: int = g.active_launches.size()
-	g._process_automation()
-	check(g.active_launches.size() > n1, "the rest of the hold still flies: %d -> %d" % [
-		n1, g.active_launches.size()])
-	var mixed: Dictionary = {}
-	for l in g.active_launches:
-		var d: Dictionary = l
-		if str(d.get("mission", "")) == cm and (d.get("cargo", {}) as Dictionary).has(odd) \
-				and absf(float((d.get("cargo", {}) as Dictionary)[odd]) - 2.0e8) < 1.0:
-			mixed = d.get("cargo", {})
-	check(not mixed.is_empty(), "and that flight is the mixed one: %s" % str(mixed))
-	check(not mixed.has("energy"), "with the pool dropped from it: %s" % str(mixed))
-	# 1e12 grams of "energy" is 5 000 rockets nobody asked for, which is what made the rule
+	g._add_stockpile(odd, 4.0e9, "earth")        # the route above shipped all there was
+	var odd1: float = float(g._planet_inv("earth").get(odd, 0.0))
+	g._process_automation(10.0)
+	var loads: float = (odd1 - float(g._planet_inv("earth").get(odd, 0.0))) / 2.0e8
+	check(loads > 0.0, "the rest of the hold still goes: %s holds" % loads)
+	var road: Array = []
+	for key: String in g._supply_routes:
+		if key.begins_with("72|"):
+			road = g._supply_routes[key]["transit"]
+	var on_road: Dictionary = road[0]["cargo"] if not road.is_empty() else {}
+	check(on_road.has(odd) and not on_road.has("energy"), "with the pool dropped from it: %s" % str(on_road))
+	# 1e12 grams of "energy" is 5 000 rockets a hold nobody asked for, which is what made the rule
 	# unaffordable; the 2e8 of real cargo is one.
-	var spent: float = rk_before - float(g._planet_inv("earth").get("Rocket", 0.0))
+	var spent: float = (rk_before - float(g._planet_inv("earth").get("Rocket", 0.0))) / maxf(loads, 1.0e-9)
 	var pool_lift: float = 1.0e12 / MissionData.CARGO_PER_ROCKET_G * MissionData.ROCKET_UNIT_MASS_G
 	check(spent < pool_lift,
-		"nor are rockets priced to lift it: spent %s, lifting it alone would cost %s" % [
+		"nor are rockets priced to lift it: spent %s a hold, lifting it alone would cost %s" % [
 			str(spent), str(pool_lift)])
 
 	# (b) And at a figure the world CAN lift, the launch fires and the pool is still raided —
@@ -210,10 +192,11 @@ func _run() -> void:
 		"fuel": str((MissionData.FUELS[0] as Dictionary)["id"]), "arrival": "orbit",
 		"keep": 80, "cargo": {"energy": 2.0e8, odd: 1.0e8}, "enabled": true,
 	}]
-	var n2: int = g.active_launches.size()
-	g._process_automation()
-	check(g.active_launches.size() > n2,
-		"an affordable pool figure launches: %d -> %d" % [n2, g.active_launches.size()])
+	g._add_stockpile(odd, 4.0e9, "earth")
+	var odd2: float = float(g._planet_inv("earth").get(odd, 0.0))
+	g._process_automation(10.0)
+	check(float(g._planet_inv("earth").get(odd, 0.0)) < odd2,
+		"an affordable pool figure goes: %s -> %s" % [odd2, g._planet_inv("earth").get(odd, 0.0)])
 	check(absf(float(rt.resources.get("energy", 0.0)) - 1.0e9) < 1.0,
 		"and the reserve is untouched by it: %s" % str(rt.resources.get("energy", 0.0)))
 

@@ -6,7 +6,9 @@ extends PanelContainer
 ##   • build  — keep N of a building on a world (the game builds more whenever it can
 ##              afford one and the count is short).
 ##   • launch — keep N missions of a kind in flight (the game re-launches whenever a
-##              slot frees up and the origin can supply the rockets + fuel).
+##              slot frees up and the origin can supply the rockets + fuel).  A Supply Run is a
+##              ROUTE instead: N ships' worth of holds every flight time, moved continuously
+##              (Game._run_supply_route), so it keeps pace at every speed.
 ##   • defend — shoot down asteroids and/or weapons aimed at a world, without stopping
 ##              the clock to ask, for as long as the array is up and the shot affordable.
 ##
@@ -60,6 +62,12 @@ var _l_target:  OptionButton = null
 var _l_fuel:    OptionButton = null
 var _l_arrival: OptionButton = null
 var _l_count:   SpinBox      = null
+## The count's caption: "Keep active" for a mission, "Ships on route" for a Supply Run.
+var _l_count_label: Label   = null
+## What each route is doing, pushed by Game: { rule id → { "rate", "transit", "held" } }.
+var _route_status: Dictionary = {}
+## Each rule row's description, by rule id, so a route's figures update without a rebuild.
+var _info_labels: Dictionary = {}
 
 # ── The hold ─────────────────────────────────────────────────────────────────
 ## What a standing Supply Run carries.  A cargo mission with an empty manifest flies empty for
@@ -354,6 +362,8 @@ func _refresh_launch_validity() -> void:
 	# Only a mission with a hold gets a manifest; everything else carries machinery.
 	if _l_cargo_box:
 		_l_cargo_box.visible = bool(m_def.get("cargo", false))
+	if _l_count_label:
+		_l_count_label.text = "Ships on route:" if bool(m_def.get("cargo", false)) else "Keep active:"
 	var can_land: bool = MissionData.allows_arrival(m_def, kind, "land")
 	_l_arrival.set_item_disabled(1, not can_land)
 	_l_arrival.set_item_tooltip(1, "" if can_land
@@ -523,6 +533,7 @@ func _build_launch_form(vbox: VBoxContainer) -> void:
 	grid.add_child(_l_arrival)
 
 	_form_label(grid, "Keep active:")
+	_l_count_label = grid.get_child(grid.get_child_count() - 1) as Label
 	_l_count = _count_spin()
 	grid.add_child(_l_count)
 
@@ -797,6 +808,7 @@ func _rebuild_rule_list() -> void:
 		c.queue_free()
 	for c in _defend_rules.get_children():
 		c.queue_free()
+	_info_labels.clear()
 	var n_build: int = 0
 	var n_launch: int = 0
 	var n_defend: int = 0
@@ -852,6 +864,7 @@ func _make_rule_row(rule: Dictionary) -> HBoxContainer:
 	if not bool(rule.get("enabled", true)):
 		info.modulate = UIPalette.DISABLED
 	row.add_child(info)
+	_info_labels[rid] = info
 
 	var rm := Button.new()
 	rm.text = "✕"
@@ -903,6 +916,21 @@ func _describe(rule: Dictionary) -> String:
 		str(rule.get("target", "?")).capitalize(),
 		fuel_name,
 		str(rule.get("arrival", "orbit"))]
+	if _is_route(rule):
+		line = "Route  ·  %d ships  %s  %s→%s  [%s, %s]" % [
+			int(rule.get("keep", 1)),
+			str(rule.get("mission", "?")),
+			str(rule.get("origin", "?")).capitalize(),
+			str(rule.get("target", "?")).capitalize(),
+			fuel_name,
+			str(rule.get("arrival", "orbit"))]
+		var st: Dictionary = _route_status.get(int(rule.get("id", 0)), {})
+		if not st.is_empty():
+			line += "  ·  %s/day delivered, %s on the way" % [
+				Units.format_si(float(st.get("rate", 0.0)), "g"),
+				Units.format_si(float(st.get("transit", 0.0)), "g")]
+			if bool(rule.get("enabled", true)) and str(st.get("held", "")) != "":
+				line += "   ⚠ %s" % str(st["held"])
 	# A rule saved before these checks existed (or edited by hand) can hold a combination the
 	# launch refuses.  It would simply never fire, which looks like nothing at all — so say so.
 	var why: String = _rule_refusal(rule)
@@ -914,6 +942,26 @@ func _describe(rule: Dictionary) -> String:
 		if held != "":
 			line += "   ⚠ not firing — %s" % held
 	return line
+
+
+## Whether a launch rule is a route: its mission has a hold.
+func _is_route(rule: Dictionary) -> bool:
+	for m in MissionData.MISSION_TYPES:
+		if str((m as Dictionary)["name"]) == str(rule.get("mission", "")):
+			return bool((m as Dictionary).get("cargo", false))
+	return false
+
+
+## Take what each route is doing and rewrite those rows' descriptions in place.
+func set_route_status(status: Dictionary) -> void:
+	if status == _route_status:
+		return
+	_route_status = status
+	for r in _rules:
+		var rule: Dictionary = r
+		var lbl: Label = _info_labels.get(int(rule.get("id", 0)), null)
+		if lbl != null and is_instance_valid(lbl) and _is_route(rule):
+			lbl.text = _describe(rule)
 
 
 ## Why a standing build order can never fire, or "" when it is fine.  What Game would refuse for

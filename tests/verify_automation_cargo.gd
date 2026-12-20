@@ -92,16 +92,14 @@ func _run() -> void:
 		"fuel": str((MissionData.FUELS[0] as Dictionary)["id"]), "arrival": "orbit",
 		"keep": 1, "cargo": {"Steel": 1.0e9}, "enabled": true,
 	}]
+	# A standing Supply Run is a route (verify_supply_routes): a thousand days of it moves the
+	# hold the rule names, out of the origin's stores, with no flight spawned.
 	var n0: int = g.active_launches.size()
-	g._process_automation()
-	check(g.active_launches.size() > n0, "the cargo rule launches")
-	var found := {}
-	for l in g.active_launches:
-		if str((l as Dictionary).get("mission", "")) == cm:
-			found = (l as Dictionary).get("cargo", {})
-	check(not found.is_empty(), "and the hold is not empty: %s" % str(found))
-	check(absf(float(found.get("Steel", 0.0)) - 1.0e9) < 1.0,
-		"carrying what the rule said: %s" % str(found))
+	var mars_before: float = float(g._planet_inv("mars").get("Steel", 0.0))
+	g._process_automation(1000.0)
+	check(g.active_launches.size() == n0, "the cargo rule is a route, not flights")
+	check(float(g._planet_inv("mars").get("Steel", 0.0)) > mars_before,
+		"and it delivers what the rule said: %s -> %s" % [mars_before, g._planet_inv("mars").get("Steel", 0.0)])
 	check(float(g._planet_inv("earth").get("Steel", 0.0)) < held_before,
 		"loaded out of the origin's own stores")
 
@@ -113,10 +111,15 @@ func _run() -> void:
 		"fuel": str((MissionData.FUELS[0] as Dictionary)["id"]), "arrival": "orbit",
 		"keep": 9, "cargo": {"Steel": 1.0e30}, "enabled": true,
 	}]
-	var n1: int = g.active_launches.size()
-	g._process_automation()
-	check(g.active_launches.size() == n1,
-		"a hold the world cannot fill launches nothing: %d" % g.active_launches.size())
+	# A route sends what there is: the part of a hold the store can fill, at the same rockets and
+	# fuel per gram — which over time is what a flight rule waiting for a full hold sent too.
+	var steel1: float = float(g._planet_inv("earth").get("Steel", 0.0))
+	g._process_automation(1000.0)
+	var steel2: float = float(g._planet_inv("earth").get("Steel", 0.0))
+	check(steel2 >= 0.0 and steel2 < steel1,
+		"a hold the world cannot fill takes what it holds and no more: %s -> %s" % [steel1, steel2])
+	check(str(g.supply_route_status().get(3, {}).get("held", "")).contains("Steel"),
+		"and the route says it is short: %s" % str(g.supply_route_status().get(3, {})))
 
 	# ── The rule survives a save ──
 	g._automation_rules = [{

@@ -132,6 +132,7 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "compound_inventory", "custom": true},   # flat -> per-world format migration
 	{"key": "production_jobs",    "custom": true},   # lives in the production panel
 	{"key": "automation_rules",   "custom": true},   # lives in the automation panel
+	{"key": "supply_routes",      "custom": true},   # each route and segment checked on load
 	{"key": "policies",           "custom": true},   # retired policies are dropped
 	{"key": "entropy_exported",   "kind": FLOAT, "default": 0.0},
 	# The single forecast/research split, kept so an old save can be migrated into the per-track

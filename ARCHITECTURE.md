@@ -1910,6 +1910,24 @@ and from nowhere else: a second call from `_on_years_advanced_fast` ran every ru
 fast frame that crossed a year. One launch per tick either way: the executor retries, so a fast
 tick crossing a million years still only starts what the fleet is short of.
 
+**A standing Supply Run is a route, not a string of flights** (`Game._run_supply_route`). One
+launch a tick kept a fleet in the air at 1×, and at 1B× — 180 000 years a frame — sent one hold
+while the mines feeding it dug 180 000 years' worth: shipping between worlds fell ten-million-fold
+per game-year while everything it connected kept pace. A route runs on the frame's game-days like
+the mines and the production lines. It sends keep ÷ flight-days holds a day, each priced as a
+flight (rockets for the vehicle and the hold, propellant, the hold itself, summed per good), as far
+as the origin can pay — a part of a hold where that is all there is, which over time is what a
+flight rule waiting for a full one sent too. What leaves lands one flight time later. The road is
+held as segments whose `from`/`to` are days until the first and last of their cargo lands, counted
+from now and taken down every frame, so the delay is exact at any year (no absolute date to lose
+precision against); departures merge into the last segment while it spans under
+`ROUTE_SEGMENTS`⁻¹ of a flight. Cargo on the road lands whether the rule is switched off or
+removed; a target that goes sends it home (`_cargo_home`). Flights still out from before a rule
+was a route hold their ships until they land, and a one-off Supply Run from the launch panel is
+still a flight. The routes are saved (`supply_routes`, cleaned on load), and the automation panel
+reads each as "Route · N ships … X/day delivered, Y on the way" with what it is short of.
+`verify_supply_routes`.
+
 **A standing Supply Run flew empty for ever.** The rule had no manifest and `_auto_launch` had
 nothing to pass — the same launch, the same cost, nothing delivered, which is the quietest kind
 of broken rule. A launch rule now carries `cargo`, the automation panel has a manifest editor
