@@ -5,6 +5,8 @@ signal policy_changed(policy_id: String, value: Variant)
 ## The Factions tab wants Game's report — with the list, or only the selected government's
 ## detail (see FactionsPage).
 signal factions_requested(full: bool)
+## The player renamed their own government on the Factions tab.
+signal player_name_changed(new_name: String)
 
 ## Maps policy_id → CheckBox or HSlider so load_policies() can update them.
 var _controls: Dictionary = {}
@@ -66,6 +68,7 @@ func _build_ui() -> void:
 	_factions = FactionsPage.new()
 	_factions.name = "Factions"
 	_factions.report_requested.connect(func(full: bool) -> void: factions_requested.emit(full))
+	_factions.player_name_changed.connect(func(nm: String) -> void: player_name_changed.emit(nm))
 	_tabs.add_child(_factions)
 
 	var outer := MarginContainer.new()

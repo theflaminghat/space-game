@@ -24,7 +24,11 @@ extends SceneTree
 ## and keeps the traits it was seen to have, although the star records that showed them are
 ## erased with the systems.
 ## THE RECORD survives a save and load, and an older save lists its detected governments.
-## THE PAGE lists what the report lists and shows the selected government's record.
+## THE PAGE lists what the report lists, below our own government, and shows the selected
+## government's record.
+## OUR GOVERNMENT is in every report with its holdings and how the known governments stand with
+## it. Selecting it shows its name in a field: a new name typed there is Game's at once and heads
+## the list, a blank one keeps the old, and the name survives a save and a new game resets it.
 ## THE READOUT states a figure only once the view resolves it, and the record keeps the newest forty.
 
 var fails := 0
@@ -153,6 +157,7 @@ func _run() -> void:
 			"%s is drawn as gone" % str(row["name"]))
 
 	# ── Kept across a save, and filled in for an older one ──
+	g.player_faction_name = "The Saved Republic"
 	var known_before: String = JSON.stringify(g._faction_known)
 	var log_before: String = JSON.stringify(g._faction_log)
 	var path: String = "user://saves/verify_factions_tab.json"
@@ -163,6 +168,8 @@ func _run() -> void:
 	for _i in range(3): await process_frame
 	g.set_process(false)
 	check(JSON.stringify(g._faction_known) == known_before, "who is known survives a save")
+	check(g.player_faction_name == "The Saved Republic", "and so does our government's name: %s"
+		% g.player_faction_name)
 	check(JSON.stringify(g._faction_log) == log_before and not g._faction_log.is_empty(),
 		"and so does every record")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
@@ -181,8 +188,10 @@ func _run() -> void:
 	for _i in range(3): await process_frame
 	check(g.politics_page.factions_visible(), "the Factions tab is showing")
 	var page = g.politics_page._factions
-	check(page._list.item_count == ((g.faction_report() as Dictionary)["list"] as Array).size(),
-		"it lists what the report lists: %d" % page._list.item_count)
+	check(page._list.item_count == ((g.faction_report() as Dictionary)["list"] as Array).size() + 1,
+		"it lists what the report lists, and ours: %d" % page._list.item_count)
+	check(page._ids[0] == FI.PLAYER_ID and page._list.get_item_text(0).begins_with("The Saved Republic"),
+		"ours heads the list: %s" % page._list.get_item_text(0))
 	page.select("B")
 	for _i in range(2): await process_frame
 	var texts: Array = []
@@ -204,6 +213,45 @@ func _run() -> void:
 	var kept: Array = g._faction_log["B"]
 	check(kept.size() == FI.LOG_CAP and str(kept[kept.size() - 1]["text"]) == "line %d" % (FI.LOG_CAP + 9),
 		"the record keeps the newest %d" % FI.LOG_CAP)
+
+	# ── Our own government ──
+	g.player_faction_name = FI.DEFAULT_PLAYER_NAME
+	g.colonized_stars = [S1]
+	g._diplo_status = {S2: "allied"}
+	var mine: Dictionary = (g.faction_report() as Dictionary)["player"]
+	check(str(mine["name"]) == FI.DEFAULT_PLAYER_NAME and str(mine["race"]) == "Humanity",
+		"every report carries our government: %s" % str(mine))
+	check(int(mine["colonies"]) == 1 and float(mine["population"]) > 0.0,
+		"with what it holds: %s" % str(mine))
+	check(int((mine["standing"] as Dictionary).get("allied", 0)) == 1 \
+		and int(mine["known"]) == ((g.faction_report() as Dictionary)["list"] as Array).size(),
+		"and how the governments it knows stand with it: %s" % str(mine))
+	check(((g.faction_report(FI.PLAYER_ID) as Dictionary)["detail"] as Dictionary).is_empty(),
+		"selecting ours asks for no other government's detail")
+	page.select(FI.PLAYER_ID)
+	for _i in range(2): await process_frame
+	check(page.selected_id() == FI.PLAYER_ID, "ours stays selected across a report")
+	check(page._name_row.visible and page._name_edit.text == FI.DEFAULT_PLAYER_NAME,
+		"its name is in an editable field: '%s'" % page._name_edit.text)
+	texts = []
+	for n: Node in page._detail.find_children("*", "Label", true, false):
+		texts.append((n as Label).text)
+	check(texts.has("Population:") and texts.has("Allied:"), "with what it holds and its allies")
+	page.rename_player("  The Free Commonwealth  ")
+	for _i in range(2): await process_frame
+	check(g.player_faction_name == "The Free Commonwealth", "a new name is Game's: %s" % g.player_faction_name)
+	check(page._list.get_item_text(0).begins_with("The Free Commonwealth"), "and heads the list")
+	page.rename_player("   ")
+	for _i in range(2): await process_frame
+	check(g.player_faction_name == "The Free Commonwealth" and page._name_edit.text == "The Free Commonwealth",
+		"a blank name keeps the old one")
+	check(g.set_player_faction_name("x".repeat(200)).length() == FI.PLAYER_NAME_MAX,
+		"a name is cut to %d characters" % FI.PLAYER_NAME_MAX)
+	page.select("B")
+	for _i in range(2): await process_frame
+	check(not page._name_row.visible, "another government's page has no name field")
+	g.start_new_game()
+	check(g.player_faction_name == FI.DEFAULT_PLAYER_NAME, "a new game starts with the default name")
 
 	print("FAILS: %d" % fails)
 	quit()
