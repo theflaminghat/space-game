@@ -12731,13 +12731,23 @@ func _apply_doctrine() -> void:
 	if not DoctrineData.strikes_first(contact_doctrine):
 		return
 	var at_all: bool = DoctrineData.strike_targets(contact_doctrine) == "all"
+	# Who is spared, as _allied_to_us decides it: an alliance is with the government, so it covers
+	# every system that government holds, not only the one whose standing records it.  Gathered
+	# once, because asking _allied_to_us of every system found walks every standing for each.
+	var allied: Dictionary = {}
+	var allied_polities: Dictionary = {}
+	for ally: String in _allied_systems():
+		allied[ally] = true
+		var pid: String = str(star_polity.get(ally, ""))
+		if pid != "":
+			allied_polities[pid] = true
 	for star: String in _detected_aliens:
 		if not star_factions.has(star):
 			continue                        # already gone
 		var hostile: bool = _hostile_to_us(star)
 		if not hostile and not at_all:
 			continue
-		if str(_diplo_status.get(star, "")) == "allied":
+		if allied.has(star) or allied_polities.has(str(star_polity.get(star, ""))):
 			continue                        # an ally is never a first-strike target
 		if _grudges.has(star) or in_flight.has(star):
 			continue                        # already being answered, or a strike is on its way
