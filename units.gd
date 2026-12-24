@@ -202,3 +202,33 @@ static func format_cost_component(key: String, v: float) -> String:
 		return format_resource(key, v)
 	# Compound inventory item — display mass in grams + compound name.
 	return "%s %s" % [format_si(v, "g"), key]
+
+
+## Parse a mass typed into a cargo field: the Launch panel's manifest and an automated
+## Supply Run's, which must read the same text as the same load.  Returns -1 on anything unparseable.
+##
+## The unit here is GRAMS, so a trailing lowercase "g" is the unit and is simply dropped, while
+## an uppercase "G" is the SI prefix giga — "500g" is five hundred grams and "4G" is four
+## billion.  ProductionPanel's own parser reads both as giga, which is right for a field
+## denominated in product per day and wrong for one denominated in grams, so this is separate
+## rather than shared.
+static func parse_mass(text: String) -> float:
+	var t: String = text.strip_edges().replace(",", "").replace(" ", "")
+	if t == "":
+		return -1.0
+	if t.length() > 1 and t.ends_with("g"):
+		t = t.substr(0, t.length() - 1)     # the unit, not a prefix
+	var mult: float = 1.0
+	if t.length() > 1:
+		match t.substr(t.length() - 1, 1):
+			"k": mult = 1.0e3
+			"M": mult = 1.0e6
+			"G": mult = 1.0e9
+			"T": mult = 1.0e12
+			"P": mult = 1.0e15
+			"E": mult = 1.0e18
+		if mult != 1.0:
+			t = t.substr(0, t.length() - 1)
+	if not t.is_valid_float():
+		return -1.0
+	return t.to_float() * mult

@@ -705,39 +705,11 @@ func _refresh_cargo_choices() -> void:
 			_cargo_pick.selected = i
 			break
 
-## Parse a mass typed into the manifest field.  Returns -1 on anything unparseable.
-##
-## The unit here is GRAMS, so a trailing lowercase "g" is the unit and is simply dropped, while
-## an uppercase "G" is the SI prefix giga — "500g" is five hundred grams and "4G" is four
-## billion.  ProductionPanel's own parser reads both as giga, which is right for a field
-## denominated in product per day and wrong for one denominated in grams, so this is separate
-## rather than shared.
-static func _parse_mass(text: String) -> float:
-	var t: String = text.strip_edges().replace(",", "").replace(" ", "")
-	if t == "":
-		return -1.0
-	if t.length() > 1 and t.ends_with("g"):
-		t = t.substr(0, t.length() - 1)     # the unit, not a prefix
-	var mult: float = 1.0
-	if t.length() > 1:
-		match t.substr(t.length() - 1, 1):
-			"k": mult = 1.0e3
-			"M": mult = 1.0e6
-			"G": mult = 1.0e9
-			"T": mult = 1.0e12
-			"P": mult = 1.0e15
-			"E": mult = 1.0e18
-		if mult != 1.0:
-			t = t.substr(0, t.length() - 1)
-	if not t.is_valid_float():
-		return -1.0
-	return t.to_float() * mult
-
 func _on_cargo_add() -> void:
 	if _cargo_pick == null or _cargo_pick.selected < 0:
 		return
 	var res: String = _cargo_pick.get_item_text(_cargo_pick.selected)
-	var amt: float = _parse_mass(_cargo_amt.text)
+	var amt: float = Units.parse_mass(_cargo_amt.text)
 	if amt <= 0.0:
 		return
 	# Never manifest more than the origin is holding, counting what is already listed: capped
