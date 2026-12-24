@@ -14406,7 +14406,9 @@ func save_game(path: String = "") -> bool:
 	data["policies"]           = policies
 	data["stats_history"]      = statistics_page.get_save_data()
 	data["solar_satellites_deployed"] = solar_satellites_deployed
-	data["population"]         = stats.get("current_population", EARTH_NATURAL_K)
+	# In whole people: the running total and the sum a load makes of world_pop add the worlds'
+	# fractions in different orders, and need not agree past the point.
+	data["population"]         = roundf(float(stats.get("current_population", EARTH_NATURAL_K)))
 	data["people_ever_lived"]  = _people_ever_lived
 	data["world_pop"]          = world_pop
 	data["colonized_stars"]    = colonized_stars
@@ -15240,7 +15242,10 @@ func _consume_food(delta_days: float) -> void:
 		# the whole world for any shortfall at all: one 1B× frame at 99.9 % of the need emptied it,
 		# and stepping from 1k× to 10k× turned a 3 % shortfall into a third of the world dead.
 		var deaths: float = pop * unfed * (1.0 - exp(-STARVATION_RATE * delta_days / 365.25))
-		var left: float = floorf(maxf(0.0, pop - deaths))
+		# Not rounded to whole people: see _update_population.
+		var left: float = maxf(0.0, pop - deaths)
+		if left < 1.0:
+			left = 0.0
 		starved += pop - left
 		world_pop[world] = left
 	# Adjusted, not re-summed.  _update_population set this figure moments ago off a pass over
@@ -15437,7 +15442,14 @@ func _update_population(delta_days: float) -> void:
 		# Capacity is a CEILING, not merely something growth tends towards: a world that is
 		# over its cap (because the cap fell — climate, a lost grid) sheds people down to it
 		# rather than sitting above it.
-		var held: float = floorf(clampf(new_pop, 0.0, k))
+		#
+		# Kept with its fraction.  This runs every frame, and at 1x a frame is a fifteenth of a day,
+		# in which a hundred thousand people grow by less than one: rounded down to whole people
+		# each time, a minimal colony never grew at all, and a faster frame rate cost any small
+		# world more.  Less than one person is nobody, so a dying world still empties.
+		var held: float = clampf(new_pop, 0.0, k)
+		if held < 1.0:
+			held = 0.0
 		world_pop[world] = held
 		# head carries the DELTA of what changed this tick; the worlds not visited are
 		# unchanged, so the running figure stays right without re-summing them.
