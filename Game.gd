@@ -14438,18 +14438,15 @@ func save_game(path: String = "") -> bool:
 	data["next_nuclear_year"]  = _next_nuclear_year
 	data["next_ai_year"]       = _next_ai_year
 
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
-		push_warning("Could not write save: %s" % path)
-		return false
 	# Keys in the order the run holds them, not sorted.  A load rebuilds each map in the file's
 	# order, and the order is part of the run: the year-keyed rolls pick a star by its index in
 	# star_factions and star_polity, the sliced passes walk the worlds in it, and the evolution
 	# tree lays its lineages out in the order they diverged.  Sorted, a load named a different
 	# star for seven of nine picks and went on as a different game from the one saved.  Unsorted,
 	# a load continues as the run would have, and a second save writes the same file.
-	file.store_string(JSON.stringify(data, "\t", false))
-	file.close()
+	if not SaveSchema.write_file(path, JSON.stringify(data, "\t", false)):
+		push_warning("Could not write save: %s" % path)
+		return false
 	print("Saved to %s" % path)
 	return true
 

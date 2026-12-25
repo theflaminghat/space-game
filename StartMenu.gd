@@ -24,6 +24,7 @@ func _ready() -> void:
 	# research tree + building set (e.g. newly-added nodes like Radio Astronomy / Thermal
 	# Management are unlocked).  It's a generated convenience slot, so overwriting is fine.
 	SandboxSave.write()
+	SaveSchema.recover_files(SAVE_DIR)
 	_refresh_save_list()
 
 
