@@ -1600,6 +1600,7 @@ func start_new_game() -> void:
 	colony_loyalty    = {}                          # every colony starts loyal
 	_seceded          = {}
 	_colony_news      = {}
+	player_faction_name = FactionIntel.DEFAULT_PLAYER_NAME
 	_allegiance_cursor = 0
 	_body_removed     = {}                          # nothing dug out of anything
 	_disassembled     = {}                          # and nothing taken apart
@@ -1913,6 +1914,9 @@ func _ready() -> void:
 			aim_star_thruster(star))
 	politics_page.policy_changed.connect(_on_policy_changed)
 	politics_page.factions_requested.connect(func(full: bool) -> void: _push_faction_report(full))
+	politics_page.player_name_changed.connect(func(nm: String) -> void:
+		set_player_faction_name(nm)
+		_push_faction_report(false))
 	game_over_screen.restart_requested.connect(_on_restart_requested)
 	settings_menu.closed.connect(_on_settings_closed)
 
@@ -5166,7 +5170,7 @@ func _secede_colony(star: String) -> void:
 	# fight us.  What it thinks of us from here on is what passes between us — a strike puts it
 	# at war like anyone — and the states that break from it in turn roll their own.
 	var parent: Dictionary = {"race_name": AllegianceData.HUMAN_RACE,
-		"name": "Earth", "alignment": "peaceful"}
+		"name": player_faction_name, "alignment": "peaceful"}
 	var splinter: Dictionary = Polities.splinter_of(parent, _star_pos(star),
 		galaxy_seed, _next_polity_serial(), _hostile_share(), "friendly")
 	# Where it came from, as a breakaway alien state keeps it, for its page.  No parent_id: it is
@@ -11371,6 +11375,18 @@ func _attach_star_to_polity(star_name: String, faction_id: String) -> void:
 
 
 # ── What we know of other governments ─────────────────────────────────────────
+## What the player's own government is called, as the Factions tab shows it and the player may
+## rename it there.  Saved.
+var player_faction_name: String = FactionIntel.DEFAULT_PLAYER_NAME
+
+## Rename the player's own government.  Blank, or all spaces, keeps the name it had.  Returns the
+## name it now has.
+func set_player_faction_name(new_name: String) -> String:
+	var nm: String = new_name.strip_edges().left(FactionIntel.PLAYER_NAME_MAX)
+	if nm != "":
+		player_faction_name = nm
+	return player_faction_name
+
 ## Governments the player has seen any system of: id → {"since": the year the first was seen,
 ## "aligned": whether its temperament and attitude have been confirmed}.  Kept after its systems
 ## are gone — a government our weapons removed is still one we knew — and saved.  That is held here as
@@ -11447,6 +11463,7 @@ func faction_report(selected: String = "", with_list: bool = true) -> Dictionary
 	var sol: Vector3 = SolarSystem.sol_position()
 	var out: Dictionary = {}
 	var pid: String = selected if _factions.has(selected) else ""
+	out["player"] = player_faction_report()
 	if with_list:
 		var groups: Dictionary = {}   # government → its detected systems, summarised
 		for star: String in _detected_aliens:
@@ -11465,7 +11482,7 @@ func faction_report(selected: String = "", with_list: bool = true) -> Dictionary
 		out["list"] = list
 		if pid != "" and not (groups.has(pid) or _faction_known.has(pid)):
 			pid = ""
-		if pid == "" and not list.is_empty():
+		if pid == "" and selected != FactionIntel.PLAYER_ID and not list.is_empty():
 			pid = str(list[0]["id"])
 	var intel: Dictionary = {}
 	if pid != "":
@@ -11476,6 +11493,42 @@ func faction_report(selected: String = "", with_list: bool = true) -> Dictionary
 	out["detail"] = FactionIntel.detail(pid, _faction_known, _factions, star_polity, intel,
 		_faction_log, _grudges, incoming_attacks) if pid != "" else {}
 	return out
+
+## The player's own government as the Factions tab shows it: its name, its people, its holdings,
+## and how many of the known governments stand with it each way.  A government is counted once
+## per standing it holds with any of its systems, as its own entry in the list colours it.
+func player_faction_report() -> Dictionary:
+	var by_standing: Dictionary = {}   # standing → {government id: true}
+	for star: String in _diplo_status:
+		var s: String = str(_diplo_status[star])
+		var p: String = str(star_polity.get(star, ""))
+		if s == "" or p == "" or not _factions.has(p):
+			continue
+		if not by_standing.has(s):
+			by_standing[s] = {}
+		(by_standing[s] as Dictionary)[p] = true
+	var standing: Dictionary = {}
+	for s: String in by_standing:
+		standing[s] = (by_standing[s] as Dictionary).size()
+	var known: Dictionary = {}
+	for p: String in _faction_known:
+		if _factions.has(p):
+			known[p] = true
+	for star: String in _detected_aliens:
+		var p: String = str(star_polity.get(star, ""))
+		if p != "" and _factions.has(p):
+			known[p] = true
+	return {
+		"id": FactionIntel.PLAYER_ID,
+		"name": player_faction_name,
+		"race": AllegianceData.HUMAN_RACE,
+		"seat": "Earth, Sol",
+		"colonies": colonized_stars.size(),
+		"worlds": _inhabited_worlds().size(),
+		"population": _total_population(),
+		"known": known.size(),
+		"standing": standing,
+	}
 
 ## _star_distance_ly through the index's fast path: the caller has run _ensure_star_index() and
 ## passes Sol's position, which it may ask after once for many stars.

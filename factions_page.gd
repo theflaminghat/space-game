@@ -11,8 +11,14 @@ extends Control
 ## refresh the UI on its own and paused is when a page like this gets read — and for the detail
 ## alone whenever a different government is selected, because only the selected one's detail is
 ## ever worked out.
+##
+## The player's own government heads the list, under FactionIntel.PLAYER_ID.  Its page states what
+## it holds and how the known governments stand with it, and its name can be edited there
+## (player_name_changed); Game always sends it, as the report's "player".
 
 signal report_requested(full: bool)
+## The player gave their own government a new name.
+signal player_name_changed(new_name: String)
 
 ## Widths of the known-systems table's columns, left to right.
 const SYSTEM_COLUMNS: Array = [
@@ -27,6 +33,8 @@ const SYSTEMS_FOLDED: int = 12
 
 var _list_rows: Array = []
 var _detail_rec: Dictionary = {}
+## The player's own government, as Game last sent it (Game.player_faction_report).
+var _player_rec: Dictionary = {}
 var _selected_id: String = ""
 var _filter: String = ""
 ## Whether the systems table shows every system or only the nearest SYSTEMS_FOLDED.
@@ -40,6 +48,11 @@ var _count_lbl: Label = null
 var _filter_box: LineEdit = null
 var _list: ItemList = null
 var _detail: VBoxContainer = null
+## The player's government's name, editable.  Built once and kept outside the detail, which is
+## rebuilt whenever what it shows changes — four times a second while the population grows —
+## and would take the field, and the player's typing, with it.
+var _name_row: HBoxContainer = null
+var _name_edit: LineEdit = null
 ## Item index → government id, for the list as last built.
 var _ids: Array = []
 
@@ -99,10 +112,34 @@ func _build_ui() -> void:
 	pad.add_theme_constant_override("margin_right", 8)
 	scroll.add_child(pad)
 
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 4)
+	pad.add_child(column)
+
+	_name_row = HBoxContainer.new()
+	_name_row.add_theme_constant_override("separation", 8)
+	_name_row.visible = false
+	column.add_child(_name_row)
+	_name_edit = LineEdit.new()
+	_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_name_edit.max_length = FactionIntel.PLAYER_NAME_MAX
+	_name_edit.placeholder_text = "Name your government"
+	_name_edit.tooltip_text = "Your government's name. Press Enter to keep it."
+	_name_edit.add_theme_font_size_override("font_size", 18)
+	_name_edit.add_theme_color_override("font_color", UIPalette.TITLE)
+	_name_edit.text_submitted.connect(func(_t: String) -> void:
+		_commit_name()
+		_name_edit.release_focus())
+	_name_edit.focus_exited.connect(_commit_name)
+	_name_row.add_child(_name_edit)
+	var hint := _label("Rename", 11, UIPalette.DIM)
+	_name_row.add_child(hint)
+
 	_detail = VBoxContainer.new()
 	_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_detail.add_theme_constant_override("separation", 4)
-	pad.add_child(_detail)
+	column.add_child(_detail)
 	_show_detail()
 
 
@@ -113,12 +150,16 @@ func _build_ui() -> void:
 func set_report(report: Dictionary) -> void:
 	if report.has("list"):
 		_list_rows = report["list"]
+	if report.has("player"):
+		_player_rec = report["player"]
 	_detail_rec = report.get("detail", {})
 	# Game sends the detail of the selected government, or the nearest's when nothing listed was
 	# selected — and then that one is the selection.
 	if not _detail_rec.is_empty():
 		_selected_id = str(_detail_rec["id"])
-	var sig: String = ""
+	elif _selected_id == "" and not _player_rec.is_empty():
+		_selected_id = FactionIntel.PLAYER_ID    # nobody else known: ours is what there is to read
+	var sig: String = "%s;" % str(_player_rec.get("name", ""))
 	for rec: Dictionary in _list_rows:
 		sig += "%s|%s|%s|%d;" % [str(rec["id"]), str(rec["name"]), _shown(rec), int(rec["n"])]
 	if sig != _list_sig:
@@ -143,6 +184,17 @@ func select(id: String) -> void:
 	report_requested.emit(false)
 
 
+## The name the player's government goes by, as last reported.
+func player_name() -> String:
+	return str(_player_rec.get("name", ""))
+
+
+## Rename the player's government, as typing a name in its field and pressing Enter does.
+func rename_player(new_name: String) -> void:
+	_name_edit.text = new_name
+	_commit_name()
+
+
 ## The colour the star map paints a system in this state, so the list and the map agree.
 static func alignment_color(shown: String) -> Color:
 	if shown == "gone":
@@ -161,6 +213,13 @@ static func _shown(rec: Dictionary) -> String:
 func _rebuild_list() -> void:
 	_list.clear()
 	_ids = []
+	# Ours first, whatever the filter: it is not one of the governments being searched for.
+	if not _player_rec.is_empty():
+		var pi: int = _list.add_item("%s  ·  yours" % str(_player_rec["name"]))
+		_list.set_item_custom_fg_color(pi, StarMapPanel.STATUS_COL_HUMAN)
+		_list.set_item_tooltip(pi, "%s · %s · your government" % [
+			str(_player_rec["name"]), str(_player_rec["race"])])
+		_ids.append(FactionIntel.PLAYER_ID)
 	for rec: Dictionary in _list_rows:
 		var name_: String = str(rec["name"])
 		var race: String = str(rec["race"])
@@ -175,7 +234,8 @@ func _rebuild_list() -> void:
 				n, "" if n == 1 else "s", _fmt_ly(float(rec["nearest"]))]])
 		_ids.append(str(rec["id"]))
 	_count_lbl.text = "KNOWN GOVERNMENTS: %d" % _list_rows.size() if _filter == "" \
-		else "KNOWN GOVERNMENTS: %d of %d" % [_ids.size(), _list_rows.size()]
+		else "KNOWN GOVERNMENTS: %d of %d" % [
+			_ids.size() - (0 if _player_rec.is_empty() else 1), _list_rows.size()]
 	_select_in_list()
 
 
@@ -193,13 +253,21 @@ func _select_in_list() -> void:
 func _show_detail() -> void:
 	if _detail == null:
 		return
-	var sig: int = var_to_str(_detail_rec).hash()
+	var mine: bool = _selected_id == FactionIntel.PLAYER_ID and not _player_rec.is_empty()
+	_name_row.visible = mine
+	# The field shows the reported name, except while it is being typed in.
+	if mine and not _name_edit.has_focus():
+		_name_edit.text = str(_player_rec["name"])
+	var sig: int = var_to_str([mine, _player_rec if mine else _detail_rec]).hash()
 	if sig == _detail_sig and _detail.get_child_count() > 0:
 		return
 	_detail_sig = sig
 	for c: Node in _detail.get_children():
 		_detail.remove_child(c)
 		c.queue_free()
+	if mine:
+		_build_player_detail(_player_rec)
+		return
 	if _detail_rec.is_empty():
 		_detail.add_child(_label("No other civilisation has been detected." if _list_rows.is_empty()
 			else "Select a government.", 12, UIPalette.DIM))
@@ -314,6 +382,52 @@ func _build_detail(rec: Dictionary) -> void:
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.add_child(t)
+
+
+## The player's own government: what it holds, and how the governments it knows stand with it.
+## Its name is the field above (_name_row), not a title here.
+func _build_player_detail(rec: Dictionary) -> void:
+	_fact("Species", str(rec["race"]), StarMapPanel.STATUS_COL_HUMAN)
+	_fact("Seat", str(rec["seat"]))
+	_fact("Population", Units.format_si(float(rec["population"]), ""))
+	var w: int = int(rec["worlds"])
+	_fact("Inhabited worlds", "%d" % w)
+	var c: int = int(rec["colonies"])
+	_fact("Star colonies", "none yet" if c == 0 else "%d system%s beyond Sol" % [c, "" if c == 1 else "s"])
+
+	_section("RELATIONS")
+	var k: int = int(rec["known"])
+	_fact("Known governments", "none yet" if k == 0 else "%d" % k)
+	var standing: Dictionary = rec["standing"]
+	var any: bool = false
+	for s: String in FactionIntel.STANDINGS:
+		var n: int = int(standing.get(s, 0))
+		if n <= 0:
+			continue
+		any = true
+		var col: Color = UIPalette.VALUE
+		if s == "war":
+			col = StarMapPanel.STATUS_COL_HOSTILE
+		elif s == "allied":
+			col = StarMapPanel.STATUS_COL_ALLIED
+		_fact(FactionIntel.standing_label(s), "%d government%s" % [n, "" if n == 1 else "s"], col)
+	if not any:
+		_detail.add_child(_label("No contact with any government yet.", 11, UIPalette.DIM))
+
+
+## Send the name in the field, if it is a new one; a blank field goes back to the name it had.
+func _commit_name() -> void:
+	if _name_edit == null:
+		return
+	var nm: String = _name_edit.text.strip_edges()
+	if nm == "" or nm == str(_player_rec.get("name", "")):
+		_name_edit.text = str(_player_rec.get("name", ""))
+		return
+	# Shown at once, without waiting for Game's report to come back.
+	_player_rec["name"] = nm
+	_list_sig = ""
+	_rebuild_list()
+	player_name_changed.emit(nm)
 
 
 ## One "Key: value" line of the header.

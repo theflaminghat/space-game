@@ -251,6 +251,9 @@ const FIELDS: Array[Dictionary] = [
 
 	# ── Neighbours ──
 	{"key": "star_factions",    "custom": true},   # absent in old saves: seeded fresh
+	# The player's own government's name, as renamed on the Factions tab.  An older save is the
+	# default name.
+	{"key": "player_faction_name", "kind": STR, "default": "United Earth"},
 	{"key": "star_polity",      "kind": DICT_STR, "default": null},
 	{"key": "factions",         "prop": "_factions", "kind": RAW_DICT, "default": null},
 	{"key": "races",            "prop": "_races", "kind": RAW_DICT, "default": null},

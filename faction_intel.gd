@@ -9,6 +9,14 @@ extends RefCounted
 ## listed at all — and puts the rest in the shape the politics page's Factions tab draws.  Nothing
 ## here holds state, so the star map and the tab cannot disagree about what is known.
 
+## The id the Factions tab lists the player's own government under.  No generated government's
+## id begins with "@".
+const PLAYER_ID: String = "@player"
+## The player's government's name until they rename it.
+const DEFAULT_PLAYER_NAME: String = "United Earth"
+## The longest name the player may give it.
+const PLAYER_NAME_MAX: int = 48
+
 ## Chronicle entries kept per government, oldest dropped first.  A record, not an archive: a
 ## thousand governments at forty lines each is a few hundred kilobytes of save.
 const LOG_CAP: int = 40
