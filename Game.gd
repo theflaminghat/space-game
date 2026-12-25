@@ -12784,13 +12784,23 @@ func _apply_doctrine() -> void:
 	if not DoctrineData.strikes_first(contact_doctrine):
 		return
 	var at_all: bool = DoctrineData.strike_targets(contact_doctrine) == "all"
+	# Who is spared, as _allied_to_us decides it: an alliance is with the government, so it covers
+	# every system that government holds, not only the one whose standing records it.  Gathered
+	# once, because asking _allied_to_us of every system found walks every standing for each.
+	var allied: Dictionary = {}
+	var allied_polities: Dictionary = {}
+	for ally: String in _allied_systems():
+		allied[ally] = true
+		var pid: String = str(star_polity.get(ally, ""))
+		if pid != "":
+			allied_polities[pid] = true
 	for star: String in _detected_aliens:
 		if not star_factions.has(star):
 			continue                        # already gone
 		var hostile: bool = _hostile_to_us(star)
 		if not hostile and not at_all:
 			continue
-		if str(_diplo_status.get(star, "")) == "allied":
+		if allied.has(star) or allied_polities.has(str(star_polity.get(star, ""))):
 			continue                        # an ally is never a first-strike target
 		if _grudges.has(star) or in_flight.has(star):
 			continue                        # already being answered, or a strike is on its way
@@ -14449,7 +14459,9 @@ func save_game(path: String = "") -> bool:
 	data["policies"]           = policies
 	data["stats_history"]      = statistics_page.get_save_data()
 	data["solar_satellites_deployed"] = solar_satellites_deployed
-	data["population"]         = stats.get("current_population", EARTH_NATURAL_K)
+	# In whole people: the running total and the sum a load makes of world_pop add the worlds'
+	# fractions in different orders, and need not agree past the point.
+	data["population"]         = roundf(float(stats.get("current_population", EARTH_NATURAL_K)))
 	data["people_ever_lived"]  = _people_ever_lived
 	data["world_pop"]          = world_pop
 	data["colonized_stars"]    = colonized_stars
@@ -14479,18 +14491,15 @@ func save_game(path: String = "") -> bool:
 	data["next_nuclear_year"]  = _next_nuclear_year
 	data["next_ai_year"]       = _next_ai_year
 
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
-		push_warning("Could not write save: %s" % path)
-		return false
 	# Keys in the order the run holds them, not sorted.  A load rebuilds each map in the file's
 	# order, and the order is part of the run: the year-keyed rolls pick a star by its index in
 	# star_factions and star_polity, the sliced passes walk the worlds in it, and the evolution
 	# tree lays its lineages out in the order they diverged.  Sorted, a load named a different
 	# star for seven of nine picks and went on as a different game from the one saved.  Unsorted,
 	# a load continues as the run would have, and a second save writes the same file.
-	file.store_string(JSON.stringify(data, "\t", false))
-	file.close()
+	if not SaveSchema.write_file(path, JSON.stringify(data, "\t", false)):
+		push_warning("Could not write save: %s" % path)
+		return false
 	print("Saved to %s" % path)
 	return true
 
@@ -15283,7 +15292,10 @@ func _consume_food(delta_days: float) -> void:
 		# the whole world for any shortfall at all: one 1B× frame at 99.9 % of the need emptied it,
 		# and stepping from 1k× to 10k× turned a 3 % shortfall into a third of the world dead.
 		var deaths: float = pop * unfed * (1.0 - exp(-STARVATION_RATE * delta_days / 365.25))
-		var left: float = floorf(maxf(0.0, pop - deaths))
+		# Not rounded to whole people: see _update_population.
+		var left: float = maxf(0.0, pop - deaths)
+		if left < 1.0:
+			left = 0.0
 		starved += pop - left
 		world_pop[world] = left
 	# Adjusted, not re-summed.  _update_population set this figure moments ago off a pass over
@@ -15480,7 +15492,14 @@ func _update_population(delta_days: float) -> void:
 		# Capacity is a CEILING, not merely something growth tends towards: a world that is
 		# over its cap (because the cap fell — climate, a lost grid) sheds people down to it
 		# rather than sitting above it.
-		var held: float = floorf(clampf(new_pop, 0.0, k))
+		#
+		# Kept with its fraction.  This runs every frame, and at 1x a frame is a fifteenth of a day,
+		# in which a hundred thousand people grow by less than one: rounded down to whole people
+		# each time, a minimal colony never grew at all, and a faster frame rate cost any small
+		# world more.  Less than one person is nobody, so a dying world still empties.
+		var held: float = clampf(new_pop, 0.0, k)
+		if held < 1.0:
+			held = 0.0
 		world_pop[world] = held
 		# head carries the DELTA of what changed this tick; the worlds not visited are
 		# unchanged, so the running figure stays right without re-summing them.

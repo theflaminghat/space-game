@@ -514,3 +514,48 @@ static func flag(v: Variant, fallback: bool = false) -> bool:
 	if v is bool:
 		return v
 	return float(v) != 0.0 if is_num(v) else fallback
+
+
+## Put `text` at `path`, whole or not at all: false leaves whatever was there as it was.
+##
+## Opening a file to write it empties it, so a crash or a full disk partway through a save took
+## the save it was replacing, which is often the only one of the run.  And a write that failed was
+## reported as a save.  So it is written beside the old file, read back for its length, and only
+## then renamed over it.  A crash leaves the old save and perhaps a ".tmp", which no list of saves
+## shows and the next save writes over.
+##
+## On Windows Godot renames over a file by deleting it first, so there is a moment when the ".tmp"
+## is the only copy.  It is kept if the rename fails there, and recover_files() puts it in place.
+static func write_file(path: String, text: String) -> bool:
+	var tmp: String = path + ".tmp"
+	var file := FileAccess.open(tmp, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(text)
+	file.close()
+	# What reached the disk, not what was asked for: the last of it is only written as the file
+	# closes, when there is nothing left to ask whether it worked.
+	var back := FileAccess.open(tmp, FileAccess.READ)
+	var whole: bool = back != null and back.get_length() == text.to_utf8_buffer().size()
+	if back != null:
+		back.close()
+	if whole and DirAccess.rename_absolute(tmp, path) == OK:
+		return true
+	if not whole or FileAccess.file_exists(path):
+		DirAccess.remove_absolute(tmp)
+	return false
+
+
+## Finish any write_file() in `dir_path` that stopped between losing the old file and naming the
+## new one: a whole ".tmp" with no save beside it takes the save's name.  One cut short is left.
+static func recover_files(dir_path: String) -> void:
+	for f: String in DirAccess.get_files_at(dir_path):
+		if not f.ends_with(".json.tmp"):
+			continue
+		var tmp: String = dir_path.path_join(f)
+		var path: String = tmp.trim_suffix(".tmp")
+		if FileAccess.file_exists(path):
+			continue
+		var json := JSON.new()
+		if json.parse(FileAccess.get_file_as_string(tmp)) == OK and json.data is Dictionary:
+			DirAccess.rename_absolute(tmp, path)

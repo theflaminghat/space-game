@@ -716,7 +716,7 @@ func _on_cargo_add() -> void:
 	if _l_cargo_pick == null or _l_cargo_pick.selected < 0:
 		return
 	var key: String = _l_cargo_pick.get_item_text(_l_cargo_pick.selected)
-	var amt: float = maxf(0.0, float(_l_cargo_amt.text))
+	var amt: float = Units.parse_mass(_l_cargo_amt.text)
 	if amt <= 0.0:
 		return
 	_l_cargo[key] = float(_l_cargo.get(key, 0.0)) + amt
